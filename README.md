@@ -5,8 +5,8 @@
 <h1 align="center">notepad-rust-rust</h1>
 
 <p align="center">
-  A native text editor for Apple Silicon Macs, inspired by Notepad++.<br>
-  Written in Rust. Rendered with GPUI and Metal.
+  <strong>Notepad++ for Mac, rewritten in Rust.</strong><br>
+  An independent project built for Apple Silicon with GPUI and Metal.
 </p>
 
 <p align="center">
@@ -75,6 +75,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to run tests or add a language. If someth
 
 ## Credits and license
 
-This independent project takes inspiration from [Notepad++](https://github.com/notepad-plus-plus/notepad-plus-plus). The editor uses [GPUI](https://www.gpui.rs/), [GPUI Component](https://github.com/longbridge/gpui-component), [Tree-sitter](https://tree-sitter.github.io/tree-sitter/) and [Syntect](https://github.com/trishume/syntect). The crab is a nod to [Ferris](https://rustacean.net/), the Rust community mascot.
+We’re bringing [Notepad++](https://github.com/notepad-plus-plus/notepad-plus-plus) to the Mac with an independent Rust implementation. This project is unaffiliated with the Notepad++ team.
+
+The editor uses [GPUI](https://www.gpui.rs/), [GPUI Component](https://github.com/longbridge/gpui-component), [Tree-sitter](https://tree-sitter.github.io/tree-sitter/) and [Syntect](https://github.com/trishume/syntect). The crab is a nod to [Ferris](https://rustacean.net/), the Rust community mascot.
 
 The project’s source code is available under the [MIT license](LICENSE). Dependencies retain their respective licenses.
