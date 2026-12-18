@@ -1,0 +1,609 @@
+//! User-defined languages share detection, highlighting and local completion.
+use super::*;
+use input::{Input, InputState};
+use std::collections::HashSet;
+use std::path::Path;
+
+pub(super) fn id(def: &UserLanguage) -> SharedString {
+    format!("udl:{}", def.name).into()
+}
+pub(super) fn find<'a>(defs: &'a [UserLanguage], id: &str) -> Option<&'a UserLanguage> {
+    let name = id.strip_prefix("udl:")?;
+    defs.iter().find(|d| d.name == name)
+}
+pub(super) fn resolve(
+    defs: &[UserLanguage],
+    path: Option<&Path>,
+    header: &str,
+    manual: Option<&str>,
+    paged: bool,
+) -> SharedString {
+    if paged || !cfg!(feature = "syntax") {
+        return languages::PLAIN.into();
+    }
+    if let Some(name) = manual.filter(|v| *v != languages::AUTO) {
+        if let Some(def) = find(defs, name) {
+            return id(def);
+        }
+        if languages::mode(name).is_some() {
+            return languages::resolve(languages::PLAIN, Some(name), false).into();
+        }
+    }
+    if let Some(ext) = path.and_then(Path::extension).and_then(|e| e.to_str())
+        && let Some(def) = defs.iter().find(|d| {
+            d.extensions
+                .split_whitespace()
+                .any(|e| e.eq_ignore_ascii_case(ext))
+        })
+    {
+        return id(def);
+    }
+    languages::detect(path, header).into()
+}
+
+pub(super) fn validate_all(mut defs: Vec<UserLanguage>) -> Result<Vec<UserLanguage>, String> {
+    let mut names = HashSet::new();
+    let mut extensions = HashSet::new();
+    for d in &mut defs {
+        d.name = d.name.trim().to_owned();
+        if d.name.is_empty() || d.name.chars().count() > 48 || d.name.chars().any(char::is_control)
+        {
+            return Err("Use a language name of 1–48 characters.".into());
+        }
+        if !names.insert(d.name.to_lowercase())
+            || languages::MODES.iter().any(|m| {
+                m.label.eq_ignore_ascii_case(&d.name) || m.id.eq_ignore_ascii_case(&d.name)
+            })
+        {
+            return Err(format!("{} is already in use.", d.name));
+        }
+        let mut clean = vec![];
+        for part in d
+            .extensions
+            .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+            .filter(|s| !s.is_empty())
+        {
+            let ext = part
+                .trim_start_matches("*.")
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+            if ext.is_empty()
+                || ext.len() > 40
+                || !ext
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "_+-".contains(c))
+            {
+                return Err(format!("Invalid extension {part}"));
+            }
+            if !extensions.insert(ext.clone()) {
+                return Err(format!("Duplicate custom extension .{ext}"));
+            }
+            clean.push(ext);
+        }
+        d.extensions = clean.join(" ");
+        if d.block_start.is_empty() != d.block_end.is_empty() {
+            return Err("Enter both block comment markers.".into());
+        }
+        for v in [
+            &d.line_comment,
+            &d.block_start,
+            &d.block_end,
+            &d.function_word,
+        ] {
+            if v.len() > 40 || v.chars().any(char::is_whitespace) {
+                return Err("Use a single token per marker, up to 40 bytes.".into());
+            }
+        }
+        d.keywords = d.keywords.split_whitespace().collect::<Vec<_>>().join(" ");
+        if d.keywords.len() > 32768 || d.keywords.split_whitespace().count() > 2048 {
+            return Err("Use at most 2,048 keywords and 32 KiB.".into());
+        }
+        #[cfg(feature = "syntax")]
+        lexical::validate(d)?;
+    }
+    defs.sort_by_cached_key(|d| d.name.to_lowercase());
+    Ok(defs)
+}
+
+// Notepad++ UDL 2.x uses numbered markers in the Comments group.
+// Import literal tokens only. The user reviews the result before saving.
+fn from_xml(xml: &str) -> Result<UserLanguage, String> {
+    if xml.len() > 1024 * 1024 {
+        return Err("Choose a UDL file under 1 MiB.".into());
+    }
+    let doc = roxmltree::Document::parse(xml).map_err(|e| format!("Invalid XML · {e}"))?;
+    let mut languages = doc.descendants().filter(|n| n.has_tag_name("UserLang"));
+    let root = languages.next().ok_or("Missing UserLang element.")?;
+    if languages.next().is_some() {
+        return Err("Import one UserLang definition per file.".into());
+    }
+    let mut def = UserLanguage {
+        name: root.attribute("name").unwrap_or_default().into(),
+        extensions: root.attribute("ext").unwrap_or_default().into(),
+        ..Default::default()
+    };
+    let mut keys = vec![];
+    for node in root.descendants() {
+        if node.has_tag_name("Global") {
+            def.ignore_case = node
+                .attribute("caseIgnored")
+                .is_some_and(|s| s.eq_ignore_ascii_case("yes"));
+        }
+        if !node.has_tag_name("Keywords") {
+            continue;
+        }
+        let group = node.attribute("name").unwrap_or_default();
+        let text = node.text().unwrap_or_default();
+        if group.starts_with("Keywords") || group.starts_with("Words") {
+            keys.extend(text.split_whitespace());
+        }
+        if group == "Comments" {
+            for part in text.split_whitespace() {
+                if let Some(c) = part.strip_prefix("00") {
+                    def.line_comment = c.into()
+                }
+                if let Some(c) = part.strip_prefix("03") {
+                    def.block_start = c.into()
+                }
+                if let Some(c) = part.strip_prefix("04") {
+                    def.block_end = c.into()
+                }
+            }
+        }
+    }
+    def.keywords = keys.join(" ");
+    Ok(def)
+}
+
+pub(super) struct Designer {
+    fields: [Entity<InputState>; 7],
+    original: Option<String>,
+    ignore_case: bool,
+    confirm: bool,
+    message: String,
+}
+const LABELS: [&str; 7] = [
+    "Language name",
+    "Extensions",
+    "Keywords",
+    "Line comment",
+    "Block start",
+    "Block end",
+    "Function keyword",
+];
+const HINTS: [&str; 7] = [
+    "My language",
+    "abc xyz",
+    "if else return",
+    "//",
+    "/*",
+    "*/",
+    "function",
+];
+
+impl Designer {
+    fn new(d: UserLanguage, editing: bool, w: &mut Window, cx: &mut App) -> Self {
+        let original = editing.then(|| d.name.clone());
+        let mut values = [
+            d.name,
+            d.extensions,
+            d.keywords,
+            d.line_comment,
+            d.block_start,
+            d.block_end,
+            d.function_word,
+        ]
+        .into_iter();
+        let fields = std::array::from_fn(|i| {
+            cx.new(|cx| {
+                InputState::new(w, cx)
+                    .placeholder(HINTS[i])
+                    .default_value(values.next().unwrap())
+            })
+        });
+        fields[0].focus_handle(cx).focus(w, cx);
+        Self {
+            fields,
+            original,
+            ignore_case: d.ignore_case,
+            confirm: false,
+            message: String::new(),
+        }
+    }
+    fn read(&self, cx: &App) -> UserLanguage {
+        let [
+            name,
+            extensions,
+            keywords,
+            line_comment,
+            block_start,
+            block_end,
+            function_word,
+        ] = self
+            .fields
+            .each_ref()
+            .map(|f| f.read(cx).value().trim().to_owned());
+        UserLanguage {
+            name,
+            extensions,
+            keywords,
+            line_comment,
+            block_start,
+            block_end,
+            function_word,
+            ignore_case: self.ignore_case,
+        }
+    }
+}
+impl Pad {
+    pub(super) fn design_language(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !cfg!(feature = "syntax") {
+            return;
+        }
+        self.begin_dialog(w, cx);
+        let mode = self.tabs[self.active].editor.read(cx).language_name();
+        let current = find(&self.definitions, &mode);
+        let mut form = Designer::new(
+            current.cloned().unwrap_or_default(),
+            current.is_some(),
+            w,
+            cx,
+        );
+        if let Some(error) = &self.language_error {
+            form.message = format!("Could not load languages · {error}");
+        }
+        self.designer = Some(form);
+        cx.notify();
+    }
+    fn import_language(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import UDL XML".into()),
+        });
+        let Some(field) = self.designer.as_ref().map(|d| d.fields[0].clone()) else {
+            return;
+        };
+        cx.spawn_in(w, async move |view, cx| {
+            let Ok(Ok(Some(paths))) = dialog.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let result = cx
+                .background_spawn(async move {
+                    use std::io::Read;
+                    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+                    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+                        return Err("Choose a regular file.".into());
+                    }
+                    let mut xml = String::new();
+                    file.take(1024 * 1024 + 1)
+                        .read_to_string(&mut xml)
+                        .map_err(|e| e.to_string())?;
+                    from_xml(&xml)
+                })
+                .await;
+            let _ = view.update_in(cx, |p, w, cx| {
+                if let Some(d) = &mut p.designer
+                    && d.fields[0] == field
+                {
+                    match result {
+                        Ok(def) => {
+                            *d = Designer::new(def, false, w, cx);
+                            d.message =
+                                "Review imported tokens. XML styles and folding rules are omitted."
+                                    .into();
+                        }
+                        Err(e) => d.message = e,
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn apply_definitions(
+        &mut self,
+        defs: Vec<UserLanguage>,
+        change: Option<(&str, Option<SharedString>)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.definitions = defs;
+        for t in &mut self.tabs {
+            if let Some((old, new)) = &change
+                && t.manual_language.as_deref() == Some(*old)
+            {
+                t.manual_language = new.clone();
+            }
+            let custom = t.editor.read(cx).language_name().starts_with("udl:");
+            t.refresh_language(&self.definitions, self.settings.prefs, custom, cx);
+        }
+        self.frame.dirty = true;
+        if let Some(panel) = self.outline.as_mut() {
+            panel.invalidate();
+        }
+        cx.notify();
+    }
+    fn save_language(&mut self, delete: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.designer.as_mut() else {
+            return;
+        };
+        if delete && !form.confirm {
+            form.confirm = true;
+            form.message = "Remove this definition from every tab?".into();
+            cx.notify();
+            return;
+        }
+        let old = form.original.clone();
+        let def = form.read(cx);
+        let mut next = self.definitions.clone();
+        next.retain(|d| Some(&d.name) != old.as_ref());
+        if !delete {
+            next.push(def.clone())
+        }
+        let result = validate_all(next).and_then(|next| {
+            if let Some(error) = &self.language_error {
+                return Err(format!("Existing language file unreadable · {error}"));
+            }
+            let store = self
+                .recovery
+                .store
+                .as_ref()
+                .ok_or("Local settings are unavailable.")?;
+            store.save_languages(&next).map_err(|e| e.to_string())?;
+            Ok(next)
+        });
+        match result {
+            Err(e) => {
+                form.message = e;
+                form.confirm = false;
+                cx.notify();
+            }
+            Ok(next) => {
+                let old = old.map(|name| format!("udl:{name}"));
+                self.apply_definitions(
+                    next,
+                    old.as_deref().map(|s| (s, (!delete).then(|| id(&def)))),
+                    cx,
+                );
+                self.schedule(cx);
+                self.close_tools(w, cx);
+                self.status = if delete {
+                    "Definition removed".into()
+                } else {
+                    format!("Saved {} · choose it in Language → User Defined", def.name)
+                };
+            }
+        }
+    }
+    pub(super) fn designer_panel(
+        &self,
+        colors: chrome::Colors,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let form = self.designer.as_ref()?;
+        let chrome::Colors {
+            line,
+            soft,
+            bg,
+            ink,
+            muted,
+        } = colors;
+        let button = |label: &'static str| {
+            div()
+                .id(label)
+                .role(Role::Button)
+                .cursor_pointer()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(line))
+                .px_3()
+                .py_1()
+                .hover(move |s| s.bg(rgb(soft)))
+                .child(label)
+        };
+        let fields = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(form.fields.iter().enumerate().map(|(i, f)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w(px(115.)).flex_shrink_0().child(LABELS[i]))
+                    .child(Input::new(f).aria_label(LABELS[i]).flex_1())
+            }));
+        let list = div()
+            .id("definitions")
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .child(button("+ New").on_click(cx.listener(|p, _, w, cx| {
+                p.designer = Some(Designer::new(Default::default(), false, w, cx));
+                cx.notify();
+            })))
+            .child(
+                button("Import XML…").on_click(cx.listener(|p, _, w, cx| p.import_language(w, cx))),
+            )
+            .children(self.definitions.iter().enumerate().map(|(i, d)| {
+                div()
+                    .id(("def", i))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(form.original.as_ref() == Some(&d.name), |s| {
+                        s.bg(rgb(soft)).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .hover(move |s| s.bg(rgb(line)))
+                    .child(d.name.clone())
+                    .on_click(cx.listener(move |p, _, w, cx| {
+                        if let Some(d) = p.definitions.get(i) {
+                            p.designer = Some(Designer::new(d.clone(), true, w, cx));
+                            cx.notify();
+                        }
+                    }))
+            }));
+        let case_label = if form.ignore_case {
+            "✓ Ignore case"
+        } else {
+            "Ignore case"
+        };
+        let case_toggle = button(case_label).on_click(cx.listener(|p, _, _, cx| {
+            if let Some(d) = &mut p.designer {
+                d.ignore_case = !d.ignore_case;
+                cx.notify();
+            }
+        }));
+        let hint = "Separate words with spaces. Custom extensions override built-in detection.";
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .child(list)
+            .child(div().text_color(rgb(muted)).child(hint))
+            .child(fields)
+            .child(div().flex().child(case_toggle));
+        let body = div()
+            .id("language-form")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(content);
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .border_t_1()
+            .border_color(rgb(line))
+            .p_3()
+            .when(form.original.is_some(), |s| {
+                s.child(
+                    button(if form.confirm {
+                        "Confirm delete"
+                    } else {
+                        "Delete"
+                    })
+                    .on_click(cx.listener(|p, _, w, cx| p.save_language(true, w, cx))),
+                )
+            })
+            .child(div().flex_1())
+            .child(button("Cancel").on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))))
+            .child(
+                button("Save language")
+                    .bg(rgb(ink))
+                    .text_color(rgb(bg))
+                    .hover(move |s| s.bg(rgb(ink)).opacity(0.85))
+                    .on_click(cx.listener(|p, _, w, cx| p.save_language(false, w, cx))),
+            );
+        let card = div()
+            .flex()
+            .flex_col()
+            .w(px(570.))
+            .max_w_full()
+            .h(px(550.))
+            .max_h_full()
+            .rounded_lg()
+            .shadow_lg()
+            .bg(rgb(bg))
+            .border_1()
+            .border_color(rgb(line))
+            .child(
+                div()
+                    .px_4()
+                    .py_3()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(14.))
+                    .border_b_1()
+                    .border_color(rgb(line))
+                    .child("User Defined Language"),
+            )
+            .child(body)
+            .when(!form.message.is_empty(), |el| {
+                el.child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .bg(rgb(soft))
+                        .child(form.message.clone()),
+                )
+            })
+            .child(actions);
+        Some(self.dialog(card, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(feature = "syntax")]
+    use super::{Path, resolve};
+    use super::{UserLanguage, from_xml, validate_all};
+    #[test]
+    fn xml_conversion_and_conflicts() {
+        let xml = r#"<NotepadPlus><UserLang name="TestLang" ext=".demo *.other"><Settings><Global caseIgnored="yes"/></Settings><KeywordLists><Keywords name="Comments">00// 01 02 03/* 04*/</Keywords><Keywords name="Keywords1">begin end</Keywords><Keywords name="Keywords2">true</Keywords></KeywordLists></UserLang></NotepadPlus>"#;
+        let defs = validate_all(vec![from_xml(xml).unwrap()]).unwrap();
+        let d = &defs[0];
+        assert_eq!(d.extensions, "demo other");
+        assert_eq!(d.keywords, "begin end true");
+        assert_eq!(d.line_comment, "//");
+        assert_eq!((&*d.block_start, &*d.block_end), ("/*", "*/"));
+        assert!(d.ignore_case);
+        assert!(
+            validate_all(vec![
+                d.clone(),
+                UserLanguage {
+                    name: "Also".into(),
+                    extensions: "DEMO".into(),
+                    ..Default::default()
+                }
+            ])
+            .is_err()
+        );
+        assert!(from_xml("<NotepadPlus/>").is_err());
+        assert!(from_xml("<N><UserLang/><UserLang/></N>").is_err());
+        assert!(
+            validate_all(vec![UserLanguage {
+                name: "Rust".into(),
+                ..Default::default()
+            }])
+            .is_err()
+        );
+    }
+    #[cfg(feature = "syntax")]
+    #[test]
+    fn custom_detection_manual_priority_and_read_only() {
+        let defs = vec![UserLanguage {
+            name: "Demo".into(),
+            extensions: "rs".into(),
+            ..Default::default()
+        }];
+        let path = Some(Path::new("MAIN.RS"));
+        assert_eq!(resolve(&defs, path, "", None, false).as_ref(), "udl:Demo");
+        assert_eq!(
+            resolve(&defs, path, "", Some("rust"), false).as_ref(),
+            "rust"
+        );
+        assert_eq!(
+            resolve(&defs, path, "", Some("text"), false).as_ref(),
+            "text"
+        );
+        assert_eq!(
+            resolve(&defs, None, "", Some("udl:Demo"), false).as_ref(),
+            "udl:Demo"
+        );
+        assert_eq!(
+            resolve(&defs, path, "", Some("udl:Demo"), true).as_ref(),
+            "text"
+        );
+        assert_eq!(
+            resolve(&[], path, "", Some("udl:Demo"), false).as_ref(),
+            "rust"
+        );
+    }
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<NotepadPlus>
+    <UserLang name="Tasks" ext="tasks" udlVersion="2.1">
+        <Settings>
+            <Global caseIgnored="yes" />
+        </Settings>
+        <KeywordLists>
+            <Keywords name="Comments">00# 01 02 03/* 04*/</Keywords>
+            <Keywords name="Keywords1">task run depends retry end</Keywords>
+            <Keywords name="Keywords2">parallel sequential</Keywords>
+        </KeywordLists>
+    </UserLang>
+</NotepadPlus>

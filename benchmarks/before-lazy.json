@@ -1,0 +1,362 @@
+[
+  {
+    "request_ns": 3797441117041,
+    "process_ns": 397410042,
+    "trace": [
+      "entry_ns 3797531476250",
+      "window 144537125",
+      "focus 169121166",
+      "insert 180805208",
+      "drawProxy 183568750",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3797838901541,
+    "process_ns": 342439292,
+    "trace": [
+      "entry_ns 3797844674625",
+      "window 166157916",
+      "focus 195776500",
+      "insert 208174541",
+      "drawProxy 211291541",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3798181663333,
+    "process_ns": 407937833,
+    "trace": [
+      "entry_ns 3798188093166",
+      "window 202381625",
+      "focus 258931875",
+      "insert 271114000",
+      "drawProxy 274015667",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3798589936208,
+    "process_ns": 330493375,
+    "trace": [
+      "entry_ns 3798596153500",
+      "window 149669291",
+      "focus 180722208",
+      "insert 193311208",
+      "drawProxy 196481583",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3798920783750,
+    "process_ns": 341402541,
+    "trace": [
+      "entry_ns 3798928151666",
+      "window 161374000",
+      "focus 191162417",
+      "insert 205223459",
+      "drawProxy 208021667",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3799262554250,
+    "process_ns": 310478708,
+    "trace": [
+      "entry_ns 3799268534208",
+      "window 141413292",
+      "focus 165878208",
+      "insert 177030708",
+      "drawProxy 180038708",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3799573440583,
+    "process_ns": 353315583,
+    "trace": [
+      "entry_ns 3799579436291",
+      "window 182628250",
+      "focus 206812917",
+      "insert 218317709",
+      "drawProxy 221142625",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3799927123416,
+    "process_ns": 317885792,
+    "trace": [
+      "entry_ns 3799933237625",
+      "window 145611916",
+      "focus 170284916",
+      "insert 181772083",
+      "drawProxy 184488708",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3800245419416,
+    "process_ns": 310904750,
+    "trace": [
+      "entry_ns 3800251289666",
+      "window 141018917",
+      "focus 165501125",
+      "insert 177156000",
+      "drawProxy 179847042",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3800556728916,
+    "process_ns": 349728667,
+    "trace": [
+      "entry_ns 3800562622625",
+      "window 172363000",
+      "focus 200562083",
+      "insert 212322000",
+      "drawProxy 215976791",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3800906807958,
+    "process_ns": 329652708,
+    "trace": [
+      "entry_ns 3800912991916",
+      "window 153686667",
+      "focus 180985542",
+      "insert 193101334",
+      "drawProxy 196018834",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3801236870541,
+    "process_ns": 323279209,
+    "trace": [
+      "entry_ns 3801243365208",
+      "window 148754875",
+      "focus 175539375",
+      "insert 187407542",
+      "drawProxy 190138167",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3801560566875,
+    "process_ns": 316248375,
+    "trace": [
+      "entry_ns 3801566527791",
+      "window 144137709",
+      "focus 168284292",
+      "insert 179769750",
+      "drawProxy 182573917",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3801877179083,
+    "process_ns": 312432667,
+    "trace": [
+      "entry_ns 3801883183166",
+      "window 140328250",
+      "focus 164711792",
+      "insert 176164625",
+      "drawProxy 179078709",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3802189972416,
+    "process_ns": 316273417,
+    "trace": [
+      "entry_ns 3802196031791",
+      "window 141698167",
+      "focus 173040125",
+      "insert 184527667",
+      "drawProxy 187337667",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3802506587666,
+    "process_ns": 322466959,
+    "trace": [
+      "entry_ns 3802512243166",
+      "window 147601917",
+      "focus 174161667",
+      "insert 186158375",
+      "drawProxy 189089917",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3802829451166,
+    "process_ns": 373848125,
+    "trace": [
+      "entry_ns 3802835889416",
+      "window 178831375",
+      "focus 223330459",
+      "insert 236792625",
+      "drawProxy 240591000",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3803203646791,
+    "process_ns": 331563834,
+    "trace": [
+      "entry_ns 3803210495833",
+      "window 156304792",
+      "focus 183252500",
+      "insert 194675208",
+      "drawProxy 197650583",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3803535612208,
+    "process_ns": 323386667,
+    "trace": [
+      "entry_ns 3803541765166",
+      "window 151806000",
+      "focus 177983959",
+      "insert 190409584",
+      "drawProxy 193919084",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3803859409916,
+    "process_ns": 317278584,
+    "trace": [
+      "entry_ns 3803865339208",
+      "window 144514750",
+      "focus 169441958",
+      "insert 181116500",
+      "drawProxy 183882417",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3804177228708,
+    "process_ns": 313227458,
+    "trace": [
+      "entry_ns 3804183081958",
+      "window 139067500",
+      "focus 164843625",
+      "insert 176641000",
+      "drawProxy 179778125",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3804490836125,
+    "process_ns": 310846041,
+    "trace": [
+      "entry_ns 3804496612416",
+      "window 139957792",
+      "focus 163409500",
+      "insert 174425000",
+      "drawProxy 177283000",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3804802055750,
+    "process_ns": 309834166,
+    "trace": [
+      "entry_ns 3804807903541",
+      "window 138003417",
+      "focus 162993834",
+      "insert 174276792",
+      "drawProxy 176951292",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3805112255458,
+    "process_ns": 310644167,
+    "trace": [
+      "entry_ns 3805118074583",
+      "window 139979625",
+      "focus 164153667",
+      "insert 175775333",
+      "drawProxy 178586958",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3805423270833,
+    "process_ns": 324728583,
+    "trace": [
+      "entry_ns 3805429130208",
+      "window 153950750",
+      "focus 180043792",
+      "insert 192359667",
+      "drawProxy 195297417",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3805748375041,
+    "process_ns": 321186834,
+    "trace": [
+      "entry_ns 3805754557750",
+      "window 147080291",
+      "focus 175468583",
+      "insert 187441125",
+      "drawProxy 190718708",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3806069999250,
+    "process_ns": 327535416,
+    "trace": [
+      "entry_ns 3806076473958",
+      "window 155336417",
+      "focus 180320667",
+      "insert 191908458",
+      "drawProxy 195100875",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3806397886708,
+    "process_ns": 322914458,
+    "trace": [
+      "entry_ns 3806403680875",
+      "window 148959916",
+      "focus 174853541",
+      "insert 186847666",
+      "drawProxy 190028791",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3806721175000,
+    "process_ns": 315964333,
+    "trace": [
+      "entry_ns 3806727667958",
+      "window 145223792",
+      "focus 168739333",
+      "insert 180025500",
+      "drawProxy 182649333",
+      "retained"
+    ]
+  },
+  {
+    "request_ns": 3807037503625,
+    "process_ns": 309907708,
+    "trace": [
+      "entry_ns 3807043005875",
+      "window 137952291",
+      "focus 163142666",
+      "insert 173593166",
+      "drawProxy 176656166",
+      "retained"
+    ]
+  }
+]

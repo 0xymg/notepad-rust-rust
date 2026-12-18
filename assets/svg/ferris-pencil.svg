@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600" viewBox="168 253 1200 600" fill="none" stroke="#100f10" stroke-width="17" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="title">
+  <title id="title">Ferris on a pencil</title>
+  <g id="crab-pencil" stroke-width="14">
+  <g id="ferris" fill="#ff5916">
+    <path id="shell" d="M528 675l-95-82q-14-12 3-21l52-26-26-32q-10-15 9-19l55-10-16-41q-8-24 18-22l57 6-5-51q-3-31 25-22l49 19 12-51q5-23 24-9l43 35 31-50q14-21 29 0l30 50 42-37q20-16 25 10l10 55 54-19q28-9 22 22l-11 52 50-1q28 0 17 24l-23 46 48 12q22 6 8 25l-32 49 32 25q12 10-1 20l-132 86H627Z"/>
+    <g id="eyes" fill="#fff">
+      <ellipse cx="901" cy="498" rx="78" ry="84"/>
+      <ellipse cx="752" cy="499" rx="88" ry="93"/>
+      <g fill="#140f12" stroke="none">
+        <ellipse cx="811" cy="504" rx="16" ry="21"/>
+        <ellipse cx="951" cy="504" rx="15" ry="19"/>
+      </g>
+    </g>
+    <path id="smile" fill="none" d="M764 620c12 40 66 40 81 0"/>
+    <g id="rear-legs">
+      <path d="M388 718c-11-45 33-110 73-110 26 0 43 20 34 44-37 0-62 30-74 66Z"/>
+      <path d="M1186 718c12-53-38-117-80-117-25 0-40 20-34 44 40 1 68 35 79 73Z"/>
+    </g>
+  </g>
+  <g id="pencil">
+    <path id="barrel" fill="#ffdc16" d="M344 718h848l130 48-130 48H344Z"/>
+    <path id="lower-facet" fill="#ffb823" stroke="none" d="M348 789h847v21H348Z"/>
+    <path id="ridge" fill="none" d="M350 754h847" stroke-width="8"/>
+    <path id="eraser" fill="#ff85a1" d="M311 718h-49a48 48 0 0 0 0 96h49Z"/>
+    <path id="ferrule" fill="#d3dae0" d="M295 718q-12 48 0 96h62q-12-48 0-96Z"/>
+    <path fill="none" stroke-width="8" d="M326 718q-12 48 0 96"/>
+    <path id="wood" fill="#ffe1bd" d="M1192 718l130 48-130 48h-8l13-30-14-26 15-15-9-25Z"/>
+    <path id="graphite" fill="#181318" d="M1280 751l42 15-42 15Z"/>
+  </g>
+  <g id="grip" fill="#ff5916">
+    <g id="front-legs">
+      <path d="M588 642c-3-42-34-52-62-34-55 35-71 104-31 157 6 8 17 5 16-6-4-55 21-105 77-117Z"/>
+      <path d="M649 661c-5-39-38-49-67-29-37 26-52 90-16 140 5 8 17 5 16-6-6-51 18-97 67-105Z"/>
+      <path d="M1017 642c3-42 34-52 62-34 55 35 71 104 31 157-6 8-17 5-16-6 4-55-21-105-77-117Z"/>
+      <path d="M955 661c5-39 38-49 67-29 37 26 52 90 16 140-5 8-17 5-16-6 6-51-18-97-67-105Z"/>
+    </g>
+    <g id="claws">
+      <path d="M657 722c-46 5-51-55-12-75 29-15 62 4 58 38Z"/>
+      <path d="M947 722c45 3 48-57 12-77-29-16-60 3-57 39Z"/>
+      <path d="M763 761c12-57-40-97-84-73-67 37-9 113 53 109 5 0 8-4 6-9l-19-54Z"/>
+      <path d="M845 763c-13-57 40-99 84-75 67 37 9 115-53 111-5 0-8-4-6-9l19-54Z"/>
+    </g>
+  </g>
+  </g>
+</svg>

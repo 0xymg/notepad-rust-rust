@@ -1,0 +1,10 @@
+{
+  "request_ns": 3969739995500,
+  "process_ns": 94693268083,
+  "trace": [
+    "entry_ns 3969915977208",
+    "window 152871958",
+    "focus 167808375",
+    "seconds 62.99961583333334 cpu_percent 0.05088126264896932 status 0 physical_bytes 18695008"
+  ]
+}

@@ -1,0 +1,230 @@
+{
+  "100.log": [
+    {
+      "request_ns": 3937593030416,
+      "process_ns": 204028709,
+      "trace": [
+        "entry_ns 3937599314083",
+        "window 116796417",
+        "focus 129423500",
+        "loaded 196191167",
+        "viewer true length 65536"
+      ]
+    },
+    {
+      "request_ns": 3937797404291,
+      "process_ns": 201459250,
+      "trace": [
+        "entry_ns 3937803142625",
+        "window 114778708",
+        "focus 127561250",
+        "loaded 194054208",
+        "viewer true length 65536"
+      ]
+    },
+    {
+      "request_ns": 3937999204333,
+      "process_ns": 227995917,
+      "trace": [
+        "entry_ns 3938004736375",
+        "window 126009041",
+        "focus 139452166",
+        "loaded 220536666",
+        "viewer true length 65536"
+      ]
+    },
+    {
+      "request_ns": 3938227539291,
+      "process_ns": 218189084,
+      "trace": [
+        "entry_ns 3938233075708",
+        "window 125030292",
+        "focus 139852125",
+        "loaded 211155292",
+        "viewer true length 65536"
+      ]
+    },
+    {
+      "request_ns": 3938446110750,
+      "process_ns": 203451166,
+      "trace": [
+        "entry_ns 3938451894041",
+        "window 116915375",
+        "focus 129513292",
+        "loaded 195848750",
+        "viewer true length 65536"
+      ]
+    }
+  ],
+  "1024.log": [
+    {
+      "request_ns": 3938649973166,
+      "process_ns": 201065292,
+      "trace": [
+        "entry_ns 3938655702541",
+        "window 115161042",
+        "focus 127317459",
+        "loaded 193735084",
+        "viewer true length 65536"
+      ]
+    },
+    {
+      "request_ns": 3938851421375,
+      "process_ns": 201818875,
+      "trace": [
+        "entry_ns 3938857212041",
+        "window 114917500",
+        "focus 127838000",
+        "loaded 194166667",
+        "viewer true length 65536"
+      ]
+    },
+    {
+      "request_ns": 3939053626708,
+      "process_ns": 203551083,
+      "trace": [
+        "entry_ns 3939059378958",
+        "window 116776125",
+        "focus 129289500",
+        "loaded 196193083",
+        "viewer true length 65536"
+      ]
+    },
+    {
+      "request_ns": 3939257545375,
+      "process_ns": 205221916,
+      "trace": [
+        "entry_ns 3939263429041",
+        "window 116500959",
+        "focus 129831584",
+        "loaded 197754000",
+        "viewer true length 65536"
+      ]
+    },
+    {
+      "request_ns": 3939463130791,
+      "process_ns": 203435875,
+      "trace": [
+        "entry_ns 3939469212166",
+        "window 115511667",
+        "focus 128294625",
+        "loaded 195719792",
+        "viewer true length 65536"
+      ]
+    }
+  ],
+  "single.json": [
+    {
+      "request_ns": 3939666963041,
+      "process_ns": 222465542,
+      "trace": [
+        "entry_ns 3939672686958",
+        "window 118298167",
+        "focus 130575417",
+        "loaded 215097417",
+        "viewer true length 65536"
+      ]
+    },
+    {
+      "request_ns": 3939889826125,
+      "process_ns": 221059125,
+      "trace": [
+        "entry_ns 3939895571375",
+        "window 116856375",
+        "focus 128823083",
+        "loaded 213421041",
+        "viewer true length 65536"
+      ]
+    },
+    {
+      "request_ns": 3940111235166,
+      "process_ns": 220255042,
+      "trace": [
+        "entry_ns 3940116879333",
+        "window 117040333",
+        "focus 128916333",
+        "loaded 212875042",
+        "viewer true length 65536"
+      ]
+    },
+    {
+      "request_ns": 3940331852416,
+      "process_ns": 218745334,
+      "trace": [
+        "entry_ns 3940337654750",
+        "window 115912666",
+        "focus 127835166",
+        "loaded 211333541",
+        "viewer true length 65536"
+      ]
+    },
+    {
+      "request_ns": 3940551016375,
+      "process_ns": 224790083,
+      "trace": [
+        "entry_ns 3940556817166",
+        "window 119544792",
+        "focus 131692500",
+        "loaded 217140500",
+        "viewer true length 65536"
+      ]
+    }
+  ],
+  "sample.rs": [
+    {
+      "request_ns": 3940776174958,
+      "process_ns": 186641250,
+      "trace": [
+        "entry_ns 3940781796375",
+        "window 115751208",
+        "focus 127323583",
+        "loaded 179511041",
+        "viewer false length 35"
+      ]
+    },
+    {
+      "request_ns": 3940963161875,
+      "process_ns": 201207250,
+      "trace": [
+        "entry_ns 3940968737666",
+        "window 114257709",
+        "focus 126288542",
+        "loaded 194049875",
+        "viewer false length 35"
+      ]
+    },
+    {
+      "request_ns": 3941164738041,
+      "process_ns": 190556084,
+      "trace": [
+        "entry_ns 3941170560416",
+        "window 118604334",
+        "focus 130443250",
+        "loaded 183065959",
+        "viewer false length 35"
+      ]
+    },
+    {
+      "request_ns": 3941355650958,
+      "process_ns": 186563333,
+      "trace": [
+        "entry_ns 3941361524958",
+        "window 115418250",
+        "focus 127312875",
+        "loaded 179203125",
+        "viewer false length 35"
+      ]
+    },
+    {
+      "request_ns": 3941542569041,
+      "process_ns": 186367334,
+      "trace": [
+        "entry_ns 3941547967375",
+        "window 115016666",
+        "focus 127046500",
+        "loaded 179321666",
+        "viewer false length 35"
+      ]
+    }
+  ]
+}

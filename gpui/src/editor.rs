@@ -1,0 +1,1177 @@
+mod frame;
+mod shortcuts;
+mod toolbar;
+mod windows;
+pub(super) use toolbar::EditorAssets;
+mod chrome;
+mod settings;
+use settings::Change;
+mod completion;
+mod languages;
+mod outline;
+mod udl;
+use rspad::recovery::preferences::UserLanguage;
+#[cfg(feature = "syntax")]
+mod lexical;
+mod syntax;
+mod transform;
+mod workspace;
+use rspad::recovery::Recent;
+use workspace::{DragTab, Workspace};
+mod find;
+mod library;
+mod lines;
+mod macros;
+mod paging;
+mod panes;
+use paging::Direction;
+mod session;
+use super::Quit;
+use gpui_kit::component::input::{self, Editor, EditorState, InputEvent, TabSize};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use rspad::document::Source;
+use std::path::PathBuf;
+
+actions!(
+    rspad,
+    [
+        ShowSettings,
+        ShowWindows,
+        FirstTab,
+        LastTab,
+        MoveTabLeft,
+        MoveTabRight,
+        ShowStyles,
+        ShowShortcuts,
+        ToggleToolbar,
+        ToggleWhitespace,
+        ToggleNumbers,
+        ZoomIn,
+        ZoomOut,
+        ResetZoom,
+        ChooseLanguage,
+        DefineLanguage,
+        ShowFunctionList,
+        CompleteWord,
+        GoLine,
+        RecentFiles,
+        ReopenClosed,
+        ReloadFile,
+        OpenWestern,
+        OpenTurkish,
+        LineDuplicate,
+        LineDelete,
+        LineUp,
+        LineDown,
+        LineAsc,
+        LineDesc,
+        LineNumeric,
+        LineNumericDesc,
+        LineUnique,
+        LineNonblank,
+        LineUpper,
+        LineLower,
+        LineLf,
+        LineCrlf,
+        Encode0,
+        Encode1,
+        Encode2,
+        Encode3,
+        Encode4,
+        Encode5,
+        NewTab,
+        Open,
+        Save,
+        SaveAs,
+        CloseTab,
+        NextTab,
+        PreviousTab,
+        Fold,
+        Unfold,
+        Wrap,
+        ToggleRecovery,
+        FirstPage,
+        PreviousPage,
+        NextPage,
+        LastPage,
+        AdvancedFind,
+        ToggleMark,
+        NextMark,
+        PreviousMark,
+        ClearMarks,
+        ColumnCursors,
+        NumberColumn,
+        SplitView,
+        SwitchPane,
+        CompareTabs,
+        RecordMacro,
+        PlayMacro,
+        SavedMacros,
+        ClearMacro
+    ]
+);
+
+const PRODUCT: &str = include_str!("../../PRODUCT_NAME");
+
+pub fn register(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("cmd-shift-l", ShowWindows, None),
+        KeyBinding::new("cmd-,", ShowSettings, None),
+        KeyBinding::new("cmd-=", ZoomIn, None),
+        KeyBinding::new("cmd-+", ZoomIn, None),
+        KeyBinding::new("cmd--", ZoomOut, None),
+        KeyBinding::new("cmd-0", ResetZoom, None),
+        KeyBinding::new("ctrl-space", CompleteWord, Some("Input && mode == editor")),
+        KeyBinding::new("cmd-alt-j", ShowFunctionList, None),
+        KeyBinding::new("cmd-alt-l", ChooseLanguage, None),
+        KeyBinding::new("cmd-g", GoLine, None),
+        KeyBinding::new("cmd-shift-o", RecentFiles, None),
+        KeyBinding::new("cmd-shift-t", ReopenClosed, None),
+        KeyBinding::new("cmd-shift-d", LineDuplicate, None),
+        KeyBinding::new("cmd-shift-k", LineDelete, None),
+        KeyBinding::new("alt-up", LineUp, None),
+        KeyBinding::new("alt-down", LineDown, None),
+        KeyBinding::new("cmd-shift-u", LineUpper, None),
+        KeyBinding::new("cmd-alt-u", LineLower, None),
+        KeyBinding::new("cmd-[", PreviousPage, None),
+        KeyBinding::new("cmd-]", NextPage, None),
+        KeyBinding::new("cmd-shift-b", FirstPage, None),
+        KeyBinding::new("cmd-shift-e", LastPage, None),
+        KeyBinding::new("cmd-shift-f", AdvancedFind, Some("Input")),
+        KeyBinding::new("cmd-shift-f", AdvancedFind, None),
+        KeyBinding::new("cmd-f2", ToggleMark, None),
+        KeyBinding::new("f2", NextMark, None),
+        KeyBinding::new("shift-f2", PreviousMark, None),
+        KeyBinding::new("cmd-alt-c", ColumnCursors, None),
+        KeyBinding::new("cmd-alt-n", NumberColumn, None),
+        KeyBinding::new("cmd-alt-2", SplitView, None),
+        KeyBinding::new("cmd-alt-o", SwitchPane, None),
+        KeyBinding::new("cmd-alt-d", CompareTabs, None),
+        KeyBinding::new("cmd-shift-m", SavedMacros, None),
+        KeyBinding::new("cmd-alt-r", RecordMacro, None),
+        KeyBinding::new("cmd-alt-p", PlayMacro, None),
+        KeyBinding::new("escape", input::Escape, None),
+        KeyBinding::new("cmd-n", NewTab, None),
+        KeyBinding::new("cmd-o", Open, None),
+        KeyBinding::new("cmd-s", Save, None),
+        KeyBinding::new("cmd-shift-s", SaveAs, None),
+        KeyBinding::new("cmd-w", CloseTab, None),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+        KeyBinding::new("cmd-alt-f", input::Replace, None),
+        KeyBinding::new("cmd-alt-[", Fold, None),
+        KeyBinding::new("cmd-alt-]", Unfold, None),
+        KeyBinding::new("cmd-alt-w", Wrap, None),
+    ]);
+}
+
+fn native_menus(items: Vec<Menu>, cx: &mut App) {
+    let app_menu = Menu::new(PRODUCT.trim()).items([
+        MenuItem::action("Settings…", ShowSettings),
+        MenuItem::Separator,
+        MenuItem::action(format!("Quit {}", PRODUCT.trim()), Quit),
+    ]);
+    cx.set_menus(std::iter::once(app_menu).chain(items));
+}
+
+fn document_menus(
+    selected: &str,
+    tabs: &[Tab],
+    active: usize,
+    defs: &[UserLanguage],
+    outline: bool,
+) -> Vec<Menu> {
+    vec![
+        Menu::new("File").items([
+            MenuItem::action("New Tab", NewTab),
+            MenuItem::action("Open…", Open),
+            MenuItem::action("Open as Windows-1252…", OpenWestern),
+            MenuItem::action("Open as Windows-1254…", OpenTurkish),
+            MenuItem::action("Recent Files…", RecentFiles),
+            MenuItem::action("Reopen Closed Tab", ReopenClosed),
+            MenuItem::action("Reload from Disk", ReloadFile),
+            MenuItem::Separator,
+            MenuItem::action("Save", Save),
+            MenuItem::action("Save As…", SaveAs),
+            MenuItem::action("Close Tab", CloseTab),
+            MenuItem::Separator,
+            MenuItem::action("Toggle Local Recovery…", ToggleRecovery),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::action("Undo", input::Undo),
+            MenuItem::action("Redo", input::Redo),
+            MenuItem::Separator,
+            MenuItem::action("Cut", input::Cut),
+            MenuItem::action("Copy", input::Copy),
+            MenuItem::action("Paste", input::Paste),
+            MenuItem::action("Select All", input::SelectAll),
+            MenuItem::Separator,
+            MenuItem::action("Complete Word", CompleteWord),
+        ]),
+        Menu::new("Search").items([
+            MenuItem::action("Go to Line…", GoLine),
+            MenuItem::action("Find", input::Search),
+            MenuItem::action("Replace", input::Replace),
+            MenuItem::action("Advanced Find…", AdvancedFind),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Increase Font Size", ZoomIn),
+            MenuItem::action("Decrease Font Size", ZoomOut),
+            MenuItem::action("Reset Font Size", ResetZoom),
+            MenuItem::Separator,
+            MenuItem::action("Function List", ShowFunctionList).checked(outline),
+            MenuItem::action("Toggle Toolbar", ToggleToolbar),
+            MenuItem::action("Toggle Line Numbers", ToggleNumbers),
+            MenuItem::action("Toggle Whitespace", ToggleWhitespace),
+            MenuItem::Separator,
+            MenuItem::action("Split or Join Editors", SplitView),
+            MenuItem::action("Focus Other Editor", SwitchPane),
+            MenuItem::action("Compare Editors", CompareTabs),
+            MenuItem::Separator,
+            MenuItem::action("Fold All", Fold),
+            MenuItem::action("Unfold All", Unfold),
+            MenuItem::action("Toggle Word Wrap", Wrap),
+            MenuItem::Separator,
+            MenuItem::action("First Page", FirstPage),
+            MenuItem::action("Previous Page", PreviousPage),
+            MenuItem::action("Next Page", NextPage),
+            MenuItem::action("Last Page", LastPage),
+        ]),
+        Menu::new("Format").items([
+            MenuItem::action("Uppercase", LineUpper),
+            MenuItem::action("Lowercase", LineLower),
+            MenuItem::Separator,
+            MenuItem::action("Convert to LF", LineLf),
+            MenuItem::action("Convert to CRLF", LineCrlf),
+        ]),
+        Menu::new("Encoding").items([
+            MenuItem::action("Convert to UTF-8", Encode0),
+            MenuItem::action("Convert to UTF-8 BOM", Encode1),
+            MenuItem::action("Convert to UTF-16 LE", Encode2),
+            MenuItem::action("Convert to UTF-16 BE", Encode3),
+            MenuItem::action("Convert to Windows-1252", Encode4),
+            MenuItem::action("Convert to Windows-1254", Encode5),
+        ]),
+        syntax::language_menu(selected, defs),
+        Menu::new("Lines").items([
+            MenuItem::action("Duplicate Lines", LineDuplicate),
+            MenuItem::action("Delete Lines", LineDelete),
+            MenuItem::action("Move Lines Up", LineUp),
+            MenuItem::action("Move Lines Down", LineDown),
+            MenuItem::Separator,
+            MenuItem::action("Sort A to Z", LineAsc),
+            MenuItem::action("Sort Z to A", LineDesc),
+            MenuItem::action("Sort Numbers Ascending", LineNumeric),
+            MenuItem::action("Sort Numbers Descending", LineNumericDesc),
+            MenuItem::action("Remove Duplicate Lines", LineUnique),
+            MenuItem::action("Remove Blank Lines", LineNonblank),
+            MenuItem::Separator,
+            MenuItem::action("Toggle Bookmark", ToggleMark),
+            MenuItem::action("Next Bookmark", NextMark),
+            MenuItem::action("Previous Bookmark", PreviousMark),
+            MenuItem::action("Clear Bookmarks", ClearMarks),
+            MenuItem::Separator,
+            MenuItem::action("Add Column Cursors", ColumnCursors),
+            MenuItem::action("Insert Column Numbers", NumberColumn),
+        ]),
+        Menu::new("Macro").items([
+            MenuItem::action("Start or Stop Recording", RecordMacro),
+            MenuItem::action("Play Last Macro", PlayMacro),
+            MenuItem::action("Saved Macros…", SavedMacros),
+            MenuItem::action("Clear Recording", ClearMacro),
+        ]),
+        Menu::new("Settings").items([
+            MenuItem::action("Preferences…", ShowSettings),
+            MenuItem::action("Style Configurator…", ShowStyles),
+            MenuItem::action("Shortcut Mapper…", ShowShortcuts),
+            MenuItem::Separator,
+            MenuItem::action("Toggle Local Recovery…", ToggleRecovery),
+        ]),
+        windows::menu(tabs, active),
+    ]
+}
+
+struct Tab {
+    editor: Entity<EditorState>,
+    file: Option<Source>,
+    title: String,
+    revision: u64,
+    saved: u64,
+    output_encoding: Option<String>,
+    manual_language: Option<SharedString>,
+    external: Option<&'static str>,
+    wrap: bool,
+    saving: bool,
+    reading: bool,
+    marks: input::GutterDecorationCollection,
+    _changes: Subscription,
+    _edits: Subscription,
+    _cursor: Subscription,
+}
+impl Tab {
+    fn dirty(&self) -> bool {
+        self.saved != self.revision
+    }
+}
+pub struct Pad {
+    tabs: Vec<Tab>,
+    active: usize,
+    counter: u32,
+    status: String,
+    open_request: u64,
+    recovery: session::Recovery,
+    find: Option<find::Panel>,
+    panes: panes::Panes,
+    tape: macros::Tape,
+    library: library::Library,
+    workspace: Workspace,
+    picker: Option<syntax::Picker>,
+    definitions: Vec<UserLanguage>,
+    language_error: Option<String>,
+    designer: Option<udl::Designer>,
+    outline: Option<outline::Panel>,
+    tab_scroll: ScrollHandle,
+    command_scroll: ScrollHandle,
+    frame: frame::Frame,
+    manager: Option<windows::Manager>,
+    shortcuts: shortcuts::Mapper,
+    dialog_focus: FocusHandle,
+    settings: settings::Settings,
+}
+
+impl Pad {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let frame = frame::Frame::new(window, cx);
+        let settings = settings::Settings::default();
+        settings.sync_theme(window, cx);
+        cx.observe_window_appearance(window, |pad, w, cx| {
+            pad.settings.sync_theme(w, cx);
+            cx.notify();
+        })
+        .detach();
+        let mut pad = Self {
+            tabs: vec![],
+            active: 0,
+            counter: 0,
+            status: String::new(),
+            open_request: 0,
+            recovery: session::Recovery::default(),
+            find: None,
+            panes: panes::Panes::default(),
+            tape: macros::Tape::default(),
+            library: library::Library::default(),
+            workspace: Workspace::default(),
+            picker: None,
+            definitions: vec![],
+            language_error: None,
+            designer: None,
+            outline: None,
+            tab_scroll: ScrollHandle::new(),
+            command_scroll: ScrollHandle::new(),
+            frame,
+            manager: None,
+            shortcuts: shortcuts::Mapper::default(),
+            dialog_focus: cx.focus_handle(),
+            settings,
+        };
+        pad.insert(None, String::new(), window, cx);
+        pad.restore(window, cx);
+        Self::watch_file(cx);
+        let view = cx.weak_entity();
+        window.on_window_should_close(cx, move |w, cx| {
+            view.update(cx, |this, cx| this.confirm_quit(w, cx))
+                .unwrap_or(true)
+        });
+        if let Some(p) = std::env::args_os()
+            .skip(1)
+            .find(|a| !a.to_string_lossy().starts_with('-'))
+        {
+            pad.open(PathBuf::from(p), window, cx);
+        }
+        pad
+    }
+
+    fn insert(
+        &mut self,
+        file: Option<Source>,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.insert_with_mode(file, value, None, window, cx);
+    }
+
+    fn insert_with_mode(
+        &mut self,
+        file: Option<Source>,
+        value: String,
+        manual: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = if let Some(source) = &file {
+            source
+                .path()
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            self.counter += 1;
+            format!("Untitled {}", self.counter)
+        };
+        let paged = file.as_ref().and_then(Source::page).is_some();
+        let manual_language = manual
+            .filter(|id| {
+                *id != languages::AUTO
+                    && (languages::mode(id).is_some() || udl::find(&self.definitions, id).is_some())
+            })
+            .map(|s| SharedString::from(s.to_owned()));
+        let lang = udl::resolve(
+            &self.definitions,
+            file.as_ref().map(Source::path),
+            &value,
+            manual_language.as_deref(),
+            paged,
+        );
+        let editor = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx)
+                .language(lang.clone())
+                .tab_size(self.settings.tab_size())
+                .line_number(self.settings.prefs.numbers)
+                .show_whitespaces(self.settings.prefs.whitespace)
+                .soft_wrap(false)
+                .default_value(value);
+            #[cfg(feature = "syntax")]
+            state.set_highlighter_factory(lexical::for_language(&self.definitions, &lang), cx);
+            completion::configure(
+                &mut state,
+                &lang,
+                &self.definitions,
+                self.settings.prefs,
+                paged,
+            );
+            state
+        });
+        if file.as_ref().and_then(Source::page).is_some() {
+            editor.update(cx, |state, cx| state.set_readonly(true, cx));
+        }
+        let edits = cx.subscribe(
+            &editor,
+            |pad, buffer, event: &input::InputEditsEvent, cx| {
+                pad.capture_edits(buffer.entity_id(), event, cx);
+            },
+        );
+        let changes = cx.subscribe_in(
+            &editor,
+            window,
+            |this, buffer, event: &InputEvent, w, cx| {
+                if matches!(event, InputEvent::Focus)
+                    && this.panes.split()
+                    && this.panes.review.is_none()
+                    && buffer.focus_handle(cx).is_focused(w)
+                    && let Some(i) = this.tabs.iter().position(|t| t.editor == *buffer)
+                    && this.active != i
+                {
+                    this.select(i, w, cx);
+                }
+
+                if matches!(event, InputEvent::Change)
+                    && let Some(t) = this.tabs.iter_mut().find(|t| t.editor == *buffer)
+                {
+                    if t.file.as_ref().and_then(Source::page).is_some() {
+                        return;
+                    }
+                    t.revision += 1;
+                    this.status.clear();
+                    this.schedule(cx);
+                    cx.notify();
+                }
+            },
+        );
+        let marks = editor.update(cx, |state, cx| {
+            state.create_gutter_decorations_collection(vec![], cx)
+        });
+        let mut last_cursor = (editor.read(cx).cursor(), editor.read(cx).selected_range());
+        let cursor = cx.observe(&editor, move |pad, buffer, cx| {
+            let current = (buffer.read(cx).cursor(), buffer.read(cx).selected_range());
+            if current != last_cursor {
+                last_cursor = current;
+                if pad
+                    .tabs
+                    .get(pad.active)
+                    .is_some_and(|tab| tab.editor == buffer)
+                {
+                    cx.notify();
+                }
+            }
+        });
+        self.tabs.push(Tab {
+            _cursor: cursor,
+            marks,
+            editor,
+            file,
+            title,
+            revision: 0,
+            saved: 0,
+            output_encoding: None,
+            manual_language,
+            external: None,
+            saving: false,
+            reading: false,
+            wrap: false,
+            _changes: changes,
+            _edits: edits,
+        });
+        self.select(self.tabs.len() - 1, window, cx);
+    }
+
+    fn select(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let next = self.tabs[index].editor.entity_id();
+        let old = self
+            .tabs
+            .get(self.active)
+            .map_or(next, |t| t.editor.entity_id());
+        if old != next {
+            self.stop_recording();
+        }
+        self.dismiss_tools();
+        self.panes.select(old, next);
+        self.active = index;
+        self.frame.dirty = true;
+        self.tab_scroll.scroll_to_item(index);
+        self.status.clear();
+        let tab = &self.tabs[index];
+        w.set_window_title(&format!("{} — {}", tab.title, PRODUCT.trim()));
+        w.set_document_path(tab.file.as_ref().map(Source::path));
+        tab.editor.focus_handle(cx).focus(w, cx);
+        self.schedule(cx);
+        cx.notify();
+    }
+
+    fn choose(&mut self, hint: &'static str, w: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(w, async move |view, cx| {
+            if let Ok(Ok(Some(paths))) = dialog.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = view.update_in(cx, |p, w, cx| {
+                    p.load_file(path, hint.to_owned(), None, w, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn open(&mut self, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
+        self.open_at(path, None, w, cx);
+    }
+
+    fn open_at(
+        &mut self,
+        path: PathBuf,
+        hit: Option<rspad::search::Hit>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_file(path, String::new(), hit, w, cx)
+    }
+    fn load_file(
+        &mut self,
+        path: PathBuf,
+        hint: String,
+        hit: Option<rspad::search::Hit>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_request += 1;
+        let request = self.open_request;
+        let initial = self.tabs[self.active].editor.clone();
+        let revision = self.tabs[self.active].revision;
+        self.status = "Opening…".into();
+        cx.notify();
+        let load = cx.background_spawn(async move { Source::open_with_hint(&path, &hint) });
+        cx.spawn_in(w, async move |view, cx| {
+            let result = load.await;
+            let _ = view.update_in(cx, |p, w, cx| {
+                if p.open_request != request {
+                    return;
+                }
+                let active = p.active;
+                let unchanged =
+                    p.tabs[active].editor == initial && p.tabs[active].revision == revision;
+                match result {
+                    Ok((source, text)) => {
+                        p.remember(Recent::from(&source), cx);
+                        if let Some(i) = p.tabs.iter().position(|t| {
+                            t.file.as_ref().is_some_and(|s| s.path() == source.path())
+                        }) {
+                            if unchanged {
+                                p.select(i, w, cx);
+                                if let Some(hit) = &hit {
+                                    p.highlight_hit(hit, cx);
+                                }
+                            }
+                            return;
+                        }
+                        let blank = unchanged
+                            && p.tabs.len() == 1
+                            && p.tabs[0].file.is_none()
+                            && !p.tabs[0].saving
+                            && revision == 0;
+                        if blank {
+                            p.stop_recording();
+                            p.tabs.clear()
+                        }
+                        p.insert(Some(source), text, w, cx);
+                        if !unchanged {
+                            p.select(active, w, cx)
+                        } else if let Some(hit) = &hit {
+                            p.highlight_hit(hit, cx);
+                        }
+                    }
+                    Err(e) => {
+                        p.status = if e == "Unknown encoding" {
+                            "Choose File → Open as Windows-1252 or Windows-1254".into()
+                        } else {
+                            e
+                        };
+                        cx.notify()
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn save(&mut self, copy: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.save_then(copy, None, w, cx);
+    }
+
+    fn save_then(
+        &mut self,
+        copy: bool,
+        batch: Option<windows::Batch>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let t = &mut self.tabs[self.active];
+        if t.saving || t.reading {
+            return;
+        }
+        if t.file.as_ref().and_then(Source::page).is_some() {
+            self.status = "Paged files are read-only".into();
+            cx.notify();
+            return;
+        }
+        let encoding = t.encoding().to_owned();
+        let buffer = t.editor.clone();
+        let revision = t.revision;
+        let snapshot = buffer.read(cx).text().clone();
+        let existing = if copy { None } else { t.file.clone() };
+        let dialog = existing.is_none().then(|| {
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            cx.prompt_for_new_path(&home, Some(&t.title))
+        });
+        t.saving = true;
+        cx.notify();
+        cx.spawn_in(w, async move |view, cx| {
+            let target = match dialog {
+                Some(dialog) => match dialog.await {
+                    Ok(Ok(Some(path))) => Some(Source::new_utf8(&path)),
+                    Ok(Ok(None)) => None,
+                    _ => Some(Err("Save dialog unavailable".to_owned())),
+                },
+                None => existing.map(Ok),
+            };
+            let result = cx
+                .background_spawn(async move {
+                    target.map(|file| {
+                        file.and_then(|mut source| {
+                            source.save_as_encoding(&snapshot.to_string(), &encoding)?;
+                            Ok(source)
+                        })
+                    })
+                })
+                .await;
+            let _ = view.update_in(cx, |p, w, cx| {
+                let Some(i) = p.tabs.iter().position(|t| t.editor == buffer) else {
+                    return;
+                };
+                let tab = &mut p.tabs[i];
+                tab.saving = false;
+                match result {
+                    Some(Ok(source)) => {
+                        tab.saved = revision;
+                        tab.external = None;
+                        tab.output_encoding = None;
+                        tab.title = source
+                            .path()
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+
+                        let recent = Recent::from(&source);
+                        tab.file = Some(source);
+                        tab.refresh_language(&p.definitions, p.settings.prefs, false, cx);
+                        p.remember(recent, cx);
+                        if i == p.active {
+                            p.select(i, w, cx)
+                        }
+                        p.write_later(true, cx);
+                        if let Some(batch) = batch {
+                            if p.tabs[i].revision != revision || p.tabs[i].reading {
+                                p.status =
+                                    "Stopped because the document changed during save".into();
+                            } else {
+                                if batch.close {
+                                    p.remove(i, w, cx);
+                                }
+                                p.run_batch(batch, w, cx);
+                            }
+                        }
+                    }
+                    Some(Err(e)) => {
+                        let _reply =
+                            w.prompt(PromptLevel::Warning, "Save failed", Some(&e), &["OK"], cx);
+                    }
+                    None => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn remove(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.stop_recording();
+        let keep = self.panes.remove(self.tabs[index].editor.entity_id());
+        if let Some(file) = self.tabs.remove(index).file {
+            self.workspace.closed.push(Recent::from(&file));
+            if self.workspace.closed.len() > 32 {
+                self.workspace.closed.remove(0);
+            }
+        }
+        let index = keep
+            .and_then(|id| self.tabs.iter().position(|t| t.editor.entity_id() == id))
+            .unwrap_or(index);
+        if self.tabs.is_empty() {
+            self.insert(None, String::new(), w, cx)
+        } else {
+            self.select(index.min(self.tabs.len() - 1), w, cx)
+        }
+        self.write_later(true, cx);
+    }
+
+    fn close(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.close_then(windows::Batch::closing(), w, cx);
+    }
+
+    fn close_then(&mut self, batch: windows::Batch, w: &mut Window, cx: &mut Context<Self>) {
+        if self.panes.review.is_some() {
+            return self.exit_review(w, cx);
+        }
+        let t = &self.tabs[self.active];
+        if t.saving || t.reading {
+            return;
+        }
+        if !t.dirty() {
+            self.remove(self.active, w, cx);
+            return;
+        }
+        let id = t.editor.clone();
+        let revision = t.revision;
+        let dialog = w.prompt(
+            PromptLevel::Warning,
+            "Save changes before closing?",
+            Some(&t.title),
+            &["Save", "Cancel", "Discard"],
+            cx,
+        );
+        cx.spawn_in(w, async move |view, cx| {
+            if let Ok(choice @ (0 | 2)) = dialog.await {
+                let _ = view.update_in(cx, |p, w, cx| {
+                    if let Some(i) = p.tabs.iter().position(|t| {
+                        t.editor == id && t.revision == revision && !t.saving && !t.reading
+                    }) {
+                        if choice == 0 {
+                            p.select(i, w, cx);
+                            p.save_then(false, Some(batch), w, cx);
+                        } else {
+                            p.remove(i, w, cx);
+                            p.run_batch(batch, w, cx);
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn confirm_quit(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.library.busy || self.tabs.iter().any(|t| t.saving) {
+            self.status = "Wait for saving to finish".into();
+            cx.notify();
+            return false;
+        }
+        if self.loading() {
+            self.status = "Wait for session restore to finish".into();
+            cx.notify();
+            return false;
+        }
+        if self.flush(cx) || self.tabs.iter().all(|t| !t.dirty()) {
+            return true;
+        }
+        let dialog = w.prompt(
+            PromptLevel::Warning,
+            "Discard unsaved changes and quit?",
+            Some("Recovery is off or unavailable. Save your changes before quitting."),
+            &["Cancel", "Discard and Quit"],
+            cx,
+        );
+        cx.spawn(async move |_, cx| {
+            if let Ok(1) = dialog.await {
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+        false
+    }
+}
+
+impl Render for Pad {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_outline(cx);
+        self.update_menus(w, cx);
+        let colors = chrome::Colors::current(cx);
+        let chrome::Colors {
+            bg,
+            ink,
+            line,
+            soft,
+            muted,
+        } = colors;
+        let current = &self.tabs[self.active];
+        w.set_window_edited(current.dirty());
+        let page = current.file.as_ref().and_then(Source::page);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .text_size(px(12.))
+            .bg(rgb(bg))
+            .text_color(rgb(ink))
+            .on_action(cx.listener(|p, _: &ShowFunctionList, w, cx| p.toggle_outline(w, cx)))
+            .on_action(cx.listener(|p, _: &CompleteWord, w, cx| p.complete(w, cx)))
+            .on_action(cx.listener(|p, _: &DefineLanguage, w, cx| p.design_language(w, cx)))
+            .on_action(cx.listener(|p, _: &ToggleToolbar, w, cx| {
+                p.change_settings(Change::Toolbar(!p.settings.prefs.toolbar), w, cx)
+            }))
+            .on_action(cx.listener(|p, _: &ToggleNumbers, w, cx| {
+                p.change_settings(Change::Numbers(!p.settings.prefs.numbers), w, cx)
+            }))
+            .on_action(cx.listener(|p, _: &ToggleWhitespace, w, cx| {
+                p.change_settings(Change::Whitespace(!p.settings.prefs.whitespace), w, cx)
+            }))
+            .on_action(cx.listener(|p, action: &syntax::SetLanguage, w, cx| {
+                p.choose_language(&action.0, w, cx)
+            }))
+            .on_action(cx.listener(|p, _: &ShowWindows, w, cx| p.show_windows(w, cx)))
+            .on_action(
+                cx.listener(|p, _: &ShowStyles, w, cx| {
+                    p.open_settings(settings::Page::Style, w, cx)
+                }),
+            )
+            .on_action(cx.listener(|p, _: &ShowShortcuts, w, cx| {
+                p.open_settings(settings::Page::Shortcuts, w, cx)
+            }))
+            .on_action(cx.listener(|p, action: &windows::Sort, _, cx| p.sort_tabs(*action, cx)))
+            .on_action(
+                cx.listener(|p, action: &windows::Activate, w, cx| p.activate(action.0, w, cx)),
+            )
+            .on_action(cx.listener(|p, _: &FirstTab, w, cx| p.select(0, w, cx)))
+            .on_action(cx.listener(|p, _: &LastTab, w, cx| p.select(p.tabs.len() - 1, w, cx)))
+            .on_action(cx.listener(|p, _: &MoveTabLeft, _, cx| {
+                p.reorder(
+                    p.tabs[p.active].editor.entity_id(),
+                    p.active.saturating_sub(1),
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|p, _: &MoveTabRight, _, cx| {
+                p.reorder(p.tabs[p.active].editor.entity_id(), p.active + 1, cx)
+            }))
+            .on_action(cx.listener(|p, _: &ShowSettings, w, cx| p.toggle_settings(w, cx)))
+            .on_action(
+                cx.listener(|p, _: &ZoomIn, w, cx| p.change_settings(Change::Zoom(1), w, cx)),
+            )
+            .on_action(
+                cx.listener(|p, _: &ZoomOut, w, cx| p.change_settings(Change::Zoom(-1), w, cx)),
+            )
+            .on_action(
+                cx.listener(|p, _: &ResetZoom, w, cx| p.change_settings(Change::ResetSize, w, cx)),
+            )
+            .capture_any_mouse_down(cx.listener(|p, e: &MouseDownEvent, w, cx| {
+                if p.panes.review.is_some()
+                    || p.designer.is_some()
+                    || p.picker.is_some()
+                    || p.manager.is_some()
+                    || p.settings.visible
+                {
+                    return;
+                }
+                if let Some(pair) = p.pane_indices()
+                    && let Some(i) = pair
+                        .into_iter()
+                        .find(|&i| p.tabs[i].editor.read(cx).hit_test(e.position).is_some())
+                    && i != p.active
+                {
+                    p.select(i, w, cx);
+                }
+                p.gutter_click(e, w, cx)
+            }))
+            .on_action(cx.listener(|p, _: &SplitView, w, cx| p.split(w, cx)))
+            .on_action(cx.listener(|p, _: &SwitchPane, w, cx| p.focus_other(w, cx)))
+            .on_action(cx.listener(|p, _: &CompareTabs, w, cx| p.compare(w, cx)))
+            .on_action(cx.listener(|p, _: &RecordMacro, w, cx| p.record(w, cx)))
+            .on_action(cx.listener(|p, _: &PlayMacro, w, cx| p.play(w, cx)))
+            .on_action(cx.listener(|p, _: &SavedMacros, w, cx| p.toggle_library(w, cx)))
+            .on_action(cx.listener(|p, _: &ClearMacro, _, cx| p.clear_macro(cx)))
+            .when(self.panes.review.is_none(), |root| {
+                root.on_action(cx.listener(|p, _: &ChooseLanguage, w, cx| p.toggle_language(w, cx)))
+                    .on_action(cx.listener(|p, _: &GoLine, w, cx| p.go_line(w, cx)))
+                    .on_action(cx.listener(|p, _: &RecentFiles, w, cx| p.recent_panel(w, cx)))
+                    .on_action(cx.listener(|p, _: &ReopenClosed, w, cx| p.reopen(w, cx)))
+                    .on_action(cx.listener(|p, _: &ReloadFile, w, cx| p.reload(w, cx)))
+                    .on_action(
+                        cx.listener(|p, _: &OpenWestern, w, cx| p.choose("Windows-1252", w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &OpenTurkish, w, cx| p.choose("Windows-1254", w, cx)),
+                    )
+                    .on_action(cx.listener(|p, _: &LineDuplicate, w, cx| {
+                        p.transform(transform::Op::Duplicate, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &LineDelete, w, cx| {
+                        p.transform(transform::Op::Delete, w, cx)
+                    }))
+                    .on_action(
+                        cx.listener(|p, _: &LineUp, w, cx| p.transform(transform::Op::Up, w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &LineDown, w, cx| {
+                            p.transform(transform::Op::Down, w, cx)
+                        }),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &LineAsc, w, cx| p.transform(transform::Op::Asc, w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &LineDesc, w, cx| {
+                            p.transform(transform::Op::Desc, w, cx)
+                        }),
+                    )
+                    .on_action(cx.listener(|p, _: &LineNumeric, w, cx| {
+                        p.transform(transform::Op::Numeric, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &LineNumericDesc, w, cx| {
+                        p.transform(transform::Op::NumericDesc, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &LineUnique, w, cx| {
+                        p.transform(transform::Op::Unique, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &LineNonblank, w, cx| {
+                        p.transform(transform::Op::Nonblank, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &LineUpper, w, cx| {
+                        p.transform(transform::Op::Upper, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &LineLower, w, cx| {
+                        p.transform(transform::Op::Lower, w, cx)
+                    }))
+                    .on_action(
+                        cx.listener(|p, _: &LineLf, w, cx| p.transform(transform::Op::Lf, w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &LineCrlf, w, cx| {
+                            p.transform(transform::Op::Crlf, w, cx)
+                        }),
+                    )
+                    .on_action(cx.listener(|p, _: &Encode0, _, cx| p.set_encoding("UTF-8", cx)))
+                    .on_action(cx.listener(|p, _: &Encode1, _, cx| p.set_encoding("UTF-8 BOM", cx)))
+                    .on_action(cx.listener(|p, _: &Encode2, _, cx| p.set_encoding("UTF-16 LE", cx)))
+                    .on_action(cx.listener(|p, _: &Encode3, _, cx| p.set_encoding("UTF-16 BE", cx)))
+                    .on_action(
+                        cx.listener(|p, _: &Encode4, _, cx| p.set_encoding("Windows-1252", cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &Encode5, _, cx| p.set_encoding("Windows-1254", cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &ColumnCursors, w, cx| p.column_edit(false, w, cx)),
+                    )
+                    .on_action(cx.listener(|p, _: &NumberColumn, w, cx| p.column_edit(true, w, cx)))
+                    .on_action(cx.listener(|p, _: &ToggleMark, _, cx| p.bookmark(None, cx)))
+                    .on_action(cx.listener(|p, _: &NextMark, w, cx| p.step_mark(false, w, cx)))
+                    .on_action(cx.listener(|p, _: &PreviousMark, w, cx| p.step_mark(true, w, cx)))
+                    .on_action(cx.listener(|p, _: &ClearMarks, _, cx| {
+                        p.tabs[p.active].marks.clear(cx);
+                        p.status = "Bookmarks cleared".into();
+                        p.schedule(cx);
+                        cx.notify();
+                    }))
+                    .on_action(cx.listener(|p, _: &AdvancedFind, w, cx| p.show_find(w, cx)))
+                    .on_action(
+                        cx.listener(|p, _: &FirstPage, w, cx| p.navigate(Direction::First, w, cx)),
+                    )
+                    .on_action(cx.listener(|p, _: &PreviousPage, w, cx| {
+                        p.navigate(Direction::Previous, w, cx)
+                    }))
+                    .on_action(
+                        cx.listener(|p, _: &NextPage, w, cx| p.navigate(Direction::Next, w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &LastPage, w, cx| p.navigate(Direction::Last, w, cx)),
+                    )
+                    .on_action(cx.listener(|p, _: &Save, w, cx| p.save(false, w, cx)))
+                    .on_action(cx.listener(|p, _: &SaveAs, w, cx| p.save(true, w, cx)))
+                    .on_action(cx.listener(|p, _: &Fold, _, cx| {
+                        p.tabs[p.active].editor.update(cx, |e, cx| e.fold_all(cx))
+                    }))
+                    .on_action(cx.listener(|p, _: &Unfold, _, cx| {
+                        p.tabs[p.active].editor.update(cx, |e, cx| e.unfold_all(cx))
+                    }))
+                    .on_action(cx.listener(|p, _: &Wrap, w, cx| p.toggle_wrap(w, cx)))
+            })
+            .capture_action(cx.listener(|p, _: &input::Escape, w, cx| {
+                if p.panes.comparing() {
+                    p.exit_review(w, cx);
+                    cx.stop_propagation();
+                } else if p.manager.is_some()
+                    || p.settings.visible
+                    || p.designer.is_some()
+                    || p.picker.is_some()
+                    || p.workspace.visible()
+                {
+                    p.close_tools(w, cx);
+                    cx.stop_propagation();
+                } else if p.library.visible() {
+                    p.toggle_library(w, cx);
+                    cx.stop_propagation();
+                } else if p.find.is_some() {
+                    p.hide_find(w, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_action(cx.listener(|p, _: &ToggleRecovery, w, cx| p.toggle_recovery(w, cx)))
+            .on_action(cx.listener(|p, _: &NewTab, w, cx| p.insert(None, String::new(), w, cx)))
+            .on_action(cx.listener(|p, _: &Open, w, cx| p.choose("", w, cx)))
+            .on_action(cx.listener(|p, _: &CloseTab, w, cx| {
+                if p.settings.visible || p.manager.is_some() || p.designer.is_some() {
+                    p.close_tools(w, cx);
+                } else {
+                    p.close(w, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|p, _: &NextTab, w, cx| p.select((p.active + 1) % p.tabs.len(), w, cx)),
+            )
+            .on_action(cx.listener(|p, _: &PreviousTab, w, cx| {
+                p.select((p.active + p.tabs.len() - 1) % p.tabs.len(), w, cx)
+            }))
+            .on_action(cx.listener(|p, _: &Quit, w, cx| {
+                if p.confirm_quit(w, cx) {
+                    cx.quit()
+                }
+            }))
+            .child(self.title_row(colors, w, cx))
+            .when(self.settings.prefs.toolbar, |root| {
+                root.child(self.toolbar(colors, w, cx))
+            })
+            .when(
+                !self.settings.prefs.hide_single || self.tabs.len() > 1,
+                |s| s.child(self.tab_strip(colors, cx)),
+            )
+            .children(self.language_panel(soft, line, ink, cx))
+            .children(self.workspace_panel(soft, line, ink, cx))
+            .children(self.external_banner(soft, line, cx))
+            .children(self.library_panel(soft, line, ink, cx))
+            .children(self.find_panel(soft, line, ink, cx))
+            .children(page.map(|page| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .h(px(30.))
+                    .bg(rgb(soft))
+                    .border_b_1()
+                    .border_color(rgb(line))
+                    .child(format!(
+                        "Read only   ·   Page {} of {}   ·   {:.2} MiB",
+                        if page.extended {
+                            format!("{}–{}", page.index + 1, page.index + 2)
+                        } else {
+                            (page.index + 1).to_string()
+                        },
+                        page.count,
+                        page.size as f64 / 1048576.0
+                    ))
+                    .child(
+                        div().flex().items_center().gap_1().children(
+                            [
+                                ("First", Direction::First, page.index > 0),
+                                ("Previous", Direction::Previous, page.index > 0),
+                                ("Next", Direction::Next, page.index + 1 < page.count),
+                                ("Last", Direction::Last, page.index + 1 < page.count),
+                            ]
+                            .into_iter()
+                            .map(|(label, dir, enabled)| {
+                                let button =
+                                    div().id(label).px_2().py_1().rounded_md().child(label);
+                                if enabled && !current.reading {
+                                    button.cursor_pointer().hover(|s| s.bg(rgb(line))).on_click(
+                                        cx.listener(move |p, _, w, cx| p.navigate(dir, w, cx)),
+                                    )
+                                } else {
+                                    button.text_color(rgb(muted))
+                                }
+                            }),
+                        ),
+                    )
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.content(line, soft, muted, cx)),
+                    )
+                    .children(self.outline_panel(colors, w, cx)),
+            )
+            .when(
+                self.settings.prefs.status_bar
+                    || self.recovery.warning.is_some()
+                    || !self.status.is_empty(),
+                |s| s.child(self.status_bar(colors, w, cx)),
+            )
+            .children(self.settings_panel(colors, cx))
+            .children(self.windows_panel(colors, cx))
+            .children(self.designer_panel(colors, cx))
+    }
+}

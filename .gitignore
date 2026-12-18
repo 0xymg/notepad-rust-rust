@@ -1,0 +1,16 @@
+/target
+/dist
+.DS_Store
+*.xcuserstate
+
+/gpui/target
+
+# Local design iterations and generated artifacts
+/generated_images/
+/assets/*.zip
+/assets/svg/*
+!/assets/svg/ferris-pencil.svg
+__pycache__/
+*.pyc
+.env
+.env.*

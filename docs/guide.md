@@ -1,0 +1,230 @@
+# Editor guide
+
+Local development builds for Apple Silicon, macOS 14 or newer. Both use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The Finder name, executable, menus and window titles follow the new name. The identifiers remain stable.
+
+## GPUI Kit 1.0.0
+
+The new editor lives in `gpui/`. Use stable Rust, Python 3, full Xcode and Apple's Metal toolchain. With the dependencies cached, run these commands from the project root.
+
+```sh
+scripts/package-gpui.sh
+open "dist/gpui/$(cat PRODUCT_NAME).app"
+```
+
+For a fresh machine, run the following once before packaging. The fetch uses registry sources. The first scripted build resolves the four local overrides in the lockfile. Subsequent builds use `--locked` and run offline.
+
+```sh
+xcodebuild -downloadComponent MetalToolchain
+xcrun metal --version
+cargo fetch --manifest-path gpui/Cargo.toml --target aarch64-apple-darwin
+scripts/gpui.sh build
+```
+
+The manifest pins GPUI Kit to exactly 1.0.0. It supplies Editor and EditorState through GPUI Component 1.0.0 and uses GPUI 0.3.0. The stable Rust build uses disposable copies of gpui, gpui_platform_apple, gpui_platform_macos and gpui-component under `target/gpui-compat`. The staged gpui-component exposes both highlighter factories. The build script supplies a GraphQL query, enables the correct EJS and ERB injections and handles heading colors for Syntect. The script substitutes stable equivalents for DropGuard and map_or_default and precompiles shaders with Metal. The registry sources and GPUI Kit remain unchanged. Use scripts/gpui.sh for GPUI builds, tests and Clippy so Cargo uses these overrides.
+
+For an existing checkout with the generated overrides, fetch new dependencies with the checked-in lockfile. Version 0.8.0 locks `cc` to 1.2.67 to satisfy both Tree-sitter and the SQL grammar.
+
+```sh
+cargo fetch --locked --manifest-path gpui/Cargo.toml --config "$PWD/target/gpui-compat/config.toml" --target aarch64-apple-darwin
+scripts/gpui.sh test --locked
+```
+
+By default the build uses a staged offline cache if `target/gpui-cargo/registry/index` exists. To use the standard Cargo cache after fetching there, run `CARGO_HOME="$HOME/.cargo" scripts/package-gpui.sh`.
+
+The first window prepares Metal pipelines in parallel with AppKit startup. If the worker has no finished result for the chosen GPU, GPUI performs setup on the window thread. To build with synchronous setup, run `RSPAD_PARALLEL_METAL=0 scripts/package-gpui.sh`. Run the usual packaging command again to restore the default. See [launch measurements](../PERFORMANCE.md) for timings and scope.
+
+- Use ⌘N/O/S/W, ⇧⌘S and Control-Tab for documents. Use ⌘F and ⌥⌘F for search and replacement. Toggle wrap with ⌥⌘W. Fold and unfold with ⌥⌘[ and ⌥⌘].
+- Save checks the original file revision. Save and Save As use the encoding shown in the status bar. Save As requires an unused filename. The AppKit bundle retains its original profile and recovery history.
+- Local recovery is on by default. Draft text is stored in plain text under `~/Library/Application Support/sh.312.rspad.gpui`, with a private directory and owner-only files. Normal checkpoints retain one older generation. File → Toggle Local Recovery removes both checkpoints when turned off. Damaged records moved aside during recovery may remain in the profile.
+- The editor schedules a checkpoint after 750 ms of inactivity or five seconds of continuous edits. Quitting with ⌘Q or closing the window flushes the current state. Closing a dirty tab and choosing Discard removes that draft. Keep a saved copy of important work. A crash can lose changes since the last completed write.
+- Restoring a draft retains its original encoding and on-disk revision. If another program changed the file, use Save As. Unmodified tabs reopen from disk. A second process cannot write the same recovery profile.
+- UTF-8 files of 10 MiB or more and files with lines reaching 256 KiB use a read-only viewer with 64 KiB pages. Use ⌘[ and ⌘] for previous and next, ⇧⌘B and ⇧⌘E for first and last. The gutter and ⌘F use the loaded text. Use ⇧⌘F for all pages. Use File → Reload from Disk after an external change.
+
+### Window and document controls in 0.9.1
+
+The app draws the macOS window controls in the menu row. Drag the empty title area to move the window. Green toggles full screen, and Option-clicking it zooms the window. The grouped toolbar and document tabs each have their own row. Use View → Toggle Toolbar to recover space.
+
+Window lists the open tabs and provides navigation, movement and sorting commands. Use Window → Windows… (⇧⌘L) for the document list. Click a column to preview the order, click again to reverse it and choose Sort Tabs to apply it. The active document stays selected in the editor. Size is measured in bytes of editor text or the total file size for paged files. Modified shows the disk timestamp at the last load or save in UTC.
+
+Double-click a row or press Return on a single selection to activate it. Use ⌘-click to toggle rows, Shift to extend a selection, the arrow keys to navigate or ⌘A to select all. Save and Close process the selection in list order. Each modified tab prompts separately on close. Cancel stops the remaining operations. Earlier saves and closes stay in effect.
+
+### Appearance and editor settings
+
+Open Settings → Preferences… (⌘,) or click the toolbar gear. Select a category on the left. Preferences apply immediately to both editor panes and new tabs. Click Close or press Escape to return. Reset preferences restores the display and indentation defaults. Recovery, history and shortcut mappings are separate.
+
+Settings → Style Configurator… previews the selected theme, font and size. Settings → Shortcut Mapper… lets you add an unused Command or Control combination to a listed command. The original bindings remain available. Additional shortcuts are saved in `shortcuts-v1.json` in the GPUI profile.
+
+| Setting | Options | Default |
+|---|---|---|
+| Theme | System, Light, Dark | System |
+| Toolbar | Hide, small icons or large icons | Small icons |
+| Tab bar | Hide a single tab, show close buttons | Always visible with close buttons |
+| Status bar | Show or hide | Show |
+| Editor font | Menlo, Monaco, Courier | Menlo |
+| Font size | 10–32 px | 13 px |
+| Indentation | Spaces or tabs, width 2, 4 or 8 | 4 spaces |
+| Line numbers | Show or hide | Show |
+| Whitespace marks | Show or hide | Hide |
+
+Use ⌘+ or ⌘= to increase the document font size, ⌘− to decrease it and ⌘0 to return to 13 px. Changing indentation affects future input. Existing text stays intact. Editor preferences are stored separately from recovery in `preferences-v1.json` in the GPUI profile. They remain available with recovery off.
+
+The tab bar scrolls to the selected tab. Hover over a filename to see its path. A dot replaces the document icon for unsaved changes. Click the position in the status bar to go to a line, the language to choose a highlighting mode, or the wrap indicator to toggle wrapping for the active tab. The indentation and size indicators open Indentation and Style Configurator. The line ending indicator reports the first break in the loaded text. A dash means no break was found. Narrow windows hide secondary controls. The menu commands stay available.
+
+### Language tools in 0.9.4
+
+#### User-defined languages
+
+Choose **Language → Define your language…** to create, edit or remove a language. Enter a name, extensions and space-separated literal keywords. You can define a line comment, a pair of block comment markers, a function keyword and case-insensitive matching. The editor uses your current theme for keywords, comments, strings and numbers. To start from an example, import [tasks.xml](examples/tasks.xml) and set the function keyword to `task`.
+
+The importer accepts a UTF-8 XML document up to 1 MiB with one Notepad++ UserLang definition. It reads the name, extensions, case flag, keyword groups and simple UDL 2.x comment markers. Keyword groups share a style. XML styling, folding, nested delimiters, multiword tokens and operator settings are outside this subset. Review the fields before clicking Save language. To share the definitions between installations, copy `languages-v1.json` in the GPUI profile with both editors closed.
+
+Manual selection overrides file detection. A custom extension overrides a built-in association. Choose **Automatic** to follow the filename again. Custom names appear under **User Defined** in both Language menus and in **Search Languages**. The language file is independent of draft recovery. It accepts up to 512 KiB total and 2,048 keywords per language.
+
+#### Local completion
+
+The default trigger is three characters. Under **Settings → Preferences → Language**, choose one to five characters or turn off automatic suggestions. **Edit → Complete Word** (Control-Space) works with automatic suggestions off. Navigate with the arrow keys, press Return to accept or Escape to dismiss.
+
+Completion matches prefixes against up to 32,768 characters on each side of the cursor and the active keyword list, where available. It offers up to 48 matches. Choosing one replaces the identifier around the caret. Plain text uses nearby words. The provider has no network dependency or project-wide type information.
+
+#### Function List
+
+Open **View → Function List** (⌥⌘J). Click a symbol or filter by name and press Return to visit the first result. The sort control switches between source order and alphabetical order. The panel follows the active tab. It indexes editable buffers up to 2 MiB and shows at most 2,000 symbols.
+
+Declaration support varies by language. The panel extracts syntax-tree declarations for languages including Rust, Python, JavaScript, C, Go and Java. Additional rules cover common function declarations, SQL definitions, Markdown headings, INI sections and custom function keywords. Some syntax modes have no outline. The panel pauses during comparison.
+
+### Syntax highlighting
+
+The Language menu and the lower-left dropdown offer 131 languages and formats in 12 alphabetical groups. Click or right-click the language in the status bar to open the dropdown. Language → Search Languages… (⌥⌘L) opens a floating search field. Search by language, extension or filename, then press Return for the first match or click a language. Escape closes the picker. Choose Plain Text to turn highlighting off for the tab, or Automatic to resume detection. A dot after the language marks a manual choice. The choice follows the tab through Save As and local session recovery.
+
+Automatic detection checks filenames such as `Cargo.lock`, `Gemfile`, `.bashrc`, `.env.local`, `Dockerfile.dev` and `CMakeLists.txt`, then extensions. If neither matches, it checks the beginning of the file for XML, SVG, PHP, Git diffs and interpreter lines such as `#!/usr/bin/env python3`. Detection runs on open, save and reload. Unknown formats and read-only paged files use plain text.
+
+For ambiguous suffixes, the editor defaults to Objective-C for `.m` and Pascal for `.pp`. A MATLAB function, class or leading percent comment switches `.m` to MATLAB. A Puppet class, node declaration or a path inside `manifests/` selects Puppet for `.pp`. Shell scripts such as `.zshrc` share Bash highlighting. The Language menu can override detection for any editable file.
+
+| Engine | Modes | Behavior |
+|---|---:|---|
+| Tree-sitter | 35 | Incremental parsing. HTML includes JavaScript and CSS, EJS includes JavaScript and ERB includes Ruby. |
+| Syntect | 71 | Loads the two-face syntax collection on first use. Documents over 64 KiB are parsed in the background. Folding uses braces. |
+| Local rules | 25 | Compiles each ruleset on first use and colors requested lines. No syntax-tree folding. Nested constructs and multiline strings may be incomplete. |
+
+The [language registry](../gpui/src/editor/languages.rs) lists all 131 modes and their file extensions. Automatic and Plain Text are separate controls. The 35 Tree-sitter languages include Astro, CMake, Diff, EJS, Elixir, ERB, GraphQL, Kotlin, Lua, Makefile, PHP, Protocol Buffers, Scala and Zig, which previously used local rules. Syntect adds AppleScript, Assembly (x86), Fish, Fortran, F#, Groovy, Julia, MATLAB, Sass, SCSS, Solidity, Vue and more.
+
+### Daily editing in 0.7.0
+
+| Command | Shortcut |
+|---|---|
+| Go to a file line | ⌘G |
+| Show recent files | ⇧⌘O |
+| Reopen the last closed file | ⇧⌘T |
+| Duplicate lines | ⇧⌘D |
+| Delete lines | ⇧⌘K |
+| Move lines up or down | ⌥↑ or ⌥↓ |
+| Uppercase or lowercase | ⇧⌘U or ⌥⌘U |
+
+Drag a tab onto a different tab to move it to that position while keeping the same active document. Recent Files shows up to 20 paths. Local recovery saves these paths in the session checkpoint. With recovery off, history stays in memory. Reopen Closed Tab reads the latest disk content from up to 32 recently closed paths in this process. Discarded edits and untitled drafts cannot be reopened. Clear history clears both lists and leaves open tabs alone.
+
+Go to Line accepts positive line numbers starting at 1. In the read-only viewer the editor scans LF boundaries from the start of the file in a background task. Escape cancels the scan. The gutter still shows page-local lines.
+
+Use Lines for ascending or descending text and numeric sorting, removing duplicate lines and removing whitespace-only lines. These commands use complete selected lines, or the entire document when the selection is empty. A selection ending at the start of another line excludes that line. Text sort is case-sensitive and uses Unicode order. Numeric sort reads the first whitespace-delimited field as a floating-point number and keeps nonnumeric rows at the end. Duplicate removal keeps the first exact occurrence.
+
+Duplicate, Delete and Move use the current line or complete selected lines. Format → Uppercase and Lowercase use the exact selection or the current line and Unicode default case mapping. Format → Convert to LF or CRLF normalizes the whole document. These text edits require one selection in an editable tab. Each edit uses a single undo transaction. Bookmarks retain their line numbers.
+
+Format also selects the encoding for the next save. Choose UTF-8 with or without BOM, UTF-16 LE or BE with BOM, Windows-1252 or Windows-1254. The output choice travels with an unsaved draft. A character that cannot round-trip through a legacy encoding blocks the save. To read legacy text, choose File → Open as Windows-1252 or Windows-1254 before opening the file. An existing BOM takes priority.
+
+The active tab checks disk metadata every two seconds. A banner warns about changes or a missing file. Reload replaces a clean buffer and clears undo history. If you edited the tab, save a copy under a new name or deliberately discard the edits before reopening. The original revision check still runs on save.
+
+### Advanced Find and editing
+
+Open Advanced Find with ⇧⌘F. Choose File, Selection, Open Tabs or Folder. Enter runs Find All, Escape closes the panel. Click a result to select the match. The panel supports case and word filters, literal search, escaped line breaks and tabs, and Rust regex with capture expansion such as `$1`. Replace All is undoable and limited to the active editable file or its selection. Stop cancels a pending operation. On paged tabs, All Pages streams the file in the background. Open Tabs includes the entire contents of paged files. The result list reports file line numbers counted by LF. Clicking a hit loads its page and, if needed, the next one so you can select the whole match. The read-only viewer shows the page range. Page and Selection restrict search to loaded text.
+
+All Pages supports literal and escaped queries, case and word filters, and regular expressions with a finite maximum length of 65,528 UTF-8 bytes. Use a bounded repetition such as `.{0,80}` for a variable-length gap. Page and Selection accept unbounded regex. Searches stop at 500 results. The viewer checks file identity and version before jumping to a result.
+
+Open Tabs includes unsaved changes. Folder searches disk, skips hidden files, symlinks, binary data, files above 4 MiB and common build directories, and applies simple per-directory .gitignore patterns. It shows the first match per line. Scans stop at 50,000 entries or 500 results. For multiline searches open the file in the editor.
+
+| Command | Shortcut |
+|---|---|
+| Toggle a bookmark | Click the line number or press ⌘F2 |
+| Next or previous bookmark | F2 or ⇧F2 |
+| Add one caret per selected line | ⌥⌘C |
+| Number selected lines from 1 | ⌥⌘N |
+| Place additional cursors | Option-click |
+| Select a rectangular block | Option-Shift-drag |
+
+Column commands take the first selected character's column, clamp to shorter lines and allow up to 5,000 lines. A selection ending at the beginning of a line excludes that line. Bookmarks on editable tabs are stored with local recovery. Lines → Clear Bookmarks clears the active tab.
+
+### Split editors, comparison and macros
+
+| Command | Shortcut |
+|---|---|
+| Split or join the current view | ⌥⌘2 |
+| Focus the other editor | ⌥⌘O |
+| Compare the two editors or cancel | ⌥⌘D |
+| Leave comparison | Escape or ⌘W |
+| Start or stop recording text edits | ⌥⌘R |
+| Play the last recording | ⌥⌘P |
+| Open saved macros | ⇧⌘M |
+
+Split pairs the active tab with its previous neighbor, or with the next tab when the first is active. If only one tab is open, Split creates a blank second tab. Click a pane to work in it. Selecting a third tab replaces the focused pane. Join keeps both tabs open. Recovery restores documents in a single view.
+
+Compare reads the current text including unsaved edits. Choose Unified or Side by side and use Previous or Next to move between changes. Done returns to editing. Carriage returns appear as ␍ and a literal marker is escaped with ␛. This is a read-only text comparison, limited to 2 MiB and 50,000 lines per editable tab. Paged files are excluded. Changing either tab invalidates a pending comparison.
+
+Record captures insertions, deletions and distances between edits in one document. Start with one cursor. A tab change stops recording. Playback starts at the beginning of the current selection and uses the original deletion lengths in Unicode scalar values. One Undo reverses a whole playback. Movements outside the target or inside a CRLF cancel the entire operation. The last recording remains in memory until a new recording, Macro → Clear Recording or quit. The limit is 1,024 edits, 1 MiB of inserted text and a 1 MiB replacement span in the original document. Normal document recovery still applies to edited text.
+
+To keep a recording, stop it, open Macros (⇧⌘M), enter a unique name and press Return or Save recording. Run applies a saved macro to the current document without replacing the last temporary recording. Delete asks for confirmation. Up to 64 named macros fit in an 8 MiB library. Names can contain up to 64 characters.
+
+Saved macros include inserted text in plain text. Avoid saving sensitive edits. The editor loads the private `macros-v1.json` file in the GPUI profile only when you open the panel. Turning off session recovery or clearing the temporary recording leaves explicitly saved macros intact. A damaged library is left untouched.
+
+### Verification
+
+```sh
+cargo test --locked --offline
+scripts/gpui.sh test --locked
+scripts/gpui.sh clippy --locked --all-targets -- -D warnings
+```
+
+## AppKit fallback
+
+The remaining sections describe the earlier AppKit build with bundle ID `sh.312.rspad`.
+
+From this directory, with full Xcode, stable Rust 1.95 and Python 3 installed, run the following. On a new machine with an empty registry cache, first run `cargo fetch --locked --target aarch64-apple-darwin` with internet access.
+
+```sh
+scripts/build.sh
+scripts/run.sh
+# or open an explicit file
+scripts/run.sh README.md
+```
+
+The build produces a locally ad hoc signed app in dist. Open it in Finder. A copy in the user's Applications folder can be indexed by Spotlight. No installer, background process, global associations, network service, telemetry, publication, Developer ID or notarization.
+
+## Editing
+
+- Use ⌘N/O/S/W, ⇧⌘S, ⇧⌘T and Control-Tab for documents. Drag tabs to reorder. ⌘, opens settings. View includes zoom, wrapping, whitespace, system/light/dark modes and toolbar visibility.
+- ⇧⌘P filters commands. Navigate with arrows and Return. Control-G jumps to a line. Click a line number to bookmark it. See Lines for editing commands. Option-click adds an insertion point. Option-Shift-drag selects columns on unwrapped lines. The two column commands use the beginning of the selection as their insertion column.
+- ⌘F opens Find, ⌥⌘F opens Replace. ⌘G and ⇧⌘G navigate. Select File, Selection, Open Tabs or Folder, then use All. ⇧⌘F selects Folder. Press Escape to cancel. Regex uses Rust regex with multiline anchors and Unicode, $1 and ${name} capture expansion. No Boost lookaround, backreferences in patterns or PCRE2. Escaped mode interprets backslash n, t and r.
+- The Encoding menu separates reopening from conversion. A BOM wins. Reopen discards edits only after confirmation and successful reading. Protected files can be edited in memory then saved elsewhere. If the status says Changed on disk, use Save As or reload. The status EOL is sampled on load.
+- Logs at or above 100 MiB and lines reaching 256 KiB open in a read-only 64 KiB page viewer. Use ⌘[ and ⌘] for pages, ⇧⌘E for the last page, ⇧⌘B for the first. Find advances by case-sensitive UTF-8 literal. Line numbers are page-local.
+- Private settings, manifest and drafts are under ~/Library/Application Support/sh.312.rspad. Drafts are local plaintext protected by filesystem permissions, with one prior generation. Recovery checkpoints after 750 ms idle, every five seconds and at quit. Turning off recovery stops new checkpoints. Use Clear recovery history to remove prior records. Quit prompts for unsaved work when recovery is off.
+
+## Engineering and verification
+
+Rust owns file I/O, strict codecs, checked sibling replacement, positional pages, search and cancellation. The Swift shell calls the static library through a JSON C ABI. NSTextStorage is the only mutable document text. Cocoa UTF-16 offsets are used for selections. The line index updates affected rows and shifts later offsets. The layout manager applies temporary colors only around visible text. Code is in src and mac. The requested GPUI Kit and Tree-sitter crates were absent from the offline registry. This AppKit build is a functional fallback. It does not validate the GPUI design.
+
+```sh
+export CARGO_NET_OFFLINE=true
+cargo fmt --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+xcrun swift-format lint --strict mac/*.swift
+scripts/build.sh
+scripts/probe.sh
+python3 scripts/fixtures.py
+scripts/check-ui.sh --standalone
+scripts/check-ui.sh --standalone bench
+scripts/check-ui.sh --standalone logs
+scripts/check-ui.sh --standalone idle
+python3 scripts/summary.py
+python3 scripts/fixtures.py clean
+```
+
+Use a normal macOS graphical login for testing. Omit --standalone where the test host permits bundle registration. The standalone harness compares the copied executable byte for byte. It uses isolated test-* profiles, insertText, an explicit finishLaunching and a main run loop. It never simulates input in a user's other apps. SIGKILL is sent only to the test process after a confirmed checkpoint. The harness writes synthetic data under target and timings under benchmarks. Large fixtures consume roughly 1.15 GiB before cleanup. See [PERFORMANCE.md](../PERFORMANCE.md) for limitations and collected evidence.
+

@@ -1,0 +1,393 @@
+//! Private, atomic checkpoints shared by native Rust editor views.
+pub mod macros;
+pub mod preferences;
+use crate::document::Source;
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tempfile::NamedTempFile;
+
+const CURRENT: &str = "session-v1.json";
+const PREVIOUS: &str = "previous-v1.json";
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Record<T> {
+    pub file: Option<Source>,
+    #[serde(default)]
+    pub output_encoding: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_language: Option<String>,
+    pub title: String,
+    pub wrap: bool,
+    #[serde(default)]
+    pub bookmarks: Vec<usize>,
+    pub cursor: (u32, u32),
+    // None means reopen from disk. An empty draft is a real edit.
+    pub draft: Option<T>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Default)]
+pub struct Session<T> {
+    #[serde(default)]
+    pub recent: Vec<Recent>,
+    pub active: usize,
+    pub tabs: Vec<Record<T>>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Recent {
+    pub path: PathBuf,
+    pub hint: String,
+}
+
+impl From<&Source> for Recent {
+    fn from(file: &Source) -> Self {
+        Self {
+            path: file.path().to_owned(),
+            hint: file.legacy_hint().into(),
+        }
+    }
+}
+
+pub struct Store {
+    dir: PathBuf,
+    _lock: File,
+    // Background snapshots can finish out of order, especially during quit.
+    last: Mutex<u64>,
+    macro_lock: Mutex<()>,
+}
+
+pub struct Restored {
+    pub store: Store,
+    pub session: Session<String>,
+    pub fallback: bool,
+    pub enabled: bool,
+}
+
+fn read(path: &Path) -> io::Result<Session<String>> {
+    let session: Session<String> = serde_json::from_slice(&fs::read(path)?)?;
+    if session.active >= session.tabs.len().max(1)
+        || session
+            .tabs
+            .iter()
+            .any(|t| t.file.as_ref().is_some_and(|s| !s.path().is_absolute()))
+    {
+        return Err(io::Error::other("Invalid session metadata"));
+    }
+    Ok(session)
+}
+
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+impl Store {
+    pub fn open(dir: PathBuf) -> io::Result<Restored> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)?;
+        if !dir.symlink_metadata()?.is_dir() {
+            return Err(io::Error::other("Expected a private profile directory"));
+        }
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        let lock = File::options()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(dir.join("session.lock"))?;
+        lock.try_lock()
+            .map_err(|_| io::Error::other("Session is already in use"))?;
+        let enabled = !dir.join("disabled").try_exists()?;
+        let current = dir.join(CURRENT);
+        let previous = dir.join(PREVIOUS);
+        let mut fallback = false;
+        let session = if !enabled || (!current.try_exists()? && !previous.try_exists()?) {
+            Session::default()
+        } else {
+            match read(&current) {
+                Ok(data) => data,
+                Err(_) => {
+                    let data = read(&previous)?;
+                    // Keep the valid backup until the next successful checkpoint.
+                    if current.try_exists()? {
+                        let quarantine = NamedTempFile::new_in(&dir)?.into_temp_path();
+                        let path = quarantine.keep().map_err(|e| e.error)?;
+                        fs::rename(&current, path)?;
+                    }
+                    fallback = true;
+                    data
+                }
+            }
+        };
+        Ok(Restored {
+            store: Self {
+                dir,
+                _lock: lock,
+                last: Mutex::new(0),
+                macro_lock: Mutex::new(()),
+            },
+            session,
+            fallback,
+            enabled,
+        })
+    }
+
+    pub fn checkpoint<T: ToString>(
+        &self,
+        generation: u64,
+        state: Session<T>,
+        purge: bool,
+    ) -> io::Result<()> {
+        let mut last = self
+            .last
+            .lock()
+            .map_err(|_| io::Error::other("Session unavailable"))?;
+        if generation <= *last {
+            return Ok(());
+        }
+        let mut temp = NamedTempFile::new_in(&self.dir)?;
+        let state = Session {
+            recent: state.recent,
+            active: state.active,
+            tabs: state
+                .tabs
+                .into_iter()
+                .map(|t| Record {
+                    file: t.file,
+                    output_encoding: t.output_encoding,
+                    manual_language: t.manual_language,
+                    title: t.title,
+                    wrap: t.wrap,
+                    bookmarks: t.bookmarks,
+                    cursor: t.cursor,
+                    draft: t.draft.map(|text| text.to_string()),
+                })
+                .collect(),
+        };
+        {
+            let mut writer = io::BufWriter::new(temp.as_file_mut());
+            serde_json::to_writer(&mut writer, &state)?;
+            writer.flush()?;
+        }
+        temp.as_file().sync_all()?;
+        let current = self.dir.join(CURRENT);
+        let previous = self.dir.join(PREVIOUS);
+        if purge {
+            remove(&previous)?;
+        } else if current.try_exists()? {
+            // The current generation stays readable until atomic replacement.
+            remove(&previous)?;
+            fs::hard_link(&current, &previous)?;
+        }
+        temp.persist(current)?;
+        *last = generation;
+        File::open(&self.dir)?.sync_all()
+    }
+
+    pub fn set_enabled(&self, generation: u64, enabled: bool) -> io::Result<()> {
+        let mut last = self
+            .last
+            .lock()
+            .map_err(|_| io::Error::other("Session unavailable"))?;
+        if generation <= *last {
+            return Ok(());
+        }
+        *last = generation;
+        let marker = self.dir.join("disabled");
+        if enabled {
+            remove(&marker)?;
+        } else {
+            File::create(&marker)?.sync_all()?;
+            remove(&self.dir.join(PREVIOUS))?;
+            remove(&self.dir.join(CURRENT))?;
+        }
+        File::open(&self.dir)?.sync_all()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Command;
+
+    fn sample(text: &str) -> Session<&str> {
+        Session {
+            recent: vec![],
+            active: 1,
+            tabs: vec![
+                Record {
+                    file: None,
+                    output_encoding: None,
+                    manual_language: None,
+                    title: "Untitled 1".into(),
+                    wrap: false,
+                    bookmarks: vec![0],
+                    cursor: (0, 0),
+                    draft: Some(""),
+                },
+                Record {
+                    file: None,
+                    output_encoding: None,
+                    manual_language: None,
+                    title: "Untitled 2".into(),
+                    wrap: true,
+                    bookmarks: vec![0],
+                    cursor: (1, 2),
+                    draft: Some(text),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn old_sessions_accept_new_history_and_pending_conversion() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let old=br#"{"active":0,"tabs":[{"title":"Untitled 1","file":null,"wrap":false,"cursor":[0,0],"draft":"text"}]}"#;
+        fs::write(dir.join(CURRENT), old).unwrap();
+        let restored = Store::open(dir.into()).unwrap();
+        let mut state = restored.session;
+        assert_eq!(state.tabs[0].output_encoding, None);
+        assert_eq!(state.tabs[0].manual_language, None);
+        state.tabs[0].manual_language = Some("typescript".into());
+        assert!(state.recent.is_empty());
+        let entry = Recent {
+            path: dir.join("İstanbul.txt"),
+            hint: "Windows-1254".into(),
+        };
+        state.recent.push(entry.clone());
+        state.tabs[0].output_encoding = Some("UTF-16 BE".into());
+        restored.store.checkpoint(1, state, false).unwrap();
+        drop(restored.store);
+        let restored = Store::open(dir.into()).unwrap();
+        assert_eq!(
+            restored.session.tabs[0].output_encoding.as_deref(),
+            Some("UTF-16 BE")
+        );
+        assert_eq!(restored.session.recent, vec![entry]);
+        assert_eq!(
+            restored.session.tabs[0].manual_language.as_deref(),
+            Some("typescript")
+        );
+        let mut cleared = restored.session;
+        cleared.recent.clear();
+        restored.store.checkpoint(1, cleared, true).unwrap();
+        assert!(!dir.join(PREVIOUS).exists());
+        assert!(read(&dir.join(CURRENT)).unwrap().recent.is_empty());
+    }
+
+    #[test]
+    fn killed_after_checkpoint() {
+        const KEY: &str = "RSPAD_TEST_CHILD_TEMP";
+        const BODY: &str = "İzmir\r\n🦀e\u{301}";
+        if let Some(dir) = std::env::var_os(KEY) {
+            let store = Store::open(PathBuf::from(dir)).unwrap().store;
+            store.checkpoint(1, sample(BODY), false).unwrap();
+            // The test child alone terminates here, without running destructors.
+            unsafe {
+                libc::raise(libc::SIGKILL);
+            }
+            panic!("signal failed");
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "recovery::tests::killed_after_checkpoint"])
+            .env(KEY, tmp.path())
+            .status()
+            .unwrap();
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
+        let state = Store::open(tmp.path().into()).unwrap().session;
+        assert_eq!(state.active, 1);
+        assert_eq!(state.tabs[0].draft.as_deref(), Some(""));
+        let tab = &state.tabs[state.active];
+        assert_eq!(tab.draft.as_deref(), Some(BODY));
+        assert_eq!(tab.cursor, (1, 2));
+        assert!(tab.wrap);
+        assert_eq!(tab.bookmarks, vec![0]);
+        assert_eq!(
+            fs::metadata(tmp.path()).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(tmp.path().join(CURRENT))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn stale_writers_and_disabled_recovery() {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || Store::open(tmp.path().into());
+        let store = open().unwrap().store;
+        assert!(open().is_err());
+        store.checkpoint(2, sample("latest"), false).unwrap();
+        store.checkpoint(1, sample("older"), false).unwrap();
+        assert_eq!(
+            read(&tmp.path().join(CURRENT)).unwrap().tabs[1]
+                .draft
+                .as_deref(),
+            Some("latest")
+        );
+        store.checkpoint(3, sample("newer"), true).unwrap();
+        assert!(!tmp.path().join(PREVIOUS).exists());
+        store.set_enabled(4, false).unwrap();
+        store.checkpoint(3, sample("late"), false).unwrap();
+        assert!(!tmp.path().join(CURRENT).exists());
+        drop(store);
+        let reopened = open().unwrap();
+        assert!(!reopened.enabled);
+        assert!(reopened.session.tabs.is_empty());
+        reopened.store.set_enabled(1, true).unwrap();
+        drop(reopened);
+        assert!(open().unwrap().enabled);
+    }
+
+    #[test]
+    fn broken_session_falls_back_without_overwriting_bad_data() {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || Store::open(tmp.path().into());
+        let store = open().unwrap().store;
+        store.checkpoint(1, sample("first"), false).unwrap();
+        store.checkpoint(2, sample("second"), false).unwrap();
+        drop(store);
+        fs::write(tmp.path().join(CURRENT), "{").unwrap();
+        let restored = open().unwrap();
+        assert!(restored.fallback);
+        assert_eq!(restored.session.tabs[1].draft.as_deref(), Some("first"));
+        drop(restored);
+        fs::write(tmp.path().join(PREVIOUS), "broken").unwrap();
+        assert!(open().is_err());
+        assert_eq!(fs::read(tmp.path().join(PREVIOUS)).unwrap(), b"broken");
+    }
+
+    #[test]
+    fn restored_source_keeps_revision_and_encoding() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("input.txt");
+        fs::write(&path, [255, 254, 65, 0]).unwrap();
+        let (file, _) = Source::open(&path).unwrap();
+        let mut state = sample("new");
+        state.tabs[1].file = Some(file);
+        let store = Store::open(tmp.path().join("profile")).unwrap().store;
+        store.checkpoint(1, state, false).unwrap();
+        drop(store);
+        fs::write(&path, "changed externally").unwrap();
+        let mut state = Store::open(tmp.path().join("profile")).unwrap().session;
+        let mut source = state.tabs[1].file.take().unwrap();
+        assert_eq!(source.encoding(), "UTF-16 LE");
+        assert!(source.save("new").is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "changed externally");
+    }
+}

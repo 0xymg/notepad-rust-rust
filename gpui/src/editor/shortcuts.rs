@@ -1,0 +1,202 @@
+use super::*;
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(super) struct Mapper {
+    extra: BTreeMap<String, String>,
+    defaults: Vec<KeyBinding>,
+    listener: Option<Subscription>,
+    message: String,
+}
+
+fn commands() -> Vec<(SharedString, Box<dyn Action>)> {
+    let mut seen = std::collections::HashSet::new();
+    document_menus(languages::AUTO, &[], 0, &[], false)
+        .into_iter()
+        .flat_map(|m| m.items)
+        .filter_map(|item| {
+            if let MenuItem::Action { name, action, .. } = item
+                && !action.as_any().is::<syntax::SetLanguage>()
+                && seen.insert(action.name())
+            {
+                Some((name, action))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+impl Mapper {
+    pub fn cancel(&mut self) {
+        self.listener = None;
+        self.message.clear();
+    }
+
+    pub fn restore(&mut self, saved: std::io::Result<BTreeMap<String, String>>, cx: &mut App) {
+        self.defaults = cx.key_bindings().borrow().bindings().cloned().collect();
+        let Ok(saved) = saved else {
+            self.message = "Could not read custom shortcuts".into();
+            return;
+        };
+        if saved.is_empty() {
+            return;
+        }
+        let actions = commands();
+        for (name, key) in saved {
+            if let Some((_, action)) = actions.iter().find(|(_, a)| a.name() == name)
+                && let Ok(stroke) = Keystroke::parse_with_os(&key, cx.platform_info().os)
+                && Self::allowed(&stroke, cx)
+                && let Ok(binding) =
+                    KeyBinding::load(&key, action.boxed_clone(), None, false, None, cx)
+            {
+                self.extra.insert(name, key);
+                cx.bind_keys([binding]);
+            }
+        }
+    }
+
+    fn allowed(stroke: &Keystroke, cx: &App) -> bool {
+        (stroke.modifiers.platform || stroke.modifiers.control)
+            && cx
+                .key_bindings()
+                .borrow()
+                .all_bindings_for_input(std::slice::from_ref(stroke))
+                .is_empty()
+    }
+
+    fn rebuild(&self, cx: &mut App) {
+        let mut bindings = self.defaults.clone();
+        for (_, action) in commands() {
+            if let Some(key) = self.extra.get(action.name())
+                && let Ok(binding) = KeyBinding::load(key, action, None, false, None, cx)
+            {
+                bindings.push(binding);
+            }
+        }
+        cx.clear_key_bindings();
+        cx.bind_keys(bindings);
+    }
+}
+
+impl Pad {
+    fn assign_key(&mut self, command: &str, key: Option<String>, cx: &mut Context<Self>) {
+        let Some(store) = &self.recovery.store else {
+            return;
+        };
+        let mut extra = self.shortcuts.extra.clone();
+        if let Some(key) = key {
+            extra.insert(command.into(), key);
+        } else {
+            extra.remove(command);
+        }
+        self.shortcuts.cancel();
+        if let Err(e) = store.save_shortcuts(&extra) {
+            self.shortcuts.message = format!("Could not save shortcut · {e}");
+        } else {
+            self.shortcuts.extra = extra;
+            self.shortcuts.rebuild(cx);
+            self.frame.dirty = true;
+        }
+        cx.notify();
+    }
+
+    fn capture_shortcut(
+        &mut self,
+        command: &'static str,
+        label: SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        if self.recovery.store.is_none() {
+            self.shortcuts.message = "Settings store unavailable".into();
+            cx.notify();
+            return;
+        }
+        let pad = cx.weak_entity();
+        self.shortcuts.message = format!("{label} · Press a shortcut or Escape to cancel");
+        self.shortcuts.listener = Some(cx.intercept_keystrokes(move |ev, _, cx| {
+            cx.stop_propagation();
+            let stroke = &ev.keystroke;
+            let _ = pad.update(cx, |p, cx| {
+                if stroke.key == "escape" {
+                    p.shortcuts.cancel();
+                } else if !Mapper::allowed(stroke, cx) {
+                    p.shortcuts.message =
+                        "Use an unused Command or Control combination, or Escape".into();
+                } else {
+                    p.assign_key(command, Some(stroke.unparse(cx.platform_info().os)), cx);
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn shortcut_panel(
+        &self,
+        colors: chrome::Colors,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let msg = if self.shortcuts.message.is_empty() {
+            "Click a command to add a shortcut. Built-in shortcuts stay available."
+        } else {
+            &self.shortcuts.message
+        };
+        let bindings = cx.key_bindings();
+        let keys = bindings.borrow();
+        div().flex().flex_col().gap_2().child(msg.to_owned()).child(
+            div()
+                .id("shortcut-commands")
+                .h(px(255.))
+                .overflow_y_scroll()
+                .child(div().flex().flex_col().children(commands().into_iter().map(
+                    |(label, action)| {
+                        let command = action.name();
+                        let custom = self.shortcuts.extra.contains_key(command);
+                        let shortcut = keys
+                            .bindings_for_action(action.as_ref())
+                            .next_back()
+                            .and_then(|b| b.keystrokes().first())
+                            .map(|s| s.unparse(cx.platform_info().os))
+                            .unwrap_or_else(|| "—".into());
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .id(command)
+                                    .role(Role::Button)
+                                    .aria_label(label.clone())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .px_2()
+                                    .py_1()
+                                    .cursor_pointer()
+                                    .rounded_md()
+                                    .hover(move |s| s.bg(rgb(colors.soft)))
+                                    .child(div().flex_1().truncate().child(label.clone()))
+                                    .child(div().text_color(rgb(colors.muted)).child(shortcut))
+                                    .on_click(cx.listener(move |p, _, _, cx| {
+                                        p.capture_shortcut(command, label.clone(), cx)
+                                    })),
+                            )
+                            .when(custom, |s| {
+                                s.child(
+                                    div()
+                                        .id(SharedString::from(format!("reset-{command}")))
+                                        .cursor_pointer()
+                                        .px_2()
+                                        .child("Reset")
+                                        .on_click(cx.listener(move |p, _, _, cx| {
+                                            p.assign_key(command, None, cx)
+                                        })),
+                                )
+                            })
+                    },
+                ))),
+        )
+    }
+}

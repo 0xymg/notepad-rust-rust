@@ -1,0 +1,403 @@
+use super::*;
+use gpui_kit::component::{Icon, Theme, tooltip::Tooltip};
+
+#[derive(Clone, Copy)]
+pub(super) struct Colors {
+    pub bg: u32,
+    pub ink: u32,
+    pub line: u32,
+    pub soft: u32,
+    pub muted: u32,
+}
+
+impl Colors {
+    pub fn current(cx: &App) -> Self {
+        if Theme::global(cx).is_dark() {
+            Self {
+                bg: 0x101012,
+                ink: 0xf4f4f5,
+                line: 0x303034,
+                soft: 0x1b1b1e,
+                muted: 0xb0b0b8,
+            }
+        } else {
+            Self {
+                bg: 0xffffff,
+                ink: 0x18181b,
+                line: 0xdddddf,
+                soft: 0xf5f5f6,
+                muted: 0x606068,
+            }
+        }
+    }
+}
+
+fn icon(path: &'static str, size: f32) -> Icon {
+    Icon::default().path(path).size(px(size))
+}
+
+impl Pad {
+    pub(super) fn tab_strip(
+        &self,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let Colors {
+            bg,
+            ink,
+            line,
+            soft,
+            muted,
+        } = colors;
+        let accent = if Theme::global(cx).is_dark() {
+            0xff9562
+        } else {
+            0xd95117
+        };
+        let strip = div()
+            .id("tabs")
+            .role(Role::TabList)
+            .flex()
+            .min_w_0()
+            .flex_1()
+            .overflow_x_scroll()
+            .track_scroll(&self.tab_scroll)
+            .children(self.tabs.iter().enumerate().map(|(i, tab)| {
+                let active = i == self.active;
+                let path = tab
+                    .file
+                    .as_ref()
+                    .map(|f| f.path().display().to_string())
+                    .unwrap_or_else(|| tab.title.clone());
+                div()
+                    .id(("tab", i))
+                    .role(Role::Tab)
+                    .aria_label(tab.title.clone())
+                    .on_drag(
+                        DragTab(tab.editor.entity_id(), tab.title.clone()),
+                        |drag, _, _, cx| cx.new(|_| drag.clone()),
+                    )
+                    .drag_over::<DragTab>(move |s, _, _, _| s.bg(rgb(line)))
+                    .on_drop(cx.listener(move |p, drag: &DragTab, _, cx| p.reorder(drag.0, i, cx)))
+                    .flex()
+                    .items_center()
+                    .h(px(32.))
+                    .relative()
+                    .border_t_2()
+                    .border_color(rgb(if active { accent } else { soft }))
+                    .child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(1.))
+                            .bg(rgb(line)),
+                    )
+                    .pl_3()
+                    .pr_2()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .bg(rgb(if active { bg } else { soft }))
+                    .text_color(rgb(if active { ink } else { muted }))
+                    .when(active, |s| s.font_weight(FontWeight::MEDIUM))
+                    .when(!active, |s| s.hover(move |s| s.bg(rgb(line))))
+                    .on_click(cx.listener(move |p, _, w, cx| p.select(i, w, cx)))
+                    .child(
+                        div()
+                            .size(px(14.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(tab.dirty(), |s| {
+                                s.child(div().size(px(7.)).rounded_full().bg(rgb(accent)))
+                            })
+                            .when(!tab.dirty(), |s| {
+                                s.child(icon(
+                                    if tab.editor.read(cx).language_name().as_ref()
+                                        == languages::PLAIN
+                                    {
+                                        "icons/file-text.svg"
+                                    } else {
+                                        "icons/file-code.svg"
+                                    },
+                                    14.,
+                                ))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id(("filename", i))
+                            .max_w(px(174.))
+                            .truncate()
+                            .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx))
+                            .child(tab.title.clone()),
+                    )
+                    .when(self.settings.prefs.close_buttons, |s| {
+                        s.child(
+                            div()
+                                .id(("close", i))
+                                .role(Role::Button)
+                                .aria_label("Close tab")
+                                .size(px(18.))
+                                .rounded_md()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .hover(move |s| {
+                                    s.bg(rgb(if active { line } else { bg }))
+                                        .text_color(rgb(ink))
+                                })
+                                .on_click(cx.listener(move |p, _, w, cx| {
+                                    cx.stop_propagation();
+                                    p.select(i, w, cx);
+                                    p.close(w, cx)
+                                }))
+                                .child(icon("icons/close.svg", 12.)),
+                        )
+                    })
+            }));
+        let control = |title: &'static str, path: &'static str| {
+            div()
+                .id(title)
+                .role(Role::Button)
+                .aria_label(title)
+                .cursor_pointer()
+                .flex_shrink_0()
+                .size(px(25.))
+                .rounded_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .tooltip(move |w, cx| Tooltip::new(title).build(w, cx))
+                .hover(move |s| s.bg(rgb(line)))
+                .child(icon(path, 15.))
+        };
+        div()
+            .flex()
+            .items_center()
+            .h(px(33.))
+            .flex_shrink_0()
+            .bg(rgb(soft))
+            .border_b_1()
+            .border_color(rgb(line))
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .child(strip)
+                    .child(gpui_kit::component::scroll::ScrollableMask::vertical_wheel(
+                        &self.tab_scroll,
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .px_1()
+                    .when(self.tabs.len() > 1, |s| {
+                        s.child(control("Previous tab", "icons/chevron-left.svg").on_click(
+                            cx.listener(|p, _, w, cx| {
+                                p.select((p.active + p.tabs.len() - 1) % p.tabs.len(), w, cx)
+                            }),
+                        ))
+                        .child(
+                            control("Next tab", "icons/chevron-right.svg").on_click(cx.listener(
+                                |p, _, w, cx| p.select((p.active + 1) % p.tabs.len(), w, cx),
+                            )),
+                        )
+                    })
+                    .child(
+                        control("New tab", "icons/plus.svg").on_click(
+                            cx.listener(|p, _, w, cx| p.insert(None, String::new(), w, cx)),
+                        ),
+                    ),
+            )
+    }
+
+    pub(super) fn toggle_wrap(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let tab = &mut self.tabs[self.active];
+        tab.wrap = !tab.wrap;
+        tab.editor
+            .update(cx, |e, cx| e.set_soft_wrap(tab.wrap, w, cx));
+        self.schedule(cx);
+        cx.notify();
+    }
+
+    pub(super) fn status_bar(
+        &self,
+        colors: Colors,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        use input::RopeExt;
+        let Colors {
+            ink,
+            line,
+            soft,
+            muted,
+            ..
+        } = colors;
+        let tab = &self.tabs[self.active];
+        let state = tab.editor.read(cx);
+        let text = state.text();
+        let pos = state.cursor_position();
+        let paged = tab.file.as_ref().and_then(Source::page).is_some();
+        let message = if tab.reading {
+            "Reading file…"
+        } else if tab.saving {
+            "Saving…"
+        } else if let Some(warning) = &self.recovery.warning {
+            warning
+        } else if self.status.is_empty() {
+            self.recovery.label()
+        } else {
+            &self.status
+        };
+        let language = syntax::label(&state.language_name());
+        let prefs = self.settings.prefs;
+        let width = w.viewport_size().width;
+        let stats = if paged {
+            format!("Page · {} lines", text.lines_len())
+        } else {
+            format!("Length {}    Lines {}", text.len_chars(), text.lines_len())
+        };
+        let selected = state.selected_range();
+        let mut cursor = format!("Ln {}   Col {}", pos.line + 1, pos.character + 1);
+        if !selected.is_empty() {
+            let count = text.byte_to_char_idx(selected.end) - text.byte_to_char_idx(selected.start);
+            cursor.push_str(&format!("   Sel {count}"));
+        }
+        let cell = || {
+            div()
+                .flex_shrink_0()
+                .border_l_1()
+                .border_color(rgb(line))
+                .px_2()
+                .h(px(16.))
+                .flex()
+                .items_center()
+        };
+        let item = |name: &'static str| {
+            cell()
+                .id(name)
+                .role(Role::Button)
+                .aria_label(name)
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(line)).text_color(rgb(ink)))
+        };
+        div()
+            .h(px(25.))
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(rgb(line))
+            .bg(rgb(soft))
+            .flex()
+            .items_center()
+            .text_size(px(11.))
+            .text_color(rgb(muted))
+            .when(!self.panes.comparing(), |bar| {
+                bar.child(syntax::language_button(
+                    tab,
+                    language,
+                    &self.definitions,
+                    cx,
+                ))
+            })
+            .child(
+                div()
+                    .id("status-message")
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .px_2()
+                    .tooltip({
+                        let full = message.to_owned();
+                        move |w, cx| Tooltip::new(full.clone()).build(w, cx)
+                    })
+                    .child(message.to_owned()),
+            )
+            .when(!self.panes.comparing(), |bar| {
+                bar.when(width >= px(780.), |s| s.child(cell().child(stats)))
+                    .child(
+                        item("Go to line")
+                            .child(cursor)
+                            .tooltip(|w, cx| Tooltip::new("Go to line  ⌘G").build(w, cx))
+                            .on_click(cx.listener(|p, _, w, cx| p.go_line(w, cx))),
+                    )
+                    .when(width >= px(960.), |s| {
+                        s.child(
+                            item("Indentation")
+                                .child(format!(
+                                    "{} {}",
+                                    if prefs.hard_tabs { "Tabs" } else { "Spaces" },
+                                    prefs.indent
+                                ))
+                                .on_click(cx.listener(|p, _, w, cx| {
+                                    p.open_settings(settings::Page::Indentation, w, cx)
+                                })),
+                        )
+                        .child(
+                            item("Word wrap")
+                                .child(if tab.wrap { "Wrap on" } else { "Wrap off" })
+                                .on_click(cx.listener(|p, _, w, cx| p.toggle_wrap(w, cx))),
+                        )
+                    })
+                    .when(width >= px(630.), |s| {
+                        s.child(cell().id("eol").child(first_ending(text)).tooltip(|w, cx| {
+                            Tooltip::new("First line ending in the loaded text").build(w, cx)
+                        }))
+                    })
+                    .child(cell().child(tab.encoding().to_owned()))
+                    .when(width >= px(860.), |s| {
+                        s.child(
+                            item("Font size")
+                                .child(format!("{} px", prefs.size))
+                                .on_click(cx.listener(|p, _, w, cx| {
+                                    p.open_settings(settings::Page::Style, w, cx)
+                                })),
+                        )
+                    })
+                    .when(width >= px(540.) || paged, |s| {
+                        s.child(cell().child(if paged { "RO" } else { "INS" }))
+                    })
+            })
+    }
+}
+
+// Use the rope index. Large buffers should never be flattened for status updates.
+fn first_ending(text: &input::Rope) -> &'static str {
+    use input::RopeExt;
+    if text.lines_len() < 2 {
+        return "—";
+    }
+    let next = text.line_start_offset(1);
+    if next >= 2 && text.byte(next - 2) == b'\r' {
+        "CRLF"
+    } else {
+        "LF"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{first_ending, input::Rope};
+    #[test]
+    fn line_endings_follow_first_break() {
+        for (text, expected) in [
+            ("", "—"),
+            ("a", "—"),
+            ("\n", "LF"),
+            ("\r\n", "CRLF"),
+            ("İzmir 🦀\r\nnext\n", "CRLF"),
+            ("a\nb\r\n", "LF"),
+        ] {
+            assert_eq!(first_ending(&Rope::from(text)), expected);
+        }
+    }
+}

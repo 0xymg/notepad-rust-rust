@@ -1,0 +1,562 @@
+use super::*;
+use input::{Input, InputState, RopeExt};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Duration;
+
+#[derive(Clone)]
+pub(super) struct DragTab(pub EntityId, pub String);
+
+impl Render for DragTab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .rounded_md()
+            .px_3()
+            .py_2()
+            .bg(rgb(0x27272a))
+            .text_color(rgb(0xfafafa))
+            .text_sm()
+            .shadow_md()
+            .child(self.1.clone())
+    }
+}
+
+struct Jump {
+    field: Entity<InputState>,
+    _subscription: Subscription,
+    cancel: Arc<AtomicBool>,
+    scanning: bool,
+    message: String,
+}
+impl Drop for Jump {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Workspace {
+    pub recent: Vec<Recent>,
+    pub closed: Vec<Recent>,
+    history: bool,
+    jump: Option<Jump>,
+}
+impl Workspace {
+    pub fn visible(&self) -> bool {
+        self.history || self.jump.is_some()
+    }
+    fn remember(&mut self, entry: Recent) {
+        self.closed.retain(|e| e.path != entry.path);
+        self.recent.retain(|e| e.path != entry.path);
+        self.recent.insert(0, entry);
+        self.recent.truncate(20);
+    }
+}
+
+impl Tab {
+    pub fn encoding(&self) -> &str {
+        self.output_encoding
+            .as_deref()
+            .unwrap_or_else(|| self.file.as_ref().map_or("UTF-8", Source::encoding))
+    }
+}
+
+// Rotate only the affected range. The active document stays selected even
+// when another tab crosses its position.
+fn move_tab<T>(tabs: &mut [T], active: usize, from: usize, to: usize) -> usize {
+    if from == to || from >= tabs.len() || to >= tabs.len() {
+        return active;
+    }
+    if from < to {
+        tabs[from..=to].rotate_left(1);
+    } else {
+        tabs[to..=from].rotate_right(1);
+    }
+    if active == from {
+        to
+    } else if from < active && active <= to {
+        active - 1
+    } else if to <= active && active < from {
+        active + 1
+    } else {
+        active
+    }
+}
+
+impl Pad {
+    pub(super) fn set_encoding(&mut self, encoding: &str, cx: &mut Context<Self>) {
+        let tab = &mut self.tabs[self.active];
+        if tab.file.as_ref().and_then(Source::page).is_some() || tab.saving || tab.reading {
+            self.status = "Use an editable document after file operations finish".into();
+        } else if tab.encoding() != encoding {
+            tab.output_encoding = Some(encoding.to_owned());
+            tab.revision += 1;
+            self.status = format!("Save to write {encoding}");
+            self.schedule(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn reorder(&mut self, id: EntityId, to: usize, cx: &mut Context<Self>) {
+        let Some(from) = self.tabs.iter().position(|t| t.editor.entity_id() == id) else {
+            return;
+        };
+        if from == to || to >= self.tabs.len() {
+            return;
+        }
+        self.active = move_tab(&mut self.tabs, self.active, from, to);
+        self.frame.dirty = true;
+        self.tab_scroll.scroll_to_item(self.active);
+        self.schedule(cx);
+        cx.notify();
+    }
+
+    pub(super) fn remember(&mut self, entry: Recent, cx: &mut Context<Self>) {
+        self.workspace.remember(entry);
+        self.schedule(cx);
+    }
+    pub(super) fn dismiss_tools(&mut self) {
+        self.shortcuts.cancel();
+        self.manager = None;
+        self.settings.visible = false;
+        self.picker = None;
+        self.designer = None;
+        self.workspace.jump = None;
+        self.workspace.history = false;
+    }
+    pub(super) fn close_tools(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_tools();
+        self.tabs[self.active].editor.focus_handle(cx).focus(w, cx);
+        cx.notify();
+    }
+    pub(super) fn recent_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.history {
+            return self.close_tools(w, cx);
+        }
+        self.find = None;
+        self.library.close();
+        self.close_tools(w, cx);
+        self.workspace.history = true;
+        cx.notify();
+    }
+    pub(super) fn reopen(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(item) = self.workspace.closed.pop() {
+            self.close_tools(w, cx);
+            self.load_file(item.path, item.hint, None, w, cx);
+        } else {
+            self.status = "No closed files to reopen".into();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn go_line(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.find = None;
+        self.library.close();
+        self.dismiss_tools();
+        let field = cx.new(|cx| InputState::new(w, cx).placeholder("Line number"));
+        let sub = cx.subscribe_in(&field, w, |pad, _, event: &InputEvent, w, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                pad.jump_to_line(w, cx);
+            }
+        });
+        field.focus_handle(cx).focus(w, cx);
+        self.workspace.jump = Some(Jump {
+            field,
+            _subscription: sub,
+            cancel: Arc::default(),
+            scanning: false,
+            message: String::new(),
+        });
+        cx.notify();
+    }
+    fn jump_to_line(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(jump) = &mut self.workspace.jump else {
+            return;
+        };
+        if jump.scanning {
+            return;
+        }
+        let Some(line) = jump
+            .field
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|n| *n > 0)
+        else {
+            jump.message = "Enter a positive line number".into();
+            cx.notify();
+            return;
+        };
+        let tab = &self.tabs[self.active];
+        if tab.reading {
+            jump.message = "Wait for the current page".into();
+            cx.notify();
+            return;
+        }
+        if let Some(source) = tab.file.clone().filter(|s| s.page().is_some()) {
+            jump.message = format!("Looking for line {line}…");
+            jump.scanning = true;
+            cx.notify();
+            let cancel = jump.cancel.clone();
+            let job = cx.background_spawn(async move {
+                source.line_hit(line, || cancel.load(Ordering::Relaxed))
+            });
+            let field = jump.field.clone();
+            cx.spawn_in(w, async move |view, cx| {
+                let result = job.await;
+                let _ = view.update_in(cx, |pad, w, cx| {
+                    let Some(jump) = pad.workspace.jump.as_mut().filter(|j| j.field == field)
+                    else {
+                        return;
+                    };
+                    jump.scanning = false;
+                    match result {
+                        Ok(hit) => {
+                            pad.close_tools(w, cx);
+                            pad.load_page(None, Some(hit), w, cx);
+                        }
+                        Err(e) => {
+                            jump.message = e;
+                            cx.notify();
+                        }
+                    }
+                });
+            })
+            .detach();
+        } else {
+            let count = tab.editor.read(cx).text().lines_len();
+            if line > count {
+                jump.message = format!("Enter a line from 1 to {count}");
+                cx.notify();
+                return;
+            }
+            tab.editor.update(cx, |s, cx| {
+                s.set_cursor_position(input::Position::new((line - 1) as u32, 0), w, cx)
+            });
+            self.close_tools(w, cx);
+            self.schedule(cx);
+        }
+    }
+
+    pub(super) fn watch_file(cx: &mut Context<Self>) {
+        cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let Ok(file) = view.read_with(cx, |p, _| {
+                    let t = &p.tabs[p.active];
+                    t.file
+                        .clone()
+                        .filter(|_| !t.saving && !t.reading)
+                        .map(|s| (t.editor.entity_id(), s))
+                }) else {
+                    break;
+                };
+                let Some((id, file)) = file else { continue };
+                let check = cx.background_spawn(async move {
+                    let warning = match file.changed() {
+                        Ok(false) => None,
+                        Ok(true) => Some("File changed on disk"),
+                        Err(_) => Some("File missing or inaccessible"),
+                    };
+                    (file, warning)
+                });
+                let (file, warning) = check.await;
+                if view
+                    .update(cx, |p, cx| {
+                        let t = &mut p.tabs[p.active];
+                        if t.editor.entity_id() == id
+                            && !t.saving
+                            && !t.reading
+                            && t.file.as_ref().is_some_and(|s| {
+                                s.path() == file.path() && s.stamp() == file.stamp()
+                            })
+                            && t.external != warning
+                        {
+                            t.external = warning;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn reload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let t = &self.tabs[self.active];
+        let Some(file) = t.file.clone() else {
+            self.status = "Save this tab first".into();
+            cx.notify();
+            return;
+        };
+        if t.saving || t.reading {
+            return;
+        }
+        if t.dirty() {
+            self.status = "Save a copy or discard your edits before reloading".into();
+            cx.notify();
+            return;
+        }
+        self.dismiss_tools();
+        self.stop_recording();
+        let tab = &mut self.tabs[self.active];
+        let editor = tab.editor.clone();
+        let revision = tab.revision;
+        tab.reading = true;
+        cx.notify();
+        let task =
+            cx.background_spawn(
+                async move { Source::open_with_hint(file.path(), file.legacy_hint()) },
+            );
+        cx.spawn_in(w, async move |view, cx| {
+            let result = task.await;
+            let _ = view.update_in(cx, |p, w, cx| {
+                let Some(i) = p.tabs.iter().position(|t| t.editor == editor) else {
+                    return;
+                };
+                let tab = &mut p.tabs[i];
+                tab.reading = false;
+                cx.notify();
+                if tab.revision != revision || tab.saving || i != p.active || p.panes.comparing() {
+                    if i == p.active {
+                        p.status = "Reload cancelled because the tab changed".into();
+                    }
+                    return;
+                }
+                match result {
+                    Ok((source, text)) => {
+                        let paged = source.page().is_some();
+                        let cursor = editor.read(cx).cursor_position();
+                        let marks = tab.marked_rows(cx);
+                        tab.wrap &= !paged;
+                        editor.update(cx, |state, cx| {
+                            state.set_value(text, w, cx);
+                            state.set_readonly(paged, cx);
+                            state.set_soft_wrap(tab.wrap, w, cx);
+
+                            let row = cursor
+                                .line
+                                .min(state.text().lines_len().saturating_sub(1) as u32);
+                            state.set_cursor_position(
+                                if paged {
+                                    input::Position::new(0, 0)
+                                } else {
+                                    input::Position::new(row, cursor.character)
+                                },
+                                w,
+                                cx,
+                            );
+                        });
+                        tab.set_marks(if paged { &[] } else { &marks }, cx);
+                        tab.file = Some(source);
+                        tab.refresh_language(&p.definitions, p.settings.prefs, true, cx);
+                        tab.external = None;
+                        tab.revision += 1;
+                        tab.saved = tab.revision;
+                        p.status = "Reloaded from disk".into();
+                        p.schedule(cx);
+                    }
+                    Err(e) => p.status = e,
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn external_banner(
+        &self,
+        soft: u32,
+        line: u32,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let tab = &self.tabs[self.active];
+        let warning = tab.external?;
+        let editable = tab.file.as_ref().and_then(Source::page).is_none();
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .bg(rgb(soft))
+            .border_b_1()
+            .border_color(rgb(line))
+            .px_3()
+            .py_2()
+            .child(div().flex_1().truncate().child(if tab.dirty() {
+                format!("{warning} · Your edits are still here")
+            } else {
+                warning.to_owned()
+            }));
+        if !tab.dirty() {
+            bar = bar.child(
+                div()
+                    .id("reload")
+                    .cursor_pointer()
+                    .hover(|s| s.underline())
+                    .child("Reload")
+                    .on_click(cx.listener(|p, _, w, cx| p.reload(w, cx))),
+            );
+        }
+        if editable {
+            bar = bar.child(
+                div()
+                    .id("save-copy")
+                    .cursor_pointer()
+                    .hover(|s| s.underline())
+                    .child("Save As…")
+                    .on_click(cx.listener(|p, _, w, cx| p.save(true, w, cx))),
+            );
+        }
+        Some(bar)
+    }
+
+    pub(super) fn workspace_panel(
+        &self,
+        soft: u32,
+        line: u32,
+        ink: u32,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if !self.workspace.visible() {
+            return None;
+        }
+        let button = |title: &'static str| {
+            div()
+                .id(title)
+                .px_2()
+                .py_1()
+                .cursor_pointer()
+                .rounded_md()
+                .hover(move |s| s.bg(rgb(line)))
+                .child(title)
+        };
+        let mut row = div().flex().items_center().gap_2();
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .bg(rgb(soft))
+            .border_b_1()
+            .border_color(rgb(line))
+            .p_2()
+            .gap_1();
+        if let Some(jump) = &self.workspace.jump {
+            row = row
+                .child("Go to line")
+                .child(
+                    div()
+                        .w(px(150.))
+                        .child(Input::new(&jump.field).aria_label("Line number")),
+                )
+                .child(
+                    button("Go")
+                        .bg(rgb(ink))
+                        .text_color(rgb(soft))
+                        .hover(|s| s.bg(rgb(ink)).opacity(0.85))
+                        .on_click(cx.listener(|p, _, w, cx| p.jump_to_line(w, cx))),
+                )
+                .child(div().flex_1().truncate().child(jump.message.clone()));
+        } else {
+            row = row
+                .child(div().flex_1().child(if self.workspace.recent.is_empty() {
+                    "No recent files"
+                } else {
+                    "Recent files"
+                }))
+                .child(button("Clear history").on_click(cx.listener(|p, _, _, cx| {
+                    p.workspace.recent.clear();
+                    p.workspace.closed.clear();
+                    p.write_later(true, cx);
+                    cx.notify();
+                })));
+        }
+        panel = panel.child(
+            row.child(button("Close").on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx)))),
+        );
+        if self.workspace.history {
+            panel = panel.child(
+                div()
+                    .id("recent-list")
+                    .max_h(px(210.))
+                    .overflow_y_scroll()
+                    .children(self.workspace.recent.iter().enumerate().map(|(i, item)| {
+                        let entry = item.clone();
+                        div()
+                            .id(("recent", i))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .cursor_pointer()
+                            .rounded_md()
+                            .px_2()
+                            .py_1()
+                            .hover(move |s| s.bg(rgb(line)))
+                            .child(
+                                div().max_w(px(280.)).truncate().child(
+                                    item.path
+                                        .file_name()
+                                        .unwrap_or_default()
+                                        .to_string_lossy()
+                                        .into_owned(),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .truncate()
+                                    .opacity(0.67)
+                                    .child(item.path.display().to_string()),
+                            )
+                            .on_click(cx.listener(move |p, _, w, cx| {
+                                p.close_tools(w, cx);
+                                p.load_file(entry.path.clone(), entry.hint.clone(), None, w, cx);
+                            }))
+                    })),
+            );
+        }
+        Some(panel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Recent, Workspace};
+    #[test]
+    fn every_drag_preserves_the_active_document() {
+        for from in 0..5 {
+            for to in 0..5 {
+                for active in 0..5 {
+                    let mut tabs = [0, 1, 2, 3, 4];
+                    let next = super::move_tab(&mut tabs, active, from, to);
+                    assert_eq!(tabs[next], active);
+                    assert_eq!(tabs[to], from);
+                    let mut rest = tabs.into_iter().filter(|id| *id != from);
+                    assert!(rest.by_ref().eq((0..5).filter(|id| *id != from)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn history_is_bounded_and_unique() {
+        let mut ws = Workspace::default();
+        for n in 0..30 {
+            ws.remember(Recent {
+                path: format!("/{n}").into(),
+                hint: String::new(),
+            });
+        }
+        let entry = ws.recent[8].clone();
+        ws.closed.push(entry.clone());
+        ws.remember(entry.clone());
+        assert_eq!(ws.recent.len(), 20);
+        assert_eq!(ws.recent[0], entry);
+        assert!(ws.closed.is_empty());
+    }
+}

@@ -1,0 +1,10 @@
+# A small document for trying user-defined highlighting and navigation.
+task compile
+    run "cargo build"
+end
+
+task test
+    depends compile
+    run "cargo test"
+    retry 2
+end

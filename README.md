@@ -1,0 +1,80 @@
+<p align="center">
+  <img src="assets/svg/ferris-pencil.svg" width="270" alt="An orange crab balancing on a pencil">
+</p>
+
+<h1 align="center">notepad-rust-rust</h1>
+
+<p align="center">
+  A native text editor for Apple Silicon Macs, inspired by Notepad++.<br>
+  Written in Rust. Rendered with GPUI and Metal.
+</p>
+
+<p align="center">
+  <a href="#build-on-macos">Build</a> ·
+  <a href="docs/guide.md">Editor guide</a> ·
+  <a href="PERFORMANCE.md">Benchmarks</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>
+
+## What can I do with it?
+
+Open a log, pull a few lines into a scratch tab, and compare them with yesterday’s output. Record a repetitive edit as a macro. Close the window and pick up your unsaved tabs when you come back.
+
+The layout will feel familiar if you have used Notepad++ on Windows. The menus, toolbar and tabs sit above the editor. Click the language in the bottom-left corner to switch syntax modes, or click the cursor position to jump to a line.
+
+| Task | Where to start |
+| --- | --- |
+| Find a string across unsaved tabs, a folder or a large file | **⇧⌘F** opens Advanced Find. Use literal text, escapes or regular expressions. |
+| Compare two documents | **⌥⌘2** splits the view. **⌥⌘D** opens a unified or side-by-side diff. |
+| Change syntax highlighting | **⌥⌘L** searches 131 built-in modes by name, extension or filename. |
+| Clean up a list | **Lines** sorts text or numbers and removes duplicates or blank lines. |
+| Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
+| Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
+
+## Try the new tools in 0.9.4
+
+1. Open **Language → Define your language…** and select **Import XML…**. Choose [tasks.xml](docs/examples/tasks.xml), enter `task` in **Function keyword** and save.
+2. Open [build.tasks](docs/examples/build.tasks). The editor recognizes the extension. Press **⌥⌘J** to open the Function List and jump to `compile` or `test`.
+3. Type `dep` on a new line. Select `depends` with the arrow keys and press Return. Use **Edit → Complete Word** if macOS reserves Control-Space for input sources.
+
+Suggestions come from nearby words and local keyword lists. No language server or account is required. The [language tools guide](docs/guide.md#language-tools-in-094) explains XML compatibility and how to change the suggestion threshold.
+
+## Build on macOS
+
+This project is in **pre-1.0 development**. The build targets Apple Silicon and macOS 14 or newer. Install Rust 1.95 or newer, Python 3 and full Xcode with the Metal toolchain.
+
+```sh
+git clone https://github.com/0xymg/notepad-rust-rust.git
+cd notepad-rust-rust
+xcodebuild -downloadComponent MetalToolchain
+cargo fetch --manifest-path gpui/Cargo.toml --target aarch64-apple-darwin
+scripts/gpui.sh build
+scripts/package-gpui.sh
+open dist/gpui/notepad-rust-rust.app
+```
+
+The first build prepares local copies of four pinned GPUI crates under `target/gpui-compat`. The scripts leave your Cargo registry untouched. Packaging runs offline and signs the app locally. See the [build notes](docs/guide.md#gpui-kit-100) for dependency cache and Metal options.
+
+## Before editing important files
+
+- **Session recovery is on by default.** Unsaved text lives in plain text under `~/Library/Application Support/sh.312.rspad.gpui`. Turn it off under **File → Toggle Local Recovery**. Saved macros have their own storage and may contain text you typed.
+- **Large files open read-only.** For UTF-8 files of 10 MiB or more, or lines reaching 256 KiB, the editor loads 64 KiB pages. Use **⌘[** and **⌘]** to move between pages, or **Advanced Find → All Pages** to search the file.
+- **Save checks for external changes.** If the file changed on disk, save your work to a new path before reloading.
+
+## Inside the project
+
+| Directory | Contents |
+| --- | --- |
+| [gpui/src](gpui/src) | The current macOS application, editor commands and language support |
+| [src](src) | File I/O, encoding, search, session recovery and tests |
+| [scripts](scripts) | Build, packaging and measurement tools |
+| [mac](mac) | Earlier AppKit prototype, with its own preferences and recovery profile |
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) to run tests or add a language. If something breaks, [open an issue](https://github.com/0xymg/notepad-rust-rust/issues) with a small example that reproduces it.
+
+## Credits and license
+
+This independent project takes inspiration from [Notepad++](https://github.com/notepad-plus-plus/notepad-plus-plus). The editor uses [GPUI](https://www.gpui.rs/), [GPUI Component](https://github.com/longbridge/gpui-component), [Tree-sitter](https://tree-sitter.github.io/tree-sitter/) and [Syntect](https://github.com/trishume/syntect). The crab is a nod to [Ferris](https://rustacean.net/), the Rust community mascot.
+
+The project’s source code is available under the [MIT license](LICENSE). Dependencies retain their respective licenses.

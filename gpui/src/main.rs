@@ -1,0 +1,111 @@
+//! Independent P0 executable. The regular bundle keeps its AppKit front end.
+extern crate gpui_kit as gpui;
+use gpui_kit::*;
+#[cfg(feature = "editor")]
+mod editor;
+
+actions!(rspad, [Quit]);
+
+#[cfg(not(feature = "editor"))]
+struct Shell;
+
+#[cfg(not(feature = "editor"))]
+impl Render for Shell {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full()
+    }
+}
+
+#[cfg(feature = "diagnostics")]
+fn test_dir() -> std::path::PathBuf {
+    let exe = std::env::current_exe().expect("test executable path");
+    let dir = exe.ancestors().nth(4).expect("run the diagnostic bundle");
+    assert!(
+        dir.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("test-gpui-")
+    );
+    dir.to_owned()
+}
+
+fn main() {
+    #[cfg(feature = "diagnostics")]
+    let started = std::time::Instant::now();
+    let application = gpui_kit::application();
+    #[cfg(feature = "editor")]
+    let application = application.with_assets(editor::EditorAssets);
+    application.run(move |cx| {
+        #[cfg(feature = "diagnostics")]
+        let run_us = started.elapsed().as_micros();
+        gpui_kit::init(cx);
+        #[cfg(feature = "diagnostics")]
+        let kit_us = started.elapsed().as_micros();
+        #[cfg(not(feature = "editor"))]
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        #[cfg(feature = "editor")]
+        editor::register(cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit()
+            }
+        })
+        .detach();
+        let bounds = Bounds::centered(None, size(px(1000.), px(685.)), cx);
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                #[cfg(feature = "editor")]
+                titlebar: Some(TitlebarOptions {
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
+                #[cfg(feature = "editor")]
+                app_owns_titlebar_drag: true,
+                #[cfg(feature = "editor")]
+                window_min_size: Some(size(px(440.), px(320.))),
+                ..Default::default()
+            },
+            cx,
+            move |window, cx| {
+                #[cfg(feature = "diagnostics")]
+                let window_us = started.elapsed().as_micros();
+                #[cfg(feature = "editor")]
+                let view = cx.new(|cx| editor::Pad::new(window, cx));
+                #[cfg(not(feature = "editor"))]
+                let view = cx.new(|_| Shell);
+                #[cfg(feature = "diagnostics")]
+                {
+                    let init_us = started.elapsed().as_micros();
+                    let init_focus = window.focused(cx).is_some();
+                    window.on_next_frame(move |w, cx| {
+                        let elapsed = started.elapsed().as_micros();
+                        let focused = w.focused(cx).is_some();
+                        use std::io::Write;
+                        let dir = test_dir();
+                        for (name, row) in [
+                            ("frames.tsv", format!("{elapsed}\t{focused}")),
+                            ("init.tsv", format!("{init_us}\t{init_focus}")),
+                            ("stages.tsv", format!("{run_us}\t{kit_us}\t{window_us}")),
+                        ] {
+                            let mut file = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(dir.join(name))
+                                .unwrap();
+                            writeln!(file, "{row}").unwrap();
+                        }
+                        if std::env::args_os().any(|arg| arg == "--probe-quit") {
+                            cx.quit();
+                        }
+                    });
+                }
+                #[cfg(not(any(feature = "editor", feature = "diagnostics")))]
+                let _ = window;
+                view
+            },
+        )
+        .detach_and_log_err(cx);
+    });
+}
