@@ -1,23 +1,26 @@
 mod paged;
+mod syntax;
 use super::*;
 use globset::Glob;
 use regex::{Regex, RegexBuilder};
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
+use syntax::Template;
 static CURRENT: AtomicU64 = AtomicU64::new(0);
 
+fn escaped(s: &str) -> String {
+    s.replace("\\n", "\n")
+        .replace("\\r", "\r")
+        .replace("\\t", "\t")
+}
 fn pattern(q: &Value) -> Result<Regex> {
     let s = q["query"].as_str().ok_or("Missing query")?;
     if s.is_empty() || s.len() > 8192 {
         return Err("Enter a pattern of 1–8192 bytes".into());
     }
     let mut pat = match q["mode"].as_str() {
-        Some("Regex") => s.to_owned(),
-        Some("Escaped") => regex::escape(
-            &s.replace("\\n", "\n")
-                .replace("\\r", "\r")
-                .replace("\\t", "\t"),
-        ),
+        Some("Regex") => syntax::pattern(s),
+        Some("Escaped") => regex::escape(&escaped(s)),
         _ => regex::escape(s),
     };
     if q["word"] == true {
@@ -25,6 +28,7 @@ fn pattern(q: &Value) -> Result<Regex> {
     }
     Ok(RegexBuilder::new(&pat)
         .multi_line(true)
+        .crlf(q["mode"] == "Regex")
         .case_insensitive(q["case"] != true)
         .size_limit(4_000_000)
         .build()?)
@@ -120,6 +124,14 @@ pub fn run(q: &Value, p: &Path) -> Result<Value> {
             if q["replacement"].as_str().is_some_and(|s| s.len() > 65536) {
                 return Err("Replacement too long".into());
             }
+            let template = q["replacement"]
+                .as_str()
+                .map(|s| match q["mode"].as_str() {
+                    Some("Regex") => Template::parse(&pat, s, false),
+                    Some("Escaped") => Ok(Template::literal(escaped(s))),
+                    _ => Ok(Template::literal(s.to_owned())),
+                })
+                .transpose()?;
             let mut last = 0;
             let mut pos = 0;
             for cap in pat.captures_iter(text) {
@@ -130,17 +142,8 @@ pub fn run(q: &Value, p: &Path) -> Result<Value> {
                 pos += text[last..m.start()].encode_utf16().count();
                 let len = m.as_str().encode_utf16().count();
                 let mut replacement = String::new();
-                if let Some(s) = q["replacement"].as_str() {
-                    if q["mode"] == "Regex" {
-                        cap.expand(s, &mut replacement)
-                    } else if q["mode"] == "Escaped" {
-                        replacement = s
-                            .replace("\\n", "\n")
-                            .replace("\\t", "\t")
-                            .replace("\\r", "\r")
-                    } else {
-                        replacement = s.to_owned()
-                    }
+                if let Some(template) = &template {
+                    template.expand(&cap, &mut replacement)?;
                 }
                 expansion += replacement.len();
                 if expansion > 16 * 1024 * 1024 {
@@ -326,7 +329,7 @@ impl Query {
             return Err("Replacement too long".into());
         }
         let mut out = String::new();
-        self.expand(&cap, &self.replacement_text(replacement), &mut out)?;
+        self.template(replacement)?.expand(&cap, &mut out)?;
         Ok(Some(out))
     }
 
@@ -370,37 +373,12 @@ impl Query {
         Ok(rows)
     }
 
-    fn replacement_text(&self, replacement: &str) -> String {
-        if self.mode == Mode::Escaped {
-            replacement
-                .replace("\\n", "\n")
-                .replace("\\r", "\r")
-                .replace("\\t", "\t")
-        } else {
-            replacement.into()
+    fn template(&self, replacement: &str) -> std::result::Result<Template, String> {
+        match self.mode {
+            Mode::Regex => Template::parse(&self.regex, replacement, true),
+            Mode::Escaped => Ok(Template::literal(escaped(replacement))),
+            Mode::Literal => Ok(Template::literal(replacement.to_owned())),
         }
-    }
-
-    fn expand(
-        &self,
-        cap: &regex::Captures<'_>,
-        literal: &str,
-        out: &mut String,
-    ) -> std::result::Result<(), String> {
-        if self.mode == Mode::Regex {
-            // Bound expansion before allocating repeated capture groups.
-            let refs = literal.matches('$').count();
-            if refs.saturating_mul(cap.get(0).unwrap().len()) > 16 * 1024 * 1024 {
-                return Err("Replacement too large".into());
-            }
-            cap.expand(literal, out);
-        } else {
-            out.push_str(literal)
-        }
-        if out.len() > 16 * 1024 * 1024 {
-            return Err("Replacement too large".into());
-        }
-        Ok(())
     }
 
     pub fn replace(
@@ -414,7 +392,7 @@ impl Query {
         let mut out = String::new();
         let mut previous = 0;
         let mut count = 0;
-        let literal = self.replacement_text(replacement);
+        let template = self.template(replacement)?;
         for cap in self.regex.captures_iter(text) {
             let m = cap.get(0).unwrap();
             count += 1;
@@ -422,7 +400,7 @@ impl Query {
                 return Err("Over 50,000 matches. Narrow your search.".into());
             }
             out.push_str(&text[previous..m.start()]);
-            self.expand(&cap, &literal, &mut out)?;
+            template.expand(&cap, &mut out)?;
             previous = m.end();
         }
         out.push_str(&text[previous..]);

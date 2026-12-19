@@ -1,5 +1,5 @@
 use super::*;
-use encoding_rs::{WINDOWS_1252, WINDOWS_1254};
+use crate::encoding::Encoding;
 use std::io::{Read, Write};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use tempfile::NamedTempFile;
@@ -39,18 +39,13 @@ pub fn decode(bytes: &[u8], hint: &str) -> Result<(String, String)> {
                 .collect::<Vec<_>>();
             String::from_utf16(&units)?
         }
-        "Windows-1254" | "Windows-1252" => {
-            let codec = if name.ends_with("54") {
-                WINDOWS_1254
-            } else {
-                WINDOWS_1252
-            };
+        _ => {
+            let codec = Encoding::legacy_codec(name).ok_or("Unsupported encoding")?;
             codec
                 .decode_without_bom_handling_and_without_replacement(b)
                 .ok_or("Malformed legacy text")?
                 .into_owned()
         }
-        _ => return Err("Unsupported encoding".into()),
     };
     if text.contains('\0') {
         return Err("Binary data or embedded NUL".into());
@@ -74,14 +69,11 @@ pub fn encode(s: &str, name: &str) -> Result<Vec<u8>> {
                 }
             })
             .collect(),
-        "Windows-1254" | "Windows-1252" => {
-            let codec = if name.ends_with("54") {
-                WINDOWS_1254
-            } else {
-                WINDOWS_1252
-            };
+        _ => {
+            let codec = Encoding::legacy_codec(name).ok_or("Unsupported encoding")?;
             let (out, _, bad) = codec.encode(s);
             if bad
+                || encoding_rs::Encoding::for_bom(&out).is_some()
                 || codec
                     .decode_without_bom_handling_and_without_replacement(&out)
                     .as_deref()
@@ -91,7 +83,6 @@ pub fn encode(s: &str, name: &str) -> Result<Vec<u8>> {
             }
             out.into_owned()
         }
-        _ => return Err("Unsupported encoding".into()),
     })
 }
 pub fn version(m: &fs::Metadata) -> String {

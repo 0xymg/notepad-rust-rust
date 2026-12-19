@@ -44,6 +44,7 @@ use gpui_kit::component::input::{self, Editor, EditorState, InputEvent, TabSize}
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rspad::document::Source;
+use rspad::encoding::Encoding;
 use std::path::PathBuf;
 
 actions!(
@@ -81,6 +82,12 @@ actions!(
         ReloadFile,
         OpenWestern,
         OpenTurkish,
+        Encode0,
+        Encode1,
+        Encode2,
+        Encode3,
+        Encode4,
+        Encode5,
         LineDuplicate,
         LineDelete,
         LineUp,
@@ -95,12 +102,6 @@ actions!(
         LineLower,
         LineLf,
         LineCrlf,
-        Encode0,
-        Encode1,
-        Encode2,
-        Encode3,
-        Encode4,
-        Encode5,
         NewTab,
         NewWindow,
         MoveNewWindow,
@@ -150,6 +151,7 @@ actions!(
         CompareTabs,
         RecordMacro,
         PlayMacro,
+        RepeatMacro,
         SavedMacros,
         ClearMacro
     ]
@@ -246,6 +248,63 @@ fn settings_menu() -> Menu {
     ])
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Action)]
+#[action(namespace = rspad, no_json)]
+struct OpenAs(Encoding);
+#[derive(Clone, Copy, Debug, PartialEq, Action)]
+#[action(namespace = rspad, no_json)]
+struct ReopenAs(Encoding);
+#[derive(Clone, Copy, Debug, PartialEq, Action)]
+#[action(namespace = rspad, no_json)]
+struct ConvertTo(Encoding);
+
+fn input_encoding_menu(name: &'static str, action: impl Fn(Encoding) -> MenuItem) -> MenuItem {
+    // A BOM is always detected, even when the user requested a legacy decoder.
+    MenuItem::submenu(
+        Menu::new(name).items(
+            Encoding::ALL
+                .iter()
+                .copied()
+                .filter(|e| *e != Encoding::Utf8Bom)
+                .map(action),
+        ),
+    )
+}
+
+fn encoding_menu(tab: Option<&Tab>) -> Menu {
+    let source = tab.and_then(|t| t.file.as_ref()).map(Source::encoding);
+    let output = tab.map(Tab::encoding);
+    // Keep distinct action names for pre-existing custom shortcuts.
+    Menu::new("Encoding").items([
+        input_encoding_menu("Reopen with Encoding", |e| {
+            MenuItem::action(e.label(), ReopenAs(e)).checked(
+                source == Some(e.label()) || (e == Encoding::Utf8 && source == Some("UTF-8 BOM")),
+            )
+        }),
+        MenuItem::Separator,
+        MenuItem::action("Convert to UTF-8", Encode0).checked(output == Some("UTF-8")),
+        MenuItem::action("Convert to UTF-8 BOM", Encode1).checked(output == Some("UTF-8 BOM")),
+        MenuItem::action("Convert to UTF-16 LE", Encode2).checked(output == Some("UTF-16 LE")),
+        MenuItem::action("Convert to UTF-16 BE", Encode3).checked(output == Some("UTF-16 BE")),
+        MenuItem::submenu(
+            Menu::new("Convert to Character Set").items(
+                Encoding::ALL
+                    .iter()
+                    .copied()
+                    .filter(|e| e.is_legacy())
+                    .map(|e| {
+                        let item = match e {
+                            Encoding::Western => MenuItem::action(e.label(), Encode4),
+                            Encoding::Turkish => MenuItem::action(e.label(), Encode5),
+                            _ => MenuItem::action(e.label(), ConvertTo(e)),
+                        };
+                        item.checked(output == Some(e.label()))
+                    }),
+            ),
+        ),
+    ])
+}
+
 fn file_menu(has_document: bool) -> Menu {
     let mut items = vec![
         MenuItem::action("New Tab", NewTab),
@@ -253,8 +312,11 @@ fn file_menu(has_document: bool) -> Menu {
         MenuItem::action("Open…", Open),
         MenuItem::action("Open Log…", OpenLog),
         MenuItem::action("Open Folder as Workspace…", OpenFolder),
-        MenuItem::action("Open as Windows-1252…", OpenWestern),
-        MenuItem::action("Open as Windows-1254…", OpenTurkish),
+        input_encoding_menu("Open with Encoding", |e| match e {
+            Encoding::Western => MenuItem::action("Windows-1252…", OpenWestern),
+            Encoding::Turkish => MenuItem::action("Windows-1254…", OpenTurkish),
+            _ => MenuItem::action(format!("{}…", e.label()), OpenAs(e)),
+        }),
         MenuItem::action("Recent Files…", RecentFiles),
         MenuItem::action("Reopen Closed Tab", ReopenClosed),
     ];
@@ -355,14 +417,7 @@ fn document_menus(
             MenuItem::action("Convert to LF", LineLf),
             MenuItem::action("Convert to CRLF", LineCrlf),
         ]),
-        Menu::new("Encoding").items([
-            MenuItem::action("Convert to UTF-8", Encode0),
-            MenuItem::action("Convert to UTF-8 BOM", Encode1),
-            MenuItem::action("Convert to UTF-16 LE", Encode2),
-            MenuItem::action("Convert to UTF-16 BE", Encode3),
-            MenuItem::action("Convert to Windows-1252", Encode4),
-            MenuItem::action("Convert to Windows-1254", Encode5),
-        ]),
+        encoding_menu(tabs.get(active)),
         syntax::language_menu(selected, defs),
         Menu::new("Lines").items([
             MenuItem::action("Duplicate Lines", LineDuplicate),
@@ -388,6 +443,7 @@ fn document_menus(
         Menu::new("Macro").items([
             MenuItem::action("Start or Stop Recording", RecordMacro),
             MenuItem::action("Play Last Macro", PlayMacro),
+            MenuItem::action("Run a Macro Multiple Times…", RepeatMacro),
             MenuItem::action("Saved Macros…", SavedMacros),
             MenuItem::action("Clear Recording", ClearMacro),
         ]),
@@ -884,7 +940,7 @@ impl Pad {
                     }
                     Err(e) => {
                         p.status = if e == "Unknown encoding" {
-                            "Choose File → Open as Windows-1252 or Windows-1254".into()
+                            "Choose File → Open with Encoding".into()
                         } else {
                             e
                         };
@@ -1164,6 +1220,7 @@ impl Render for Pad {
                     .on_action(
                         cx.listener(|p, _: &OpenTurkish, w, cx| p.choose("Windows-1254", w, cx)),
                     )
+                    .on_action(cx.listener(|p, a: &OpenAs, w, cx| p.choose(a.0.label(), w, cx)))
             })
             .on_action(cx.listener(|p, _: &Quit, w, cx| {
                 if p.confirm_quit(w, cx) {
@@ -1269,6 +1326,7 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &CompareTabs, w, cx| p.compare(w, cx)))
             .on_action(cx.listener(|p, _: &RecordMacro, w, cx| p.record(w, cx)))
             .on_action(cx.listener(|p, _: &PlayMacro, w, cx| p.play(w, cx)))
+            .on_action(cx.listener(|p, _: &RepeatMacro, w, cx| p.repeat_panel(w, cx)))
             .on_action(cx.listener(|p, _: &SavedMacros, w, cx| p.toggle_library(w, cx)))
             .on_action(cx.listener(|p, _: &ClearMacro, _, cx| p.clear_macro(cx)))
             .when(self.panes.review.is_none(), |root| {
@@ -1336,6 +1394,10 @@ impl Render for Pad {
                     .on_action(
                         cx.listener(|p, _: &Encode5, _, cx| p.set_encoding("Windows-1254", cx)),
                     )
+                    .on_action(
+                        cx.listener(|p, a: &ConvertTo, _, cx| p.set_encoding(a.0.label(), cx)),
+                    )
+                    .on_action(cx.listener(|p, a: &ReopenAs, w, cx| p.reload_as(Some(a.0), w, cx)))
                     .on_action(
                         cx.listener(|p, _: &ColumnCursors, w, cx| p.column_edit(false, w, cx)),
                     )

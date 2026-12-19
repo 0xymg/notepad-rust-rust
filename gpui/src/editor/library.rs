@@ -1,10 +1,13 @@
 use super::*;
 use input::{Input, InputState};
+use macros::Repeat;
 use rspad::recovery::macros::{Action as LibraryAction, Saved};
 
 #[derive(Default)]
 pub(super) struct Library {
     name: Option<Entity<InputState>>,
+    count: Option<Entity<InputState>>,
+    until_end: bool,
     enter: Option<Subscription>,
     items: Vec<Saved>,
     message: String,
@@ -18,6 +21,7 @@ impl Library {
     }
     pub fn close(&mut self) {
         self.name = None;
+        self.count = None;
         self.enter = None;
         self.confirm = None;
     }
@@ -37,6 +41,8 @@ impl Pad {
         }
         self.stop_recording();
         self.find = None;
+        self.library.count = Some(cx.new(|cx| InputState::new(w, cx).default_value("1")));
+        self.library.until_end = false;
         let name = cx.new(|cx| InputState::new(w, cx).placeholder("Macro name"));
         self.library.enter = Some(cx.subscribe(&name, |pad, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -104,17 +110,47 @@ impl Pad {
         .detach();
     }
 
-    fn run_saved(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        if self.library.busy || self.tape.recording() {
+    pub(super) fn repeat_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.library.visible() {
+            self.toggle_library(w, cx);
+        }
+        if let Some(field) = &self.library.count {
+            self.library.until_end = false;
+            field.focus_handle(cx).focus(w, cx);
+            cx.notify();
+        }
+    }
+
+    fn run_recording(&mut self, index: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
+        if self.tape.recording() {
             return;
         }
-        let Some(item) = self.library.items.get(index) else {
+        let repeat = if self.library.until_end {
+            Repeat::UntilEnd
+        } else if let Some(n) = self
+            .library
+            .count
+            .as_ref()
+            .and_then(|field| Repeat::count(&field.read(cx).value()))
+        {
+            n
+        } else {
+            self.library.message = "Enter a count from 1 to 10,000".into();
+            cx.notify();
             return;
         };
-        let previous = std::mem::replace(&mut self.tape.steps, item.steps.clone());
-        self.toggle_library(w, cx);
-        self.play(w, cx);
-        self.tape.steps = previous;
+        let steps = match index {
+            Some(i) if !self.library.busy => self.library.items.get(i).map(|item| &item.steps),
+            None if self.tape.ready() => Some(&self.tape.steps),
+            _ => None,
+        };
+        if let Some(steps) = steps.cloned() {
+            self.play_steps(&steps, repeat, w, cx);
+            if self.library.visible() {
+                self.library.message = self.status.clone();
+            }
+            cx.notify();
+        }
     }
 
     pub(super) fn library_panel(
@@ -161,16 +197,42 @@ impl Pad {
                     .on_click(cx.listener(|p, _, _, cx| p.save_recording(cx))),
             );
         }
-        head = head
+        head = head.child(div().flex_1()).child(
+            button("Done", false).on_click(cx.listener(|p, _, w, cx| p.toggle_library(w, cx))),
+        );
+        let mut playback = div()
+            .flex()
+            .gap_2()
+            .items_center()
+            .flex_wrap()
             .child(
-                div()
-                    .flex_1()
-                    .truncate()
-                    .child(self.library.message.clone()),
+                button("Repeat", !self.library.until_end).on_click(cx.listener(|p, _, w, cx| {
+                    p.repeat_panel(w, cx);
+                })),
             )
             .child(
-                button("Done", false).on_click(cx.listener(|p, _, w, cx| p.toggle_library(w, cx))),
+                div().w(px(76.)).child(
+                    Input::new(self.library.count.as_ref()?)
+                        .aria_label("Number of repetitions")
+                        .readonly(self.library.until_end),
+                ),
+            )
+            .child("times")
+            .child(
+                button("Until end of file", self.library.until_end).on_click(cx.listener(
+                    |p, _, _, cx| {
+                        p.library.until_end = true;
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(div().flex_1());
+        if self.tape.ready() {
+            playback = playback.child(
+                button("Run last recording", true)
+                    .on_click(cx.listener(|p, _, w, cx| p.run_recording(None, w, cx))),
             );
+        }
         let mut panel = div()
             .flex()
             .flex_col()
@@ -181,6 +243,10 @@ impl Pad {
             .border_b_1()
             .border_color(rgb(line))
             .child(head)
+            .child(playback)
+            .when(!self.library.message.is_empty(), |p| {
+                p.child(div().child(self.library.message.clone()))
+            })
             .child(
                 div()
                     .text_size(px(11.))
@@ -224,7 +290,7 @@ impl Pad {
                                             p.library.confirm = None;
                                             cx.notify();
                                         } else {
-                                            p.run_saved(i, w, cx);
+                                            p.run_recording(Some(i), w, cx);
                                         }
                                     }),
                                 ),
@@ -251,6 +317,6 @@ impl Pad {
                     })),
             );
         }
-        Some(self.tool_card("Saved Macros", 625., panel, cx))
+        Some(self.tool_card("Run and Save Macros", 665., panel, cx))
     }
 }

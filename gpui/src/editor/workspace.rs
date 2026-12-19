@@ -98,6 +98,7 @@ impl Pad {
         if tab.file.as_ref().and_then(Source::page).is_some() || tab.saving || tab.reading {
             self.status = "Use an editable document after file operations finish".into();
         } else if tab.encoding() != encoding {
+            self.frame.dirty = true;
             tab.output_encoding = Some(encoding.to_owned());
             tab.revision += 1;
             self.status = format!("Save to write {encoding}");
@@ -364,6 +365,15 @@ impl Pad {
     }
 
     pub(super) fn reload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.reload_as(None, w, cx);
+    }
+
+    pub(super) fn reload_as(
+        &mut self,
+        encoding: Option<Encoding>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let t = &self.tabs[self.active];
         let Some(file) = t.file.clone() else {
             self.status = "Save this tab first".into();
@@ -386,10 +396,10 @@ impl Pad {
         let revision = tab.revision;
         tab.reading = true;
         cx.notify();
-        let task =
-            cx.background_spawn(
-                async move { Source::open_with_hint(file.path(), file.legacy_hint()) },
-            );
+        let hint = encoding
+            .map(Encoding::label)
+            .unwrap_or_else(|| file.legacy_hint());
+        let task = cx.background_spawn(async move { Source::open_with_hint(file.path(), hint) });
         cx.spawn_in(w, async move |view, cx| {
             let result = task.await;
             let _ = view.update_in(cx, |p, w, cx| {
@@ -438,13 +448,15 @@ impl Pad {
                             );
                         });
                         tab.set_marks(if paged { &[] } else { &marks }, cx);
+                        let recent = Recent::from(&source);
+                        tab.output_encoding = None;
                         tab.file = Some(source);
                         tab.refresh_language(&p.definitions, p.settings.prefs, true, cx);
                         tab.external = None;
                         tab.revision += 1;
                         tab.saved = tab.revision;
-                        p.status = "Reloaded from disk".into();
-                        p.schedule(cx);
+                        p.status = format!("Reloaded as {}", tab.encoding());
+                        p.remember(recent, cx);
                     }
                     Err(e) => p.status = e,
                 }

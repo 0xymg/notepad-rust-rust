@@ -31,7 +31,15 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Change syntax highlighting | **⌥⌘L** searches 131 built-in modes by name, extension or filename. |
 | Clean up a list | **Lines** sorts text or numbers and removes duplicates or blank lines. |
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
-| Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
+| Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
+
+## Edit repeated text in 0.9.17
+
+To turn *Ada Lovelace* into *LOVELACE, Ada*, open Replace (⌥⌘F), choose **Regular expression**, find `^(\w+)\h+(\w+)$` and replace with `\U\2\E, \1`. Use `\R` to match line breaks across Windows and Unix files.
+
+For edits you prefer to record, choose **Macro → Run a Macro Multiple Times…**. Enter a count or run to the end of the file. One Undo reverses the batch.
+
+**File → Open with Encoding** reads legacy text. Choose **Encoding → Convert to UTF-8** and use **Save a Copy As…** to keep a Unicode copy. The editor offers 22 output options including Windows-1254, Shift_JIS and GB18030. [Encoding details](docs/guide.md#character-encoding).
 
 ## Follow a log in 0.9.16
 

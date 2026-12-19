@@ -21,46 +21,90 @@ struct Patch {
     range: Range<usize>,
     replacement: String,
     cursor: usize,
+    runs: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Repeat {
+    Count(usize),
+    UntilEnd,
+}
+
+impl Repeat {
+    pub fn count(value: &str) -> Option<Self> {
+        value
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=10000).contains(n))
+            .map(Self::Count)
+    }
 }
 
 // Simulate all edits before touching the editor. Track the prefix and suffix
 // that stayed unchanged, then submit one atomic replacement for Undo.
-fn replay(original: &Rope, origin: usize, steps: &[Step]) -> Option<Patch> {
+fn simulate(original: &Rope, origin: usize, steps: &[Step], repeat: Repeat) -> Option<Patch> {
+    if steps.is_empty() || matches!(repeat, Repeat::Count(0 | 10001..)) {
+        return None;
+    }
+    let insert_bytes: usize = steps.iter().map(|s| s.insert.len()).sum();
+    let mut runs = 0;
     let mut work = original.clone();
     let mut pos = work.byte_to_char_idx(origin);
     let mut prefix = original.len();
     let mut suffix = original.len();
-    for step in steps {
-        let start = pos.checked_add_signed(step.skip)?;
-        let end = start.checked_add(step.remove)?;
-        if end > work.len_chars() {
+    loop {
+        let remaining = work.len_chars() - pos;
+        if repeat == Repeat::UntilEnd && remaining == 0 {
+            break;
+        }
+        runs += 1;
+        if runs > 10000 || runs * steps.len() > 50000 || runs * insert_bytes > LIMIT {
             return None;
         }
-        let a = work.char_to_byte_idx(start);
-        let b = work.char_to_byte_idx(end);
-        // An LF-recorded move can land between the halves of a CRLF.
-        if [a, b]
-            .into_iter()
-            .any(|i| i > 0 && work.byte(i - 1) == b'\r' && work.get_byte(i) == Some(b'\n'))
-        {
-            return None;
+        for step in steps {
+            let start = pos.checked_add_signed(step.skip)?;
+            let end = start.checked_add(step.remove)?;
+            if end > work.len_chars() {
+                return None;
+            }
+            let a = work.char_to_byte_idx(start);
+            let b = work.char_to_byte_idx(end);
+            // An LF-recorded move can land between the halves of a CRLF.
+            if [a, b]
+                .into_iter()
+                .any(|i| i > 0 && work.byte(i - 1) == b'\r' && work.get_byte(i) == Some(b'\n'))
+            {
+                return None;
+            }
+            prefix = prefix.min(a);
+            suffix = suffix.min(work.len() - b);
+            if original.len() - prefix - suffix > LIMIT {
+                return None;
+            }
+            work.remove(a..b);
+            work.insert(a, &step.insert);
+            pos = start + step.insert.chars().count();
         }
-        prefix = prefix.min(a);
-        suffix = suffix.min(work.len() - b);
-        if original.len() - prefix - suffix > LIMIT {
-            return None;
+        // Pure insertion advances the caret but never consumes the original suffix.
+        match repeat {
+            Repeat::Count(n) if runs == n => break,
+            Repeat::UntilEnd if work.len_chars() - pos >= remaining => return None,
+            _ => {}
         }
-        work.remove(a..b);
-        work.insert(a, &step.insert);
-        pos = start + step.insert.chars().count();
     }
-    if steps.is_empty() {
+    if runs == 0 {
+        return None;
+    }
+    let cursor = work.char_to_byte_idx(pos);
+    if cursor > 0 && work.byte(cursor - 1) == b'\r' && work.get_byte(cursor) == Some(b'\n') {
         return None;
     }
     Some(Patch {
+        runs,
         range: prefix..original.len() - suffix,
         replacement: work.slice(prefix..work.len() - suffix).to_string(),
-        cursor: work.char_to_byte_idx(pos),
+        cursor,
     })
 }
 
@@ -125,7 +169,9 @@ impl Pad {
 
     fn macro_editor(&mut self, cx: &mut Context<Self>) -> Option<Entity<EditorState>> {
         let tab = &self.tabs[self.active];
-        if self.panes.comparing()
+        if tab.reading
+            || tab.saving
+            || self.panes.comparing()
             || tab.file.as_ref().and_then(Source::page).is_some()
             || tab.editor.read(cx).selections().len() != 1
         {
@@ -168,16 +214,37 @@ impl Pad {
             cx.notify();
             return;
         }
+        self.play_steps(&self.tape.steps.clone(), Repeat::Count(1), w, cx);
+    }
+
+    pub(super) fn play_steps(
+        &mut self,
+        steps: &[Step],
+        repeat: Repeat,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(editor) = self.macro_editor(cx) else {
             return;
         };
         let state = editor.read(cx);
-        let Some(patch) = replay(state.text(), state.selected_range().start, &self.tape.steps)
+        let Some(patch) = simulate(state.text(), state.selected_range().start, steps, repeat)
         else {
-            self.status = "Macro does not fit here. No changes made.".into();
+            self.status = if repeat == Repeat::UntilEnd {
+                "Macro must consume text and fit to the end within limits. No changes made."
+            } else {
+                "Macro does not fit here or exceeds playback limits. No changes made."
+            }
+            .into();
             cx.notify();
             return;
         };
+        self.status = format!(
+            "Macro completed · {} run{}",
+            patch.runs,
+            if patch.runs == 1 { "" } else { "s" }
+        );
+        self.library.close();
         editor.update(cx, |state, cx| {
             state.set_selected_range(patch.range, cx);
             state.replace(patch.replacement, w, cx);
@@ -189,7 +256,60 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
-    use super::{Rope, Step, replay};
+    use super::{Patch, Repeat, Rope, Step, simulate};
+    fn replay(original: &Rope, origin: usize, steps: &[Step]) -> Option<Patch> {
+        simulate(original, origin, steps, Repeat::Count(1))
+    }
+
+    #[test]
+    fn repeat_is_one_unicode_patch_or_nothing() {
+        let text = Rope::from("a🦀İd");
+        let steps = [step(0, 1, "Z")];
+        let patch = simulate(&text, 1, &steps, Repeat::Count(2)).unwrap();
+        assert_eq!(
+            (patch.range, patch.replacement, patch.cursor, patch.runs),
+            (1..7, "ZZ".into(), 3, 2)
+        );
+        assert!(simulate(&text, 1, &steps, Repeat::Count(4)).is_none());
+        assert_eq!(text.to_string(), "a🦀İd");
+    }
+
+    #[test]
+    fn until_end_requires_progress_and_respects_crlf() {
+        let end = Repeat::UntilEnd;
+        let text = Rope::from("a🦀İ");
+        assert!(simulate(&text, 0, &[step(0, 0, "x")], end).is_none());
+        assert!(simulate(&text, 0, &[step(0, 0, "")], end).is_none());
+        let patch = simulate(&text, 1, &[step(0, 1, "")], end).unwrap();
+        assert_eq!((patch.runs, patch.range, patch.cursor), (2, 1..7, 1));
+        assert!(simulate(&Rope::from("ab\r\n"), 0, &[step(0, 1, "!")], end).is_none());
+    }
+
+    #[test]
+    fn repeat_limits_apply_to_whole_operation() {
+        assert_eq!(Repeat::count(" 42 "), Some(Repeat::Count(42)));
+        for value in ["", "0", "-1", "1.5", "10001"] {
+            assert!(Repeat::count(value).is_none());
+        }
+        assert!(
+            simulate(
+                &Rope::from(""),
+                0,
+                &[step(0, 0, &"x".repeat(1024))],
+                Repeat::Count(1025)
+            )
+            .is_none()
+        );
+        assert!(
+            simulate(
+                &Rope::from(""),
+                0,
+                &vec![step(0, 0, ""); 6],
+                Repeat::Count(10000)
+            )
+            .is_none()
+        );
+    }
     fn step(skip: isize, remove: usize, insert: &str) -> Step {
         Step {
             skip,
@@ -214,6 +334,7 @@ mod tests {
     }
     #[test]
     fn never_split_crlf() {
+        assert!(replay(&Rope::from("a\nb"), 1, &[step(0, 0, "\r")]).is_none());
         let text = Rope::from("a\r\nb");
         assert!(replay(&text, 1, &[step(1, 0, "z")]).is_none());
         assert!(replay(&text, 1, &[step(0, 1, "")]).is_none());

@@ -17,6 +17,10 @@ fn commands() -> Vec<(SharedString, Box<dyn Action>)> {
         .flat_map(|m| m.items)
         .chain(bookmarks::menu().items)
         .chain([
+            MenuItem::action("Open as Windows-1252…", OpenWestern),
+            MenuItem::action("Open as Windows-1254…", OpenTurkish),
+            MenuItem::action("Convert to Windows-1252", Encode4),
+            MenuItem::action("Convert to Windows-1254", Encode5),
             MenuItem::action("Project Panel 1", ProjectOne),
             MenuItem::action("Project Panel 2", ProjectTwo),
             MenuItem::action("Project Panel 3", ProjectThree),
@@ -199,6 +203,7 @@ impl Pad {
             macro_tab
                 == (action.is::<RecordMacro>()
                     || action.is::<PlayMacro>()
+                    || action.is::<RepeatMacro>()
                     || action.is::<SavedMacros>()
                     || action.is::<ClearMacro>())
         });
@@ -312,6 +317,15 @@ mod tests {
     fn dock_and_search_commands_are_mappable() {
         let actions = super::commands();
         for name in [
+            "Open as Windows-1252…",
+            "Open as Windows-1254…",
+            "Convert to UTF-8",
+            "Convert to UTF-8 BOM",
+            "Convert to UTF-16 LE",
+            "Convert to UTF-16 BE",
+            "Convert to Windows-1252",
+            "Convert to Windows-1254",
+            "Run a Macro Multiple Times…",
             "Document List",
             "Project Panel 1",
             "Project Panel 2",

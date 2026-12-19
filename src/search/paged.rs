@@ -19,6 +19,7 @@ impl Query {
         let width = regex_syntax::ParserBuilder::new()
             .case_insensitive(!self.case)
             .multi_line(true)
+            .crlf(self.mode == super::Mode::Regex)
             .build()
             .parse(self.regex.as_str())
             .map_err(|e| e.to_string())?
@@ -151,6 +152,7 @@ mod tests {
             ("🦀foo", Mode::Literal, false),
             ("foo", Mode::Literal, true),
             ("foo\\r\\n", Mode::Escaped, false),
+            (r"foo\R", Mode::Regex, false),
             ("(?i)foo.{0,3}", Mode::Regex, false),
             ("^foo$|\\Afirst|\\z", Mode::Regex, false),
             ("x{4}\\n", Mode::Regex, false),

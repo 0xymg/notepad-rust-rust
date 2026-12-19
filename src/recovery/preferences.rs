@@ -43,29 +43,7 @@ impl Typeface {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum NewEncoding {
-    #[default]
-    Utf8,
-    Utf8Bom,
-    Utf16Be,
-    Utf16Le,
-    Western,
-    Turkish,
-}
-
-impl NewEncoding {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Utf8 => "UTF-8",
-            Self::Utf8Bom => "UTF-8 BOM",
-            Self::Utf16Le => "UTF-16 LE",
-            Self::Utf16Be => "UTF-16 BE",
-            Self::Western => "Windows-1252",
-            Self::Turkish => "Windows-1254",
-        }
-    }
-}
+pub use crate::encoding::Encoding as NewEncoding;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

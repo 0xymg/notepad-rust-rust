@@ -78,10 +78,10 @@ impl Source {
     }
 
     pub fn legacy_hint(&self) -> &'static str {
-        match self.encoding() {
-            "Windows-1252" => "Windows-1252",
-            "Windows-1254" => "Windows-1254",
-            _ => "",
+        use crate::encoding::Encoding;
+        match Encoding::from_label(self.encoding()) {
+            Some(Encoding::Utf8 | Encoding::Utf8Bom) | None => "",
+            Some(enc) => enc.label(),
         }
     }
 

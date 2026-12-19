@@ -113,3 +113,43 @@ fn preserve_permissions_and_reject_failed_write() {
     assert!(save(&p, stat(&p).unwrap()["stamp"].as_str().unwrap(), b"two").is_err());
     assert_eq!(fs::read(&p).unwrap(), b"one");
 }
+
+#[test]
+fn every_menu_encoding_can_be_saved_and_reopened() {
+    use crate::{document::Source, encoding::Encoding};
+    let dir = tempfile::tempdir().unwrap();
+    let mut source = Source::new_utf8(&dir.path().join("roundtrip")).unwrap();
+    for &enc in Encoding::ALL {
+        let name = enc.label();
+        assert_eq!(Encoding::from_label(name), Some(enc));
+        source.save_as_encoding("note\r\n", name).unwrap();
+        let (file, text) = Source::open_with_hint(source.path(), source.legacy_hint()).unwrap();
+        assert_eq!(file.encoding(), name);
+        assert_eq!(text, "note\r\n");
+    }
+    assert!(decode(b"abc", "unsupported").is_err());
+    assert_eq!(
+        decode(&[0xfe, 0xff, 0, 65], "Windows-1251").unwrap(),
+        ("A".into(), "UTF-16 BE".into())
+    );
+    assert_eq!(decode(&[65, 0], "UTF-16 LE").unwrap().0, "A");
+}
+
+#[test]
+fn legacy_scripts_preserve_text_and_reject_lossy_saves() {
+    for (name, text) in [
+        ("Windows-1251", "Привет"),
+        ("Windows-1253", "Καλημέρα"),
+        ("Windows-1256", "مرحبا"),
+        ("Shift_JIS", "日本語"),
+        ("GB18030", "汉语"),
+        ("Big5", "漢語"),
+        ("EUC-KR", "한글"),
+        ("Macintosh", "café"),
+    ] {
+        assert_eq!(decode(&encode(text, name).unwrap(), name).unwrap().0, text);
+    }
+    assert!(decode(&[0x82], "Shift_JIS").is_err());
+    assert!(encode("¥", "Shift_JIS").is_err());
+    assert!(encode("ÿþabc", "Windows-1252").is_err());
+}

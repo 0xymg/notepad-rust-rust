@@ -1,4 +1,5 @@
 pub mod document;
+pub mod encoding;
 mod files;
 pub mod recovery;
 pub mod search;

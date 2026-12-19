@@ -629,10 +629,12 @@ impl Pad {
             Page::Margins => panel.child(pair()
                 .child(column("Indent Guide").child(check("Show indent guides",prefs.indent_guides,Change::Guides(!prefs.indent_guides))))
                 .child(column("Line Number").child(check("Display line numbers",prefs.numbers,Change::Numbers(!prefs.numbers))))),
-            Page::NewDocument => panel.child(group("New Document").child(pair()
-                .child(column("Line Wrap").child(check("Wrap new documents",prefs.new_wrap,Change::NewWrap(!prefs.new_wrap))))
-                .child(column("Encoding").children([NewEncoding::Utf8,NewEncoding::Utf8Bom,NewEncoding::Utf16Be,NewEncoding::Utf16Le,NewEncoding::Western,NewEncoding::Turkish]
-                    .map(|enc|radio(enc.label(),prefs.new_encoding==enc,Change::Encoding(enc))))))),
+            Page::NewDocument => panel
+                .child(group("Line Wrap").child(check("Wrap new documents",prefs.new_wrap,Change::NewWrap(!prefs.new_wrap))))
+                .child(group("Encoding").child(
+                    div().id("new-document-encoding").max_h(px(240.)).overflow_y_scroll()
+                        .children(NewEncoding::ALL.chunks(2).map(|pair|row().children(pair.iter().map(|&enc|
+                            radio(enc.label(),prefs.new_encoding==enc,Change::Encoding(enc)).flex_1())))))),
             Page::Indentation => panel.child(pair().child(column("Indent Settings")
                 .child(radio("Spaces",!prefs.hard_tabs,Change::Tabs(false)))
                 .child(radio("Tabs",prefs.hard_tabs,Change::Tabs(true)))

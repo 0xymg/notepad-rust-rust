@@ -249,7 +249,18 @@ Use Lines for ascending or descending text and numeric sorting, removing duplica
 
 Duplicate, Delete and Move use the current line or complete selected lines. Format → Uppercase and Lowercase use the exact selection or the current line and Unicode default case mapping. Format → Convert to LF or CRLF normalizes the whole document. These text edits require one selection in an editable tab. Each edit uses a single undo transaction. Bookmarks retain their line numbers.
 
-Format also selects the encoding for the next save. Choose UTF-8 with or without BOM, UTF-16 LE or BE with BOM, Windows-1252 or Windows-1254. The output choice travels with an unsaved draft. A character that cannot round-trip through a legacy encoding blocks the save. To read legacy text, choose File → Open as Windows-1252 or Windows-1254 before opening the file. An existing BOM takes priority.
+### Character encoding
+
+Choose **File → Open with Encoding** to read a file in a specific character set. If you already opened it, use **Encoding → Reopen with Encoding** on a saved tab. A byte order mark (BOM) takes priority. A successful reload clears Undo and updates the recent file entry. A failed decode leaves the open buffer intact. The paged viewer and log monitor require UTF-8.
+
+**Encoding → Convert to…** sets the next save format. The selection travels with unsaved drafts. Use **Save a Copy As…** to preserve the original file. A save is blocked if the chosen encoding cannot reproduce your text. **Preferences → New Document** uses the same 22 output choices.
+
+| Family | Available formats |
+| --- | --- |
+| Unicode | UTF-8 with or without BOM, UTF-16 LE or BE with BOM |
+| Windows | Windows-1250 through Windows-1258, Windows-874 |
+| Other single-byte formats | KOI8-R, ISO-8859-15, Macintosh |
+| East Asian | Shift_JIS, EUC-JP, EUC-KR, Big5, GB18030 |
 
 The active tab checks disk metadata every two seconds. A banner warns about changes or a missing file. Reload replaces a clean buffer and clears undo history. If you edited the tab, save a copy under a new name or deliberately discard the edits before reopening. The original revision check still runs on save.
 
@@ -272,6 +283,17 @@ Press **⌘F** for Find, **⌥⌘F** for Replace or **⇧⌘F** for Advanced Fin
 | Mark | Bookmark All adds matching lines. Purge for each search replaces existing bookmarks with the new set. |
 
 Choose Normal for literal text, Extended for escaped line endings and tabs, or Regular expression for Rust regex. Regex replacements accept capture groups such as `$1`. The **. matches newline** option also lets a dot match line breaks. **In selection** limits bulk operations to the current selection. Stop cancels a pending search.
+
+| Regular expression | Meaning |
+| --- | --- |
+| `\R` | Match a line break, including a CRLF pair. |
+| `\h`, `\v` | Match horizontal or vertical whitespace. Use `\H` or `\V` for the complement. |
+| `^`, `$` | Match line boundaries including Windows CRLF. |
+| `\1`, `$1`, `${name}` in Replace | Insert a numbered or named group. Use `$&` for the whole match and `$$` for a dollar sign. |
+| `\r`, `\n`, `\t`, `\\` in Replace | Insert a carriage return, line feed, tab or literal backslash. |
+| `\U…\E`, `\L…\E` in Replace | Uppercase or lowercase the enclosed text. Use `\u` or `\l` for one character. |
+
+For example, find `^(\w+)\h+(\w+)$` and replace with `\U\2\E, \1` to turn *Ada Lovelace* into *LOVELACE, Ada*. Unknown capture references stop replacement. Lookaround and backreferences inside the search pattern remain unsupported.
 
 **Search results.** Find All groups matches by file in the bottom panel. Click the search heading or a file heading to collapse or expand it. Click a line to jump to the match. **F4** moves to the next hit and **⇧F4** to the previous one, reopening folded groups as needed. Both commands wrap around. **Search → Search Results Window** hides or shows the last result set. It stays in memory until another Find All or the end of the session.
 
@@ -377,6 +399,8 @@ Split pairs the active tab with its previous neighbor, or with the next tab when
 Compare reads the current text including unsaved edits. Choose Unified or Side by side and use Previous or Next to move between changes. Done returns to editing. Carriage returns appear as ␍ and a literal marker is escaped with ␛. This is a read-only text comparison, limited to 2 MiB and 50,000 lines per editable tab. Paged files are excluded. Changing either tab invalidates a pending comparison.
 
 Record captures insertions, deletions and distances between edits in one document. Start with one cursor. A tab change stops recording. Playback starts at the beginning of the current selection and uses the original deletion lengths in Unicode scalar values. One Undo reverses a whole playback. Movements outside the target or inside a CRLF cancel the entire operation. The last recording remains in memory until a new recording, Macro → Clear Recording or quit. The limit is 1,024 edits, 1 MiB of inserted text and a 1 MiB replacement span in the original document. Normal document recovery still applies to edited text.
+
+Choose **Macro → Run a Macro Multiple Times…**. Enter a count from 1 to 10,000, then click **Run last recording** or **Run** next to a saved macro. **Until end of file** requires each pass to reduce the text remaining after the cursor. For insertion-only macros use a count. The editor simulates the entire batch before applying it as one undoable change. If any step fails or the batch exceeds 10,000 runs, 50,000 edits, 1 MiB inserted or a 1 MiB span of original text, the document stays unchanged.
 
 To keep a recording, stop it, open Macros (⇧⌘M), enter a unique name and press Return or Save recording. Run applies a saved macro to the current document without replacing the last temporary recording. Delete asks for confirmation. Up to 64 named macros fit in an 8 MiB library. Names can contain up to 64 characters.
 
