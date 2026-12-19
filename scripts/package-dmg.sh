@@ -32,13 +32,16 @@ trap cleanup EXIT
 mkdir "$stage/volume" "$stage/check"
 copy="$stage/volume/$name.app"
 plugin="$copy/Contents/PlugIns/NotepadRR.appex"
+preview="$copy/Contents/PlugIns/NotepadRRPreview.appex"
 ditto --noextattr --noqtn "$app" "$copy"
 ln -s /Applications "$stage/volume/Applications"
 if [[ -n "$identity" ]]; then
     codesign --force --timestamp --options runtime --sign "$identity" \
         --entitlements mac/Finder/Extension.entitlements "$plugin"
+    codesign --force --timestamp --options runtime --sign "$identity" \
+        --entitlements mac/QuickLook/Extension.entitlements "$preview"
     codesign --force --timestamp --options runtime --sign "$identity" "$copy"
-    for component in "$plugin" "$copy"; do
+    for component in "$plugin" "$preview" "$copy"; do
         details=$(codesign -dv --verbose=4 "$component" 2>&1)
         grep -q '^Authority=Developer ID Application:' <<<"$details"
         grep -qx "TeamIdentifier=$team" <<<"$details"

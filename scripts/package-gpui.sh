@@ -32,7 +32,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>31</string>
+<key>CFBundleVersion</key><string>32</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -63,6 +63,21 @@ info["CFBundleDocumentTypes"] = [{
         "com.apple.log", "public.css", "public.javascript",
     ],
 }]
+# Fallback types for text formats that can otherwise have a dynamic UTI.
+# Imported declarations defer to the type owner when one is installed.
+info["UTImportedTypeDeclarations"] = [{
+    "UTTypeIdentifier": identifier,
+    "UTTypeDescription": description,
+    "UTTypeConformsTo": [parent],
+    "UTTypeTagSpecification": {"public.filename-extension": extensions},
+} for identifier, description, parent, extensions in [
+    ("org.rust-lang.rust-source", "Rust source", "public.source-code", ["rs"]),
+    ("org.golang.go-source", "Go source", "public.source-code", ["go"]),
+    ("org.toml-lang.toml", "TOML", "public.plain-text", ["toml"]),
+    ("public.sql", "SQL", "public.source-code", ["sql"]),
+    ("org.jsonlines.jsonl", "JSON Lines", "public.plain-text", ["jsonl", "ndjson"]),
+    (info["CFBundleIdentifier"] + ".config", "Configuration", "public.plain-text", ["ini", "cfg", "conf"]),
+]]
 info["CFBundleURLTypes"] = [{
     "CFBundleURLName": info["CFBundleIdentifier"] + ".new",
     "CFBundleURLSchemes": ["nrr-new", "nrr-open"],
@@ -71,6 +86,7 @@ info["CFBundleURLTypes"] = [{
 path.write_bytes(plistlib.dumps(info))
 PYPLIST
     scripts/package-finder.sh "$app"
+    scripts/package-quicklook.sh "$app"
 fi
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - --options runtime "$app"

@@ -33,6 +33,10 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
 
+## Preview text in Finder in 0.9.12
+
+Select a text file in Finder and press **Space**. Press **Space** again to close Quick Look. The bundled extension prepares plain text without launching the editor. It shows up to the first 128 KiB of a large file and marks the cutoff. See [Quick Look](docs/guide.md#quick-look) for supported formats and setup.
+
 ## Check for updates in 0.9.11
 
 NotepadRR checks [GitHub Releases](https://github.com/0xymg/notepadrr/releases) in the background on every launch. A newer stable version appears in a banner. Choose **View Release** to see the release notes and available downloads. You can also use **Settings → Check for Updates…** at any time.
@@ -110,7 +114,7 @@ scripts/package-gpui.sh
 open dist/gpui/NotepadRR.app
 ```
 
-Run `scripts/package-dmg.sh` to build the app and Finder extension, verify the disk image and write a DMG and SHA-256 checksum under `dist/`. For a Developer ID release, follow the [notarization steps](docs/guide.md#notarizing-a-release).
+Run `scripts/package-dmg.sh` to build the app and its Finder and Quick Look extensions, verify the disk image and write a DMG and SHA-256 checksum under `dist/`. For a Developer ID release, follow the [notarization steps](docs/guide.md#notarizing-a-release).
 
 The first build prepares local copies of four pinned GPUI crates under `target/gpui-compat`. The scripts leave your Cargo registry untouched. Packaging runs offline and signs the app locally. See the [build notes](docs/guide.md#gpui-kit-100) for dependency cache and Metal options.
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Keep all credentials in the user's login keychain. Use a Developer ID
-# Application identity for both executables and the outer disk image.
+# Application identity for the app, its extensions and the outer disk image.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 team=$(printf '%s' "${1:-}")

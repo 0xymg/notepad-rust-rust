@@ -22,7 +22,7 @@ For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepa
 
 ## Finder integration
 
-Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the package and Finder extension are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
+Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the app and both extensions are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
 
 If Finder shortcuts are enabled and NotepadRR is already your default text editor, the setup sheet stays hidden, even on first launch. Otherwise **Welcome to NotepadRR** introduces two independent settings.
 
@@ -52,6 +52,14 @@ Try the menu in a local folder. If it is missing, check that you launched the co
 
 The save dialog starts in the clicked folder. Choose an unused name and confirm to create the file. The editor will not overwrite an existing file from this menu. Text and blank files open in NotepadRR. The extension requests menus for folders under the filesystem root. It does not scan directories, read document contents or apply badges.
 
+### Quick Look
+
+Select a file in Finder and press **Space** to preview it. Press **Space** again to close the preview. Quick Look works independently of the Finder context menu and your default editor. macOS chooses the preview provider for each file type. If needed, check **System Settings → General → Login Items & Extensions → Quick Look** for **NotepadRR Quick Look**.
+
+The extension supports plain text, logs, Markdown, CSV, TSV, JSON, XML, YAML, TOML and common source files. It displays the saved text, including markup, without starting the editor. It reads up to 128 KiB plus one byte to detect truncation. Open the file to read beyond the cutoff. UTF-8, UTF-16 and UTF-32 with a byte order mark, and a Windows-1252 fallback for unmarked text are supported.
+
+After building the app, run `scripts/test-quicklook.sh` to check the provider and measure warm file reads and decoding. The timings exclude launching the extension and rendering the Finder window.
+
 ## Notarizing a release
 
 Use a Mac with one valid **Developer ID Application** identity and its private key for your team. Run `security find-identity -v -p codesigning` to check availability. A local build does not require these credentials.
@@ -64,7 +72,7 @@ scripts/notarize.sh TEAM_ID PROFILE_NAME
 
 Replace `TEAM_ID` with the ten-character team identifier. The default profile is `notepadrr`. If unavailable, the script offers interactive setup with your Apple Account email and an app-specific password. Enter that password only at the secure notarytool prompt. Press Return at the email prompt to stop without updating the profile.
 
-The script signs the embedded extension and app with hardened runtime and secure timestamps, signs the DMG and checks the app signature inside a read-only mount. It sends the signed DMG to Apple and records the submission under `target/notary/`. The `-signed.dmg` is an intermediate artifact. Distribute the `-notarized.dmg` in `dist/` after the script reports success. Its SHA-256 checksum covers the stapled image.
+The script signs both embedded extensions and the app with hardened runtime and secure timestamps, signs the DMG and checks the app signature inside a read-only mount. It sends the signed DMG to Apple and records the submission under `target/notary/`. The `-signed.dmg` is an intermediate artifact. Distribute the `-notarized.dmg` in `dist/` after the script reports success. Its SHA-256 checksum covers the stapled image.
 
 If a submission is interrupted, check its ID with `xcrun notarytool info SUBMISSION_ID --keychain-profile PROFILE_NAME`. For rejected submissions, use `xcrun notarytool log` with the same arguments. See [Apple’s distribution guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
 
