@@ -25,6 +25,7 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 
 | Task | Where to start |
 | --- | --- |
+| Start a text file | Double-click empty space in the tab bar or press **⌘N**. Close the last tab to see recent files on the welcome screen. |
 | Find a string across unsaved tabs, a folder or a large file | **⌘F** opens Find. Use **⌥⌘F** for Replace or select the Find in Files tab. |
 | Compare two documents | **⌥⌘2** splits the view. **⌥⌘D** opens a unified or side-by-side diff. |
 | Change syntax highlighting | **⌥⌘L** searches 131 built-in modes by name, extension or filename. |

@@ -30,7 +30,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>28</string>
+<key>CFBundleVersion</key><string>29</string>
 <key>CFBundleShortVersionString</key><string>0.9.9</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

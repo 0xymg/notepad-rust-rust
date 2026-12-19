@@ -130,7 +130,11 @@ impl Pad {
     }
     pub(super) fn close_tools(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_tools();
-        self.tabs[self.active].editor.focus_handle(cx).focus(w, cx);
+        if let Some(tab) = self.tabs.get(self.active) {
+            tab.editor.focus_handle(cx).focus(w, cx);
+        } else {
+            self.welcome_focus.focus(w, cx);
+        }
         cx.notify();
     }
     pub(super) fn recent_panel(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -272,7 +276,7 @@ impl Pad {
             loop {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
                 let Ok(file) = view.read_with(cx, |p, _| {
-                    let t = &p.tabs[p.active];
+                    let t = p.tabs.get(p.active)?;
                     t.file
                         .clone()
                         .filter(|_| !t.saving && !t.reading)
@@ -292,7 +296,9 @@ impl Pad {
                 let (file, warning) = check.await;
                 if view
                     .update(cx, |p, cx| {
-                        let t = &mut p.tabs[p.active];
+                        let Some(t) = p.tabs.get_mut(p.active) else {
+                            return;
+                        };
                         if t.editor.entity_id() == id
                             && !t.saving
                             && !t.reading

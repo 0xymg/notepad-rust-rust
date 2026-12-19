@@ -261,6 +261,29 @@ mod tests {
     }
 
     #[test]
+    fn closing_last_tab_keeps_history_without_restoring_a_draft() {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || Store::open(tmp.path().into()).unwrap();
+        let store = open().store;
+        store.checkpoint(1, sample("draft"), false).unwrap();
+        let mut closed = sample("");
+        closed.active = 0;
+        closed.tabs.clear();
+        let recent = Recent {
+            path: tmp.path().join("notes.txt"),
+            hint: "Windows-1254".into(),
+        };
+        closed.recent.push(recent.clone());
+        store.checkpoint(2, closed, true).unwrap();
+        drop(store);
+        let session = open().session;
+        assert!(session.tabs.is_empty());
+        assert_eq!(session.active, 0);
+        assert_eq!(session.recent, vec![recent]);
+        assert!(!tmp.path().join(PREVIOUS).exists());
+    }
+
+    #[test]
     fn old_sessions_accept_new_history_and_pending_conversion() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();

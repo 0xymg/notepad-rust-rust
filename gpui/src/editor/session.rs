@@ -33,7 +33,6 @@ impl Recovery {
 impl Pad {
     pub(super) fn restore(&mut self, w: &Window, cx: &mut Context<Self>) {
         self.recovery.loading = true;
-        let initial = self.tabs[0].editor.clone();
         let load = cx.background_spawn(async {
             #[cfg(feature = "diagnostics")]
             let home = crate::test_dir().into_os_string();
@@ -83,11 +82,15 @@ impl Pad {
                 }
                 records.push((index, tab, text));
             }
-            // The initial editor already represents the default empty session.
+            // Older versions saved a placeholder after closing the last tab.
             if let [(_, tab, _)] = records.as_slice()
                 && tab.file.is_none()
                 && tab.draft.is_none()
-                && tab.title == "Untitled 1"
+                && tab
+                    .title
+                    .strip_prefix("Untitled ")
+                    .is_some_and(|s| s.parse::<u32>().is_ok())
+                && tab.output_encoding.is_none()
                 && !tab.wrap
                 && tab.manual_language.is_none()
                 && tab.bookmarks.is_empty()
@@ -144,23 +147,9 @@ impl Pad {
                         pad.workspace.recent.push(entry);
                     }
                 }
-                // A keypress or new tab during startup must survive a slow restore.
-                let untouched = pad.tabs.len() == 1
-                    && pad.tabs[0].editor == initial
-                    && pad.tabs[0].revision == 0
-                    && pad.tabs[0].manual_language.is_none()
-                    && !pad.tabs[0].saving
-                    && pad.tabs[0].file.is_none()
-                    && pad.open_request == 0;
+                // Keep a document opened during an asynchronous restore in front.
+                let untouched = pad.tabs.is_empty() && pad.open_request == 0;
                 let mut active = pad.active;
-                if untouched && records.is_empty() {
-                    pad.apply_blank_defaults(w, cx);
-                }
-                if untouched && !records.is_empty() {
-                    pad.stop_recording();
-                    pad.tabs.clear();
-                    pad.counter = 0;
-                }
                 let mut drafts = 0;
                 for (index, tab, text) in records {
                     let dirty = tab.draft.is_some();
@@ -189,7 +178,7 @@ impl Pad {
                         if let Some(n) = tab
                             .title
                             .strip_prefix("Untitled ")
-                            .and_then(|n| n.parse::<u32>().ok())
+                            .and_then(|n| n.strip_suffix(".txt").unwrap_or(n).parse::<u32>().ok())
                         {
                             pad.counter = previous_counter.max(n.min(u32::MAX / 2));
                         }
@@ -217,8 +206,10 @@ impl Pad {
                 }
                 if pad.active != active {
                     pad.select(active, w, cx);
-                } else if pad.tabs[active].file.is_none() && pad.tabs[active].editor != initial {
-                    w.set_window_title(&format!("{} — {}", pad.tabs[active].title, PRODUCT.trim()));
+                } else if let Some(tab) = pad.tabs.get(active)
+                    && tab.file.is_none()
+                {
+                    w.set_window_title(&format!("{} — {}", tab.title, PRODUCT.trim()));
                 }
                 pad.recovery.enabled = restored.enabled;
                 if restored.fallback {

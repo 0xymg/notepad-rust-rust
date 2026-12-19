@@ -1,6 +1,7 @@
 mod frame;
 mod shortcuts;
 mod toolbar;
+mod welcome;
 mod windows;
 pub(super) use toolbar::EditorAssets;
 mod chrome;
@@ -210,6 +211,40 @@ struct ViewChecks {
     documents: bool,
 }
 
+fn settings_menu() -> Menu {
+    Menu::new("Settings").items([
+        MenuItem::action("Preferences…", ShowSettings),
+        MenuItem::action("Style Configurator…", ShowStyles),
+        MenuItem::action("Shortcut Mapper…", ShowShortcuts),
+        MenuItem::Separator,
+        MenuItem::action("Toggle Local Recovery…", ToggleRecovery),
+    ])
+}
+
+fn file_menu(has_document: bool) -> Menu {
+    let mut items = vec![
+        MenuItem::action("New Tab", NewTab),
+        MenuItem::action("Open…", Open),
+        MenuItem::action("Open Folder as Workspace…", OpenFolder),
+        MenuItem::action("Open as Windows-1252…", OpenWestern),
+        MenuItem::action("Open as Windows-1254…", OpenTurkish),
+        MenuItem::action("Recent Files…", RecentFiles),
+        MenuItem::action("Reopen Closed Tab", ReopenClosed),
+    ];
+    if has_document {
+        items.extend([
+            MenuItem::action("Reload from Disk", ReloadFile),
+            MenuItem::Separator,
+            MenuItem::action("Save", Save),
+            MenuItem::action("Save As…", SaveAs),
+            MenuItem::action("Close Tab", CloseTab),
+            MenuItem::Separator,
+            MenuItem::action("Toggle Local Recovery…", ToggleRecovery),
+        ]);
+    }
+    Menu::new("File").items(items)
+}
+
 fn document_menus(
     selected: &str,
     tabs: &[Tab],
@@ -218,22 +253,7 @@ fn document_menus(
     checks: ViewChecks,
 ) -> Vec<Menu> {
     vec![
-        Menu::new("File").items([
-            MenuItem::action("New Tab", NewTab),
-            MenuItem::action("Open…", Open),
-            MenuItem::action("Open Folder as Workspace…", OpenFolder),
-            MenuItem::action("Open as Windows-1252…", OpenWestern),
-            MenuItem::action("Open as Windows-1254…", OpenTurkish),
-            MenuItem::action("Recent Files…", RecentFiles),
-            MenuItem::action("Reopen Closed Tab", ReopenClosed),
-            MenuItem::action("Reload from Disk", ReloadFile),
-            MenuItem::Separator,
-            MenuItem::action("Save", Save),
-            MenuItem::action("Save As…", SaveAs),
-            MenuItem::action("Close Tab", CloseTab),
-            MenuItem::Separator,
-            MenuItem::action("Toggle Local Recovery…", ToggleRecovery),
-        ]),
+        file_menu(true),
         Menu::new("Edit").items([
             MenuItem::action("Undo", input::Undo),
             MenuItem::action("Redo", input::Redo),
@@ -334,13 +354,7 @@ fn document_menus(
             MenuItem::action("Saved Macros…", SavedMacros),
             MenuItem::action("Clear Recording", ClearMacro),
         ]),
-        Menu::new("Settings").items([
-            MenuItem::action("Preferences…", ShowSettings),
-            MenuItem::action("Style Configurator…", ShowStyles),
-            MenuItem::action("Shortcut Mapper…", ShowShortcuts),
-            MenuItem::Separator,
-            MenuItem::action("Toggle Local Recovery…", ToggleRecovery),
-        ]),
+        settings_menu(),
         windows::menu(tabs, active),
     ]
 }
@@ -395,6 +409,7 @@ pub struct Pad {
     frame: frame::Frame,
     manager: Option<windows::Manager>,
     shortcuts: shortcuts::Mapper,
+    welcome_focus: FocusHandle,
     dialog_focus: FocusHandle,
     settings: settings::Settings,
 }
@@ -443,10 +458,11 @@ impl Pad {
             frame,
             manager: None,
             shortcuts: shortcuts::Mapper::default(),
+            welcome_focus: cx.focus_handle(),
             dialog_focus: cx.focus_handle(),
             settings,
         };
-        pad.insert(None, String::new(), window, cx);
+        pad.show_welcome(window, cx);
         pad.restore(window, cx);
         Self::watch_file(cx);
         let view = cx.weak_entity();
@@ -500,7 +516,7 @@ impl Pad {
                 .into_owned()
         } else {
             self.counter += 1;
-            format!("Untitled {}", self.counter)
+            format!("Untitled {}.txt", self.counter)
         };
         let paged = file.as_ref().and_then(Source::page).is_some();
         let manual_language = manual
@@ -701,8 +717,12 @@ impl Pad {
         }
         self.open_request += 1;
         let request = self.open_request;
-        let initial = self.tabs[self.active].editor.clone();
-        let revision = self.tabs[self.active].revision;
+        let current = |pad: &Pad| {
+            pad.tabs
+                .get(pad.active)
+                .map(|t| (t.editor.entity_id(), t.revision))
+        };
+        let initial = current(self);
         self.status = "Opening…".into();
         cx.notify();
         let load = cx.background_spawn(async move { Source::open_with_hint(&path, &hint) });
@@ -713,8 +733,7 @@ impl Pad {
                     return;
                 }
                 let active = p.active;
-                let unchanged =
-                    p.tabs[active].editor == initial && p.tabs[active].revision == revision;
+                let unchanged = current(p) == initial;
                 match result {
                     Ok((source, text)) => {
                         p.remember(Recent::from(&source), cx);
@@ -733,7 +752,7 @@ impl Pad {
                             && p.tabs.len() == 1
                             && p.tabs[0].file.is_none()
                             && !p.tabs[0].saving
-                            && revision == 0;
+                            && p.tabs[0].revision == 0;
                         if blank {
                             p.stop_recording();
                             p.tabs.clear()
@@ -873,7 +892,7 @@ impl Pad {
             .and_then(|id| self.tabs.iter().position(|t| t.editor.entity_id() == id))
             .unwrap_or(index);
         if self.tabs.is_empty() {
-            self.insert(None, String::new(), w, cx)
+            self.show_welcome(w, cx);
         } else {
             self.select(index.min(self.tabs.len() - 1), w, cx)
         }
@@ -888,7 +907,9 @@ impl Pad {
         if self.panes.review.is_some() {
             return self.exit_review(w, cx);
         }
-        let t = &self.tabs[self.active];
+        let Some(t) = self.tabs.get(self.active) else {
+            return;
+        };
         if t.saving || t.reading {
             return;
         }
@@ -965,7 +986,6 @@ impl Pad {
 
 impl Render for Pad {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.refresh_outline(cx);
         self.update_menus(w, cx);
         let colors = chrome::Colors::current(cx);
         let chrome::Colors {
@@ -975,10 +995,7 @@ impl Render for Pad {
             soft,
             muted,
         } = colors;
-        let current = &self.tabs[self.active];
-        w.set_window_edited(current.dirty());
-        let page = current.file.as_ref().and_then(Source::page);
-        div()
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
@@ -987,7 +1004,72 @@ impl Render for Pad {
             .text_color(rgb(ink))
             .on_action(cx.listener(|p, _: &ToggleFolders, _, cx| p.toggle_folders(cx)))
             .on_action(cx.listener(|p, _: &OpenFolder, w, cx| p.choose_folders(w, cx)))
-            .on_action(cx.listener(|p, _: &ToggleDocuments, _, cx| p.toggle_documents(cx)))
+            .on_action(
+                cx.listener(|p, _: &ShowStyles, w, cx| {
+                    p.open_settings(settings::Page::Style, w, cx)
+                }),
+            )
+            .on_action(cx.listener(|p, _: &ShowShortcuts, w, cx| {
+                p.open_settings(settings::Page::Shortcuts, w, cx)
+            }))
+            .on_action(cx.listener(|p, _: &ShowSettings, w, cx| p.toggle_settings(w, cx)))
+            .on_action(cx.listener(|p, _: &ToggleRecovery, w, cx| p.toggle_recovery(w, cx)))
+            .on_action(cx.listener(|p, _: &NewTab, w, cx| p.insert(None, String::new(), w, cx)))
+            .on_action(cx.listener(|p, _: &Open, w, cx| p.choose("", w, cx)))
+            .on_action(cx.listener(|p, _: &CloseTab, w, cx| {
+                if p.library.visible() {
+                    p.toggle_library(w, cx);
+                } else if p.settings.visible
+                    || p.manager.is_some()
+                    || p.designer.is_some()
+                    || p.workspace.visible()
+                {
+                    p.close_tools(w, cx);
+                } else if p.find.is_some() {
+                    p.hide_find(w, cx);
+                } else {
+                    p.close(w, cx);
+                }
+            }))
+            .when(self.panes.review.is_none(), |root| {
+                root.on_action(cx.listener(|p, _: &RecentFiles, w, cx| p.recent_panel(w, cx)))
+                    .on_action(cx.listener(|p, _: &ReopenClosed, w, cx| p.reopen(w, cx)))
+                    .on_action(
+                        cx.listener(|p, _: &OpenWestern, w, cx| p.choose("Windows-1252", w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &OpenTurkish, w, cx| p.choose("Windows-1254", w, cx)),
+                    )
+            })
+            .on_action(cx.listener(|p, _: &Quit, w, cx| {
+                if p.confirm_quit(w, cx) {
+                    cx.quit()
+                }
+            }))
+            .child(self.title_row(colors, w, cx))
+            .when(
+                !self.tabs.is_empty() && self.settings.prefs.toolbar,
+                |root| root.child(self.toolbar(colors, w, cx)),
+            )
+            .when(
+                !self.settings.prefs.hide_tabs
+                    && (!self.settings.prefs.hide_single || self.tabs.len() > 1),
+                |s| s.child(self.tab_strip(colors, cx)),
+            );
+        if self.tabs.is_empty() {
+            return root
+                .track_focus(&self.welcome_focus)
+                .capture_action(cx.listener(|p, _: &input::Escape, w, cx| p.close_tools(w, cx)))
+                .child(self.welcome(colors, w, cx))
+                .children(self.workspace_panel(soft, line, ink, cx))
+                .children(self.settings_panel(colors, cx))
+                .into_any_element();
+        }
+        self.refresh_outline(cx);
+        let current = &self.tabs[self.active];
+        w.set_window_edited(current.dirty());
+        let page = current.file.as_ref().and_then(Source::page);
+        root.on_action(cx.listener(|p, _: &ToggleDocuments, _, cx| p.toggle_documents(cx)))
             .on_action(cx.listener(|p, _: &ToggleMap, w, cx| p.toggle_map(w, cx)))
             .on_action(cx.listener(|p, _: &ShowFunctionList, w, cx| p.toggle_outline(w, cx)))
             .on_action(cx.listener(|p, _: &CompleteWord, w, cx| p.complete(w, cx)))
@@ -1005,14 +1087,6 @@ impl Render for Pad {
                 p.choose_language(&action.0, w, cx)
             }))
             .on_action(cx.listener(|p, _: &ShowWindows, w, cx| p.show_windows(w, cx)))
-            .on_action(
-                cx.listener(|p, _: &ShowStyles, w, cx| {
-                    p.open_settings(settings::Page::Style, w, cx)
-                }),
-            )
-            .on_action(cx.listener(|p, _: &ShowShortcuts, w, cx| {
-                p.open_settings(settings::Page::Shortcuts, w, cx)
-            }))
             .on_action(cx.listener(|p, action: &windows::Sort, _, cx| p.sort_tabs(*action, cx)))
             .on_action(
                 cx.listener(|p, action: &windows::Activate, w, cx| p.activate(action.0, w, cx)),
@@ -1029,7 +1103,6 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &MoveTabRight, _, cx| {
                 p.reorder(p.tabs[p.active].editor.entity_id(), p.active + 1, cx)
             }))
-            .on_action(cx.listener(|p, _: &ShowSettings, w, cx| p.toggle_settings(w, cx)))
             .on_action(
                 cx.listener(|p, _: &ZoomIn, w, cx| p.change_settings(Change::Zoom(1), w, cx)),
             )
@@ -1071,15 +1144,7 @@ impl Render for Pad {
             .when(self.panes.review.is_none(), |root| {
                 root.on_action(cx.listener(|p, _: &ChooseLanguage, w, cx| p.toggle_language(w, cx)))
                     .on_action(cx.listener(|p, _: &GoLine, w, cx| p.go_line(w, cx)))
-                    .on_action(cx.listener(|p, _: &RecentFiles, w, cx| p.recent_panel(w, cx)))
-                    .on_action(cx.listener(|p, _: &ReopenClosed, w, cx| p.reopen(w, cx)))
                     .on_action(cx.listener(|p, _: &ReloadFile, w, cx| p.reload(w, cx)))
-                    .on_action(
-                        cx.listener(|p, _: &OpenWestern, w, cx| p.choose("Windows-1252", w, cx)),
-                    )
-                    .on_action(
-                        cx.listener(|p, _: &OpenTurkish, w, cx| p.choose("Windows-1254", w, cx)),
-                    )
                     .on_action(cx.listener(|p, _: &LineDuplicate, w, cx| {
                         p.transform(transform::Op::Duplicate, w, cx)
                     }))
@@ -1237,44 +1302,12 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &ToggleResults, _, cx| p.toggle_results(cx)))
             .on_action(cx.listener(|p, _: &NextResult, w, cx| p.next_result(false, w, cx)))
             .on_action(cx.listener(|p, _: &PreviousResult, w, cx| p.next_result(true, w, cx)))
-            .on_action(cx.listener(|p, _: &ToggleRecovery, w, cx| p.toggle_recovery(w, cx)))
-            .on_action(cx.listener(|p, _: &NewTab, w, cx| p.insert(None, String::new(), w, cx)))
-            .on_action(cx.listener(|p, _: &Open, w, cx| p.choose("", w, cx)))
-            .on_action(cx.listener(|p, _: &CloseTab, w, cx| {
-                if p.library.visible() {
-                    p.toggle_library(w, cx);
-                } else if p.settings.visible
-                    || p.manager.is_some()
-                    || p.designer.is_some()
-                    || p.workspace.visible()
-                {
-                    p.close_tools(w, cx);
-                } else if p.find.is_some() {
-                    p.hide_find(w, cx);
-                } else {
-                    p.close(w, cx);
-                }
-            }))
             .on_action(
                 cx.listener(|p, _: &NextTab, w, cx| p.select((p.active + 1) % p.tabs.len(), w, cx)),
             )
             .on_action(cx.listener(|p, _: &PreviousTab, w, cx| {
                 p.select((p.active + p.tabs.len() - 1) % p.tabs.len(), w, cx)
             }))
-            .on_action(cx.listener(|p, _: &Quit, w, cx| {
-                if p.confirm_quit(w, cx) {
-                    cx.quit()
-                }
-            }))
-            .child(self.title_row(colors, w, cx))
-            .when(self.settings.prefs.toolbar, |root| {
-                root.child(self.toolbar(colors, w, cx))
-            })
-            .when(
-                !self.settings.prefs.hide_tabs
-                    && (!self.settings.prefs.hide_single || self.tabs.len() > 1),
-                |s| s.child(self.tab_strip(colors, cx)),
-            )
             .children(self.language_panel(soft, line, ink, cx))
             .children(self.external_banner(soft, line, cx))
             .children(page.map(|page| {
@@ -1352,5 +1385,6 @@ impl Render for Pad {
             .children(self.settings_panel(colors, cx))
             .children(self.windows_panel(colors, cx))
             .children(self.designer_panel(colors, cx))
+            .into_any_element()
     }
 }

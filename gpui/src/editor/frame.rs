@@ -25,9 +25,10 @@ impl Pad {
         if !std::mem::take(&mut self.frame.dirty) {
             return;
         }
-        let selected = self.tabs[self.active]
-            .manual_language
-            .as_deref()
+        let selected = self
+            .tabs
+            .get(self.active)
+            .and_then(|t| t.manual_language.as_deref())
             .unwrap_or(languages::AUTO);
         let checks = ViewChecks {
             outline: self.outline.is_some(),
@@ -35,14 +36,21 @@ impl Pad {
             map: self.map.is_some(),
             documents: self.documents.visible,
         };
-        GlobalState::global_mut(cx).set_app_menus(
-            document_menus(selected, &self.tabs, self.active, &self.definitions, checks)
-                .into_iter()
-                .map(Menu::owned)
-                .collect(),
-        );
+        let menus = || {
+            if self.tabs.is_empty() {
+                vec![
+                    file_menu(false),
+                    Menu::new("View")
+                        .items([MenuItem::action("Folder as Workspace", ToggleFolders)]),
+                    settings_menu(),
+                ]
+            } else {
+                document_menus(selected, &self.tabs, self.active, &self.definitions, checks)
+            }
+        };
+        GlobalState::global_mut(cx).set_app_menus(menus().into_iter().map(Menu::owned).collect());
         self.frame.menus.update(cx, |bar, cx| bar.reload(cx));
-        let menus = document_menus(selected, &self.tabs, self.active, &self.definitions, checks);
+        let menus = menus();
         w.on_next_frame(move |_, cx| native_menus(menus, cx));
     }
 
@@ -54,7 +62,8 @@ impl Pad {
     ) -> impl IntoElement + use<> {
         let Colors { bg, muted, .. } = colors;
         let fullscreen = w.is_fullscreen();
-        let dirty = self.tabs[self.active].dirty();
+        let current = self.tabs.get(self.active);
+        let dirty = current.is_some_and(Tab::dirty);
         let light = |label: &'static str, color: u32, glyph: &'static str, enabled: bool| {
             div()
                 .id(label)
@@ -195,15 +204,13 @@ impl Pad {
                     .pr_4()
                     .text_size(px(12.))
                     .text_color(rgb(muted))
-                    .when(w.viewport_size().width >= px(1000.), |s| {
-                        s.child(
-                            div()
-                                .max_w(px(166.))
-                                .truncate()
-                                .child(self.tabs[self.active].title.clone()),
-                        )
-                        .child(div().px_2().opacity(0.6).child("—"))
-                    })
+                    .when_some(
+                        current.filter(|_| w.viewport_size().width >= px(1000.)),
+                        |s, tab| {
+                            s.child(div().max_w(px(166.)).truncate().child(tab.title.clone()))
+                                .child(div().px_2().opacity(0.6).child("—"))
+                        },
+                    )
                     .when(w.viewport_size().width >= px(820.), |s| {
                         s.child(PRODUCT.trim())
                     }),

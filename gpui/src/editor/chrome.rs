@@ -175,7 +175,21 @@ impl Pad {
                                 .child(icon("icons/close.svg", 12.)),
                         )
                     })
-            }));
+            }))
+            // This sibling only occupies unused space. Tab, close and navigation
+            // clicks never bubble through it, including double-click-to-close.
+            .child(
+                div()
+                    .id("new-text-tab")
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(height))
+                    .on_click(cx.listener(|p, event: &ClickEvent, w, cx| {
+                        if event.click_count() == 2 {
+                            p.insert(None, String::new(), w, cx);
+                        }
+                    })),
+            );
         let control = |title: &'static str, path: &'static str| {
             div()
                 .id(title)

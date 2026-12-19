@@ -217,7 +217,9 @@ impl Pad {
                 return;
             };
             let _ = view.update_in(cx, |pad, w, cx| {
-                let t = &pad.tabs[pad.active];
+                let Some(t) = pad.tabs.get(pad.active) else {
+                    return;
+                };
                 let state = t.editor.read(cx);
                 if t.editor != editor
                     || t.revision != rev

@@ -609,8 +609,8 @@ impl Pad {
                     .child(check("Show close button",prefs.close_buttons,Change::CloseButtons(!prefs.close_buttons))))),
             Page::Editing => panel.child(pair().child(column("Current Line Indicator")
                     .child(check("Only when the editor has focus",prefs.focused_line,Change::FocusedLine(!prefs.focused_line))))
-                .child(column("Line Wrap").child(button(if self.tabs[self.active].wrap {"Disable wrap for current tab"} else {"Enable wrap for current tab"})
-                    .on_click(cx.listener(|p,_,w,cx|p.toggle_wrap(w,cx))))))
+                .when_some(self.tabs.get(self.active), |s,tab| s.child(column("Line Wrap").child(button(if tab.wrap {"Disable wrap for current tab"} else {"Enable wrap for current tab"})
+                    .on_click(cx.listener(|p,_,w,cx|p.toggle_wrap(w,cx)))))))
                 .child(fonts()).child(size()),
             Page::Editing2=>panel.child(group("Non-Printing Characters")
                 .child(check("Show spaces and tabs",prefs.whitespace,Change::Whitespace(!prefs.whitespace)))),
@@ -661,6 +661,7 @@ impl Pad {
                     .child(row().child(button("Manage Finder Extensions…")
                         .on_click(cx.listener(|_,_,_,_| finder::manage_extension())))
                         .child(button("Refresh").on_click(cx.listener(|p,_,_,cx|p.refresh_finder_status(cx)))))),
+            Page::Language if self.tabs.is_empty() => centered().child("Open a document to choose its language."),
             Page::Language => {
                 let t = &self.tabs[self.active];
                 let label = syntax::label(&t.editor.read(cx).language_name());

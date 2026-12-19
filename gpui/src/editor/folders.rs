@@ -292,9 +292,10 @@ impl Pad {
                 self.scan_folders(false, None, cx);
             }
             "Locate current file" => {
-                if let Some(path) = self.tabs[self.active]
-                    .file
-                    .as_ref()
+                if let Some(path) = self
+                    .tabs
+                    .get(self.active)
+                    .and_then(|t| t.file.as_ref())
                     .map(|f| f.path().to_owned())
                     && self.folders.locate(&path)
                 {
@@ -319,7 +320,9 @@ impl Pad {
                                 value.to_string_lossy().to_string(),
                             ));
                         }
-                        "Find in Files…" => self.find_directory(path, w, cx),
+                        "Find in Files…" if !self.tabs.is_empty() => {
+                            self.find_directory(path, w, cx)
+                        }
                         "Toggle" => {
                             if !self.folders.expanded.remove(path) {
                                 self.folders.expanded.insert(path.into());
@@ -350,6 +353,7 @@ impl Pad {
         let expanded = self.folders.expanded.contains(&path);
         let root = row.depth == 0;
         let dir = row.dir;
+        let has_document = !self.tabs.is_empty();
         let pad = cx.weak_entity();
         let icon = if !dir {
             I::FileText
@@ -437,7 +441,8 @@ impl Pad {
                         .separator()
                 })
                 .when(dir, |m| m.item(item("Refresh")))
-                .item(item(if dir { "Find in Files…" } else { "Open" }))
+                .when(dir && has_document, |m| m.item(item("Find in Files…")))
+                .when(!dir, |m| m.item(item("Open")))
                 .item(item("Reveal in Finder"))
                 .separator()
                 .item(item("Copy path"))

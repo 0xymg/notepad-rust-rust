@@ -6,6 +6,12 @@ Before switching from `notepad-rust-rust.app`, save any unsaved tabs, quit the o
 
 To use the short name in your shell after installation, run `alias nrr='open -a NotepadRR'`. Then `nrr README.md` opens that file in the editor.
 
+## Welcome and tabs
+
+Close the last tab with **⌘W** or its close button to return to the welcome screen. You can open a file or folder, pick one of the five most recent files, or reopen a closed file with **⇧⌘T**. The welcome screen also appears at launch when there are no documents to restore.
+
+Double-click the empty part of the tab bar, including on the welcome screen, to create a plain text tab. **New File**, **⌘N** and **+** do the same thing. The suggested name is `Untitled 1.txt`, then `Untitled 2.txt` and so on. Choose a location and name when you save. The double-click preference for closing a document applies only to the tab itself.
+
 ## Finder integration
 
 Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the package and Finder extension are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).

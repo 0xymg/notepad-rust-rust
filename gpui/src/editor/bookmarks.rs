@@ -152,7 +152,9 @@ impl Pad {
         cx.spawn_in(w, async move |view, cx| {
             let (rows, result) = job.await;
             let _ = view.update_in(cx, |pad, w, cx| {
-                let t = &pad.tabs[pad.active];
+                let Some(t) = pad.tabs.get(pad.active) else {
+                    return;
+                };
                 cx.notify();
                 if t.editor != editor
                     || t.revision != revision

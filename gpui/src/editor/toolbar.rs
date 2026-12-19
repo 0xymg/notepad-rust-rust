@@ -38,6 +38,11 @@ assets::icon_assets!(
 pub(crate) struct EditorAssets;
 impl AssetSource for EditorAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if path == "AppIcon.png" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../../../assets/AppIcon.png"
+            ))));
+        }
         if let Some(data) = ExtraIcons.load(path)? {
             return Ok(Some(data));
         }
