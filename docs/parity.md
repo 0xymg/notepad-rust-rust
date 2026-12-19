@@ -1,18 +1,24 @@
 # Notepad++ compatibility checklist
 
-Reference snapshot for NotepadRR 0.9.27, build 47, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.28, build 48, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
-The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). Version 0.9.27 adds explicit paragraph direction, direct printing, classic Mac line endings, GB2312, TIS-620 and diagnostics. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.
+The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). Version 0.9.28 improves paged navigation, manual line hiding and clipboard decoding. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.
 
 ### Gaps a tester can reproduce
 
 | Area | How to check | Current difference |
 | --- | --- | --- |
-| Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. HTML and RTF paste require UTF-8 source. |
-| View | Hide a range of lines and trigger a highlighting refresh. | Hidden lines use temporary folds, which can expand when highlighting refreshes. |
-| Large files | Open a CR-only file in the paged viewer. | Classic Mac line normalization applies only when the file is fully loaded for editing. |
+| Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. |
+| View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
+| Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Compatibility checks for 0.9.28
+
+- Open UTF-8 and both byte orders of UTF-16 with a CRLF spanning a 64 KiB boundary. Mix CR, CRLF and LF. Compare Go To Line, all-pages search, status bar and byte offsets. Check a final empty line after CR.
+- Hide a range alongside a syntax fold. Refresh highlighting, insert lines above the hidden range and use Show All Lines. Check that clearing a range prevents it from reappearing later.
+- Paste a UTF-16 HTML fragment and Windows-1254 RTF with Turkish text. Verify the markup is retained. Repeat with malformed data and check that the selection is unchanged.
 
 ### Printing, text and Help checks for 0.9.27
 

@@ -33,6 +33,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## Large files, hidden lines and Paste Special in 0.9.28
+
+- Jump to a line or search across pages in a classic Mac log. The viewer recognizes CR, LF and CRLF, including files that mix them. Byte offsets still refer to the original file.
+- **View → Hide Lines** keeps a range collapsed when syntax highlighting refreshes. Edits above it move the range with the text.
+- **Edit → Paste Special** reads HTML and RTF source in more encodings, including UTF-16 with a byte order mark and Turkish Windows-1254.
+
 ## Text direction and file formats in 0.9.27
 
 Choose **View → Text Direction RTL** or **Text Direction LTR** for the current tab. Switch back to **Automatic Text Direction** at any time. These controls leave the file contents unchanged.

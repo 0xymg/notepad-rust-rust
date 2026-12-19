@@ -98,11 +98,14 @@ if not marker.exists() or marker.read_bytes() != signature:
         if let Some(rtl) = self.nrr_rtl {
             return rtl && self.line_is_rtl_at(self.active_selection().cursor_offset());
         }"""))
-    # Manual folds are transient. Do not modify the language's fold candidates.
+    # Keep manually hidden ranges independent of syntax candidates. Both
+    # sets follow the input engine's existing single and batch edit rules.
     display = dest / "src/input/editor/display_map"
     for file, anchor, method in [
         ("fold_map.rs", "    /// Set a fold at the given start_line", """
     pub(super) fn nrr_hide_lines(&mut self, range: FoldRange) {
+        self.nrr_hidden.push(range);
+        self.nrr_hidden.sort_by_key(|r| r.start_line);
         self.folded.push(range);
         self.folded.sort_by_key(|r| r.start_line);
         self.needs_rebuild = true;
@@ -111,7 +114,7 @@ if not marker.exists() or marker.read_bytes() != signature:
 
 """),
         ("display_map.rs", "    /// Set a fold at the given start_line", """
-    pub(crate) fn nrr_hide_lines(&mut self, range: FoldRange) {
+    pub fn nrr_hide_lines(&mut self, range: FoldRange) {
         self.fold_map.nrr_hide_lines(range);
         self.rebuild_fold_projection();
     }
@@ -120,6 +123,28 @@ if not marker.exists() or marker.read_bytes() != signature:
     ]:
         path = display / file
         text = path.read_text()
+        if file == "fold_map.rs":
+            # Use explicit anchors so an upstream change fails at staging time.
+            for old, new in [
+                ("    folded: Vec<FoldRange>,", "    folded: Vec<FoldRange>,\n    nrr_hidden: Vec<FoldRange>,"),
+                ("            folded: Vec::new(),", "            folded: Vec::new(),\n            nrr_hidden: Vec::new(),"),
+                ("self.folded.retain(|fold| {\n            self.candidates",
+                 "self.folded.retain(|fold| {\n            self.nrr_hidden.binary_search_by_key(&fold.start_line, |r| r.start_line).is_ok() || self.candidates"),
+                ("if self.folded.len() != folded {\n            self.version",
+                 "if self.folded.len() != folded {\n            self.needs_rebuild = true;\n            self.version"),
+                ("self.folded.clear();", "self.nrr_hidden.clear();\n            self.needs_rebuild = true;\n            self.folded.clear();"),
+                ("self.folded.retain(|f| f.start_line != start_line);",
+                 "self.nrr_hidden.retain(|f| f.start_line != start_line);\n            self.folded.retain(|f| f.start_line != start_line);"),
+                ("adjust_sorted(&mut self.folded);", "adjust_sorted(&mut self.folded);\n            adjust_sorted(&mut self.nrr_hidden);"),
+            ]:
+                assert text.count(old) == 1, old
+                text = text.replace(old, new)
+            # Apply exactly the same shifts and invalidation on a single edit.
+            a = text.index("            self.folded.retain(", text.index("    pub(super) fn adjust_folds_for_edit("))
+            b = text.index("\n        }\n\n        // Adjust candidates", a)
+            updates = text[a:b].replace("self.folded.retain", "ranges.retain").replace("&mut self.folded", "ranges.iter_mut()")
+            text = (text[:a] + "            for ranges in [&mut self.folded, &mut self.nrr_hidden] {\n"
+                    + updates + "\n            }" + text[b:])
         start = text.index(anchor)
         path.write_text(text[:start] + method + text[start:])
     with (dest / "Cargo.toml").open("a") as out:

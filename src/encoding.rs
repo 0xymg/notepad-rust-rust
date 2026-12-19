@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::HashMap};
 
 mod gb2312;
+pub mod markup;
 mod single_byte;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +63,59 @@ pub enum Encoding {
     Gb2312,
     Gb18030,
 }
+
+/// Windows code pages shared by Notepad++ sessions and RTF headers.
+pub const CODE_PAGES: &[(i32, Encoding)] = &[
+    (65001, Encoding::Utf8),
+    (1200, Encoding::Utf16Le),
+    (1201, Encoding::Utf16Be),
+    (1250, Encoding::CentralEuropean),
+    (1251, Encoding::Cyrillic),
+    (1252, Encoding::Western),
+    (1253, Encoding::Greek),
+    (1254, Encoding::Turkish),
+    (1255, Encoding::Hebrew),
+    (1256, Encoding::Arabic),
+    (1257, Encoding::Baltic),
+    (1258, Encoding::Vietnamese),
+    (874, Encoding::Thai),
+    (20866, Encoding::Koi8R),
+    (21866, Encoding::Koi8U),
+    (28591, Encoding::Iso8859_1),
+    (28592, Encoding::Iso8859_2),
+    (28593, Encoding::Iso8859_3),
+    (28594, Encoding::Iso8859_4),
+    (28595, Encoding::Iso8859_5),
+    (28596, Encoding::Iso8859_6),
+    (28597, Encoding::Iso8859_7),
+    (28598, Encoding::Iso8859_8),
+    (28599, Encoding::Iso8859_9),
+    (28603, Encoding::Iso8859_13),
+    (28604, Encoding::Iso8859_14),
+    (437, Encoding::Dos437),
+    (720, Encoding::Dos720),
+    (737, Encoding::Dos737),
+    (775, Encoding::Dos775),
+    (850, Encoding::Dos850),
+    (852, Encoding::Dos852),
+    (855, Encoding::Dos855),
+    (857, Encoding::Dos857),
+    (858, Encoding::Dos858),
+    (860, Encoding::Dos860),
+    (861, Encoding::Dos861),
+    (862, Encoding::Dos862),
+    (863, Encoding::Dos863),
+    (865, Encoding::Dos865),
+    (866, Encoding::Dos866),
+    (869, Encoding::Dos869),
+    (28605, Encoding::Latin9),
+    (10000, Encoding::MacRoman),
+    (932, Encoding::ShiftJis),
+    (51932, Encoding::EucJp),
+    (51949, Encoding::EucKr),
+    (950, Encoding::Big5),
+    (54936, Encoding::Gb18030),
+];
 
 impl Encoding {
     pub const ALL: &[Self] = &[

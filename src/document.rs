@@ -4,7 +4,6 @@ pub mod monitor;
 pub(crate) const PAGED_THRESHOLD: u64 = 10 * 1024 * 1024;
 pub const LARGE_EDIT_LIMIT: u64 = files::EDITABLE_BYTES;
 use crate::files::{self, OpenMode, Utf16};
-use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -172,7 +171,7 @@ impl Source {
         Ok(files::version(&self.path.metadata()?) != self.stamp)
     }
 
-    /// Find a one-based absolute line, including an empty last line after LF.
+    /// Find a one-based absolute line, including an empty last line after CR, LF or CRLF.
     pub fn line_hit(
         &self,
         line: usize,
@@ -180,14 +179,12 @@ impl Source {
     ) -> Result<crate::search::Hit, String> {
         let page = self.page.ok_or("Expected a paged file")?;
         let mut remaining = line.checked_sub(1).ok_or("Line numbers start at 1")?;
-        let mut file = files::open_regular(self.path()).map_err(|e| e.to_string())?;
+        let file = files::open_regular(self.path()).map_err(|e| e.to_string())?;
         let changed = "File changed on disk";
         if files::version(&file.metadata().map_err(|e| e.to_string())?) != self.stamp {
             return Err(changed.into());
         }
         let mut offset = self.content_start();
-        file.seek(std::io::SeekFrom::Start(offset as u64))
-            .map_err(|e| e.to_string())?;
         let mut chunk = [0; files::PAGE];
         let utf16 = Utf16::for_encoding(self.encoding());
         if cancelled() {
@@ -197,26 +194,16 @@ impl Source {
             if cancelled() {
                 return Err("Navigation cancelled".into());
             }
-            let n = (page.size - offset as u64).min(files::PAGE as u64) as usize;
-            if n == 0 {
+            let bytes = files::line_chunk(&file, offset as u64, page.size, &mut chunk, utf16)
+                .map_err(|e| e.to_string())?;
+            if bytes.is_empty() {
                 return Err("Line outside the file".into());
             }
-            file.read_exact(&mut chunk[..n])
-                .map_err(|e| e.to_string())?;
-            let mut newline = |end| {
+            let start = files::line_ends(bytes, utf16).find(|_| {
                 remaining -= 1;
-                (remaining == 0).then_some(end)
-            };
-            let line_start = if let Some(codec) = utf16 {
-                chunk[..n]
-                    .chunks_exact(2)
-                    .enumerate()
-                    .filter(|(_, bytes)| codec.unit(bytes) == 10)
-                    .find_map(|(i, _)| newline(i * 2 + 2))
-            } else {
-                memchr::memchr_iter(b'\n', &chunk[..n]).find_map(|i| newline(i + 1))
-            };
-            offset += line_start.unwrap_or(n);
+                remaining == 0
+            });
+            offset += start.unwrap_or(bytes.len());
         }
         files::verify_open(&file, self.path(), self.stamp(), changed).map_err(|e| e.to_string())?;
         Ok(crate::search::Hit {

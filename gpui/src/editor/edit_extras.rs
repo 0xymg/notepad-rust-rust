@@ -1,5 +1,6 @@
 //! Commands shared by the native menu, window menu and Shortcut Mapper.
 use super::*;
+use rspad::encoding::markup;
 use rspad::search::{Mode, Query};
 use std::ops::Range;
 use std::path::Path;
@@ -119,11 +120,20 @@ fn paste_value(data: Vec<u8>, format: Format) -> Result<(String, bool), &'static
     if data.is_empty() || data.len() > MAX_BYTES {
         return Err("Clipboard format unavailable or larger than 16 MiB");
     }
+    let source = match format {
+        Format::Html => Some(markup::html(&data)),
+        Format::Rtf => Some(markup::rtf(&data)),
+        Format::Binary => None,
+    };
+    if let Some(source) = source {
+        let source = source.ok_or("Unsupported or malformed clipboard source. Nothing pasted.")?;
+        if source.is_empty() || source.len() > MAX_BYTES {
+            return Err("Decoded source is empty or larger than 16 MiB");
+        }
+        return Ok((source, false));
+    }
     if !data.contains(&0) && std::str::from_utf8(&data).is_ok() {
         return Ok((String::from_utf8(data).unwrap(), false));
-    }
-    if format != Format::Binary {
-        return Err("Clipboard source is not UTF-8 text. Nothing pasted.");
     }
     if data.len() > MAX_BYTES / 2 {
         return Err("Hex output would exceed 16 MiB");
@@ -436,6 +446,24 @@ mod tests {
             assert!(paste_value(vec![255], f).is_err());
             assert!(paste_value(vec![0], f).is_err());
         }
+    }
+
+    #[test]
+    fn special_paste_handles_unicode_and_legacy_source_without_changing_binary() {
+        let bytes = b"\xff\xfe<\0b\0>\0".to_vec();
+        assert_eq!(
+            paste_value(bytes.clone(), Format::Html).unwrap(),
+            ("<b>".into(), false)
+        );
+        assert_eq!(
+            paste_value(bytes, Format::Binary).unwrap(),
+            ("FFFE3C0062003E00".into(), true)
+        );
+        assert_eq!(
+            paste_value(b"{\\rtf1\\ansi\\ansicpg1254 \xdd}".to_vec(), Format::Rtf).unwrap(),
+            (r"{\rtf1\ansi\ansicpg1254 İ}".into(), false)
+        );
+        assert!(paste_value(vec![0xff, 0xfe], Format::Html).is_err());
     }
 
     #[test]

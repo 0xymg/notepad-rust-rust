@@ -151,7 +151,7 @@ impl Tail {
                 bom: Some(if bom { 3 } else { 0 }),
                 large_edit: false,
             },
-            text: text.to_owned(),
+            text: files::page_lines(text).unwrap_or_else(|| text.to_owned()),
         })
     }
 }

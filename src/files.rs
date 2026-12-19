@@ -216,6 +216,62 @@ pub(crate) fn verify_open(file: &fs::File, path: &Path, stamp: &str, message: &s
     Ok(())
 }
 
+// A lone CR and LF occupy the same space in UTF-8 and UTF-16. Keep CRLF
+// intact so read_offset can still reject the middle of a two-unit break.
+pub(crate) fn page_lines(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut breaks = memchr::memchr_iter(b'\r', bytes)
+        .filter(|&i| bytes.get(i + 1) != Some(&b'\n'))
+        .peekable();
+    breaks.peek()?;
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for i in breaks {
+        out.push_str(&text[from..i]);
+        out.push('\n');
+        from = i + 1;
+    }
+    out.push_str(&text[from..]);
+    Some(out)
+}
+
+// Scan whole line terminators without decoding the rest of the file. If the
+// last code unit might start a CRLF, read it again with the following chunk.
+pub(crate) fn line_chunk<'a>(
+    file: &fs::File,
+    offset: u64,
+    end: u64,
+    buf: &'a mut [u8],
+    codec: Option<Utf16>,
+) -> std::io::Result<&'a [u8]> {
+    let mut n = (end - offset).min(buf.len() as u64) as usize;
+    file.read_exact_at(&mut buf[..n], offset)?;
+    if offset + (n as u64) < end {
+        let width = if codec.is_some() { 2 } else { 1 };
+        if codec.map_or(buf[n - 1] == b'\r', |c| c.unit(&buf[n - width..]) == 13) {
+            n -= width;
+        }
+    }
+    Ok(&buf[..n])
+}
+
+pub(crate) fn line_ends(bytes: &[u8], codec: Option<Utf16>) -> impl Iterator<Item = usize> + '_ {
+    let width = if codec.is_some() { 2 } else { 1 };
+    let unit = move |i: usize| codec.map_or(bytes[i] as u16, |c| c.unit(&bytes[i..]));
+    memchr::memchr2_iter(b'\r', b'\n', bytes).filter_map(move |i| {
+        let start = i - i % width;
+        let end = start + width;
+        if end > bytes.len() {
+            return None;
+        }
+        match unit(start) {
+            10 => Some(end),
+            13 if end + width > bytes.len() || unit(end) != 10 => Some(end),
+            _ => None,
+        }
+    })
+}
+
 fn page_text(
     file: &fs::File,
     len: u64,
@@ -261,7 +317,10 @@ fn page_text(
     let start = boundary(at);
     let end = boundary(at.saturating_add(PAGE as u64).min(len));
     let text = decode_body(&buffer[start..end], name)?;
-    Ok((text, base + start as u64..base + end as u64))
+    Ok((
+        page_lines(&text).unwrap_or(text),
+        base + start as u64..base + end as u64,
+    ))
 }
 
 pub(crate) fn load_text(

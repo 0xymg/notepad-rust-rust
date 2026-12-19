@@ -413,6 +413,35 @@ mod hiding_tests {
         input::{FoldRange, Rope},
     };
     #[test]
+    fn manual_ranges_follow_edits_and_survive_highlighter_refresh() {
+        let mut map =
+            super::input::DisplayMap::new(gpui_kit::font("Menlo"), gpui_kit::px(13.), None);
+        let syntax = FoldRange::new(0, 2);
+        let manual = FoldRange::new(3, 5);
+        map.set_fold_candidates(vec![syntax]);
+        map.set_folded(0, true);
+        map.nrr_hide_lines(manual);
+        map.set_fold_candidates(vec![]);
+        assert_eq!(map.folded_ranges(), &[manual]);
+        let text = Rope::from("a\nb\nc\nd\ne\nf");
+        map.adjust_folds_for_edit(&text, &(0..0), "\n");
+        map.set_fold_candidates(vec![syntax]);
+        assert_eq!(map.folded_ranges(), &[FoldRange::new(4, 6)]);
+        map.set_folded(4, false);
+        map.set_fold_candidates(vec![]);
+        assert!(map.folded_ranges().is_empty());
+        map.nrr_hide_lines(manual);
+        map.adjust_folds_for_edit(&text, &(8..9), "other");
+        map.set_fold_candidates(vec![]);
+        assert!(map.folded_ranges().is_empty());
+        map.nrr_hide_lines(syntax);
+        map.clear_folds();
+        map.set_fold_candidates(vec![syntax]);
+        map.set_folded(0, true);
+        map.set_fold_candidates(vec![]);
+        assert!(map.folded_ranges().is_empty());
+    }
+    #[test]
     fn hide_keeps_both_boundary_lines_and_includes_the_end_row() {
         let text = Rope::from("a\r\nb\nc\nd");
         assert_eq!(hidden_range(&text, 3..7, &[]), Ok(FoldRange::new(0, 3)));

@@ -42,6 +42,7 @@ impl<'a> DecodedWindow<'a> {
         if text.as_bytes().contains(&0) {
             return Err("Binary data or embedded NUL".into());
         }
+        let text = files::page_lines(&text).map(Cow::Owned).unwrap_or(text);
         Ok(Self { text, offsets })
     }
 

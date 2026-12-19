@@ -69,7 +69,14 @@ int main(void) {
             assert([item setData:rtf forType:NSPasteboardTypeRTF]);
             assert([sourceData(item, 0) isEqual:html] && [sourceData(item, 1) isEqual:rtf]);
             assert([sourceData(item, 2) isEqual:bin]);
-            NSLog(@"HTML, RTF and binary representations passed");
+            NSData *wide = [@"<b>東京</b>" dataUsingEncoding:NSUTF16StringEncoding];
+            NSData *legacy = [@"{\\rtf1\\ansi\\ansicpg1254 İzmir}" dataUsingEncoding:NSWindowsCP1254StringEncoding];
+            assert(wide && legacy);
+            NSPasteboardItem *sources = [NSPasteboardItem new];
+            assert([sources setData:wide forType:NSPasteboardTypeHTML]);
+            assert([sources setData:legacy forType:NSPasteboardTypeRTF]);
+            assert([sourceData(sources, 0) isEqual:wide] && [sourceData(sources, 1) isEqual:legacy]);
+            NSLog(@"HTML, RTF, UTF-16, Windows-1254 and binary representations passed");
         } else {
             NSLog(@"Pasteboard items unavailable");
         }

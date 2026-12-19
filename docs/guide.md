@@ -216,7 +216,7 @@ Every live log in the window checks for changes about every half second, includi
 | **Resume** | Return to the latest output. Switching back to a live tab also catches up with the file. |
 | **Stop** | Reload the file using the normal editor size limits. Large files stay in the paged viewer. |
 
-Press **⌘G** in the read-only viewer or click the page indicator. **Page** counts from 1. **Offset** counts bytes from 0, including any BOM. Offsets inside the BOM, a UTF-8 character, a UTF-16 code unit or surrogate pair, or a CRLF pair are rejected. The status bar shows the absolute byte offset and file size. It starts with page-local coordinates and computes the file line number in the background when the page settles. While following a log it keeps page-local coordinates. Columns and gutter numbers are relative to the loaded text. **Line** scans for LF boundaries in the background. Press Escape to cancel the scan. A search result belongs to the revision that produced it. Run the search again if the file changed.
+Press **⌘G** in the read-only viewer or click the page indicator. **Page** counts from 1. **Offset** counts bytes from 0, including any BOM. Offsets inside the BOM, a UTF-8 character, a UTF-16 code unit or surrogate pair, or a CRLF pair are rejected. The status bar shows the absolute byte offset and file size. It starts with page-local coordinates and computes the file line number in the background when the page settles. While following a log it keeps page-local coordinates. Columns and gutter numbers are relative to the loaded text. **Line** scans for CR, LF and CRLF boundaries in the background. The viewer, log tail and all-pages search display a lone CR as LF and keep CRLF together. A line break across a page boundary counts once. Use LF to search for a classic Mac line break in a page. These display changes preserve disk byte offsets and leave the file untouched. Press Escape to cancel the scan. A search result belongs to the revision that produced it. Run the search again if the file changed.
 
 ### Window and document controls in 0.9.1
 
@@ -324,7 +324,7 @@ Use **Begin/End Select in Column Mode** to select a rectangle in either directio
 | View command | Behavior |
 | --- | --- |
 | Hide Lines (⌃⌥H) | Collapse the current line or selected lines, including the row containing the end of the selection. The first and last document lines stay visible. Expand overlapping folds first. |
-| Show All Lines | Expand hidden lines and syntax folds. Hiding lines changes the view only. Edits and refreshed highlighting can reveal hidden lines. |
+| Show All Lines | Expand hidden lines and syntax folds. Hiding lines changes the view only. Refreshing syntax highlighting preserves manually hidden lines. Edits above a hidden range move it with the text. An edit that touches the range or either boundary expands it. |
 | Always on Top | Toggle floating level for the current macOS window. Other NotepadRR windows keep their own settings. |
 | Post-It Mode (F12) | Float the editor with a thin draggable title strip. Use the exit control, F12 or Escape to return to the previous layout and pin setting. Close an open dialog first if it handles Escape. |
 
@@ -340,9 +340,11 @@ Use **Begin/End Select in Column Mode** to select a rectangle in either directio
 
 **Edit → Paste Special** works with a single selection or cursor.
 
+HTML and RTF accept UTF-8 and Unicode byte order marks, including UTF-16 LE and BE. A byte order mark takes priority. The HTML reader checks the first 4 KiB for a meta charset. The RTF reader checks the first 1 KiB of the header for a code page such as `\ansicpg1254`. RTF with a plain `\ansi` header falls back to Windows-1252 if UTF-8 decoding fails. NotepadRR inserts the source without rendering markup or loading attachments. Both the original data and decoded text must fit within 16 MiB.
+
 | Command | Result |
 | --- | --- |
-| Paste HTML Content or Paste RTF Content | Insert the requested clipboard representation as UTF-8 source. Missing, empty or incompatible data leaves the document unchanged. |
+| Paste HTML Content or Paste RTF Content | Insert source text, preserving tags, control words and escapes. Missing, empty or incompatible data leaves the document unchanged. |
 | Copy Binary Content or Cut Binary Content | Copy the selected text as UTF-8 bytes. Cut removes the selection only after the clipboard accepts the bytes. |
 | Paste Binary Content | Insert UTF-8 text directly. For NUL or malformed UTF-8, insert two hexadecimal digits per byte. |
 | Copy Hex as Binary | Convert hexadecimal pairs back to bytes. Spaces, tabs and line breaks may separate pairs. Invalid input leaves the clipboard alone. |
