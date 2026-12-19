@@ -4,6 +4,7 @@ app=$1
 info="$app/Contents/Info.plist"
 plugin="$app/Contents/PlugIns/NotepadRR.appex"
 id=$(plutil -extract CFBundleIdentifier raw "$info")
+name=$(plutil -extract CFBundleDisplayName raw "$info")
 build=$(plutil -extract CFBundleVersion raw "$info")
 version=$(plutil -extract CFBundleShortVersionString raw "$info")
 mkdir -p "$plugin/Contents/MacOS"
@@ -16,7 +17,7 @@ cat > "$plugin/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>nrr</string>
-<key>CFBundleDisplayName</key><string>notepadrr</string>
+<key>CFBundleDisplayName</key><string>$name</string>
 <key>CFBundleExecutable</key><string>NotepadRR</string>
 <key>CFBundleIdentifier</key><string>$id.finder</string>
 <key>CFBundlePackageType</key><string>XPC!</string>

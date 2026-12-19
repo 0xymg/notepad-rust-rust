@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <NotepadPlus>
-  <Project name="notepadrr">
+  <Project name="NotepadRR">
     <Folder name="Documentation">
       <File name="../../README.md" />
       <File name="../guide.md" />

@@ -642,15 +642,15 @@ impl Pad {
                     })))),
             Page::FileAssociation => centered()
                 .child(group("Default editor")
-                    .child("Open plain text files (.txt) in notepadrr.")
+                    .child(format!("Open plain text files (.txt) in {}.", PRODUCT.trim()))
                     .child(row().child(button("Set as default…")
                         .on_click(cx.listener(|_,_,_,_| finder::default_text()))))
                     .child("For other types, select a file in Finder and use Get Info → Open with → Change All."))
                 .child(group("Finder context menu")
                     .child(if self.settings.finder_enabled {
-                        "Enabled. Right-click a folder background for New File or a text file for Open with notepadrr."
+                        format!("Enabled. Right-click a folder background for New File or a text file for Open with {}.", PRODUCT.trim())
                     } else {
-                        "Off. In Login Items & Extensions, find notepadrr (nrr) under By App. Click ⓘ and enable File Provider (Finder on earlier macOS versions)."
+                        format!("Off. In Login Items & Extensions, find {} (nrr) under By App. Click ⓘ and enable File Provider (Finder on earlier macOS versions).", PRODUCT.trim())
                     })
                     .child(row().child(button("Manage Finder Extensions…")
                         .on_click(cx.listener(|_,_,_,_| finder::manage_extension())))

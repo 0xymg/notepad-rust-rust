@@ -14,6 +14,7 @@ void nrr_manage_finder(void) {
 void nrr_default_text(void) {
     NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
     NSURL *app = NSBundle.mainBundle.bundleURL;
+    NSString *name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @"NotepadRR";
     UTType *type = [UTType typeWithFilenameExtension:@"txt"];
     if (!type || type.isDynamic) type = UTTypePlainText;
     NSWindow *window = NSApp.keyWindow;
@@ -21,11 +22,11 @@ void nrr_default_text(void) {
 
     NSAlert *prompt = [NSAlert new];
     if ([[workspace URLForApplicationToOpenContentType:type] isEqual:app]) {
-        prompt.messageText = @"notepadrr is already the default for plain text.";
+        prompt.messageText = [NSString stringWithFormat:@"%@ is already the default for plain text.", name];
         [prompt beginSheetModalForWindow:window completionHandler:nil];
         return;
     }
-    prompt.messageText = @"Open plain text files with notepadrr by default?";
+    prompt.messageText = [NSString stringWithFormat:@"Open plain text files with %@ by default?", name];
     prompt.informativeText = @"This applies to .txt and other files of the same macOS type. You can change it later in Finder → Get Info → Open with.";
     [prompt addButtonWithTitle:@"Set as Default"];
     [prompt addButtonWithTitle:@"Cancel"];
@@ -36,7 +37,7 @@ void nrr_default_text(void) {
                 if (!window.isVisible) return;
                 NSAlert *status = [NSAlert new];
                 BOOL changed = [[NSWorkspace.sharedWorkspace URLForApplicationToOpenContentType:type] isEqual:app];
-                status.messageText = changed ? @"notepadrr is now the default for plain text." : @"The default app did not change.";
+                status.messageText = changed ? [NSString stringWithFormat:@"%@ is now the default for plain text.", name] : @"The default app did not change.";
                 if (!changed) status.informativeText = error.localizedDescription ?: @"Try Get Info → Open with → Change All on a .txt file.";
                 [status beginSheetModalForWindow:window completionHandler:nil];
             });

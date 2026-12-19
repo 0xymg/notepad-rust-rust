@@ -1,4 +1,4 @@
-# Contributing to notepadrr
+# Contributing to NotepadRR
 
 Start with the [macOS build](README.md#build-on-macos). The Rust core and GPUI application have separate manifests and lockfiles. Run these checks from the repository root.
 

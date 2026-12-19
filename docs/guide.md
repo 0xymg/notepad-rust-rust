@@ -1,20 +1,20 @@
 # Editor guide
 
-Local development builds for Apple Silicon, macOS 14 or newer. Both use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle displays **notepadrr** and uses **nrr** as its short name. The app identifier is `me.ymg.notepadrr`.
+Local development builds for Apple Silicon, macOS 14 or newer. Both use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle displays **NotepadRR** and uses **nrr** as its short name. The app identifier is `me.ymg.notepadrr`.
 
-Before switching from `notepad-rust-rust.app`, save any unsaved tabs, quit the old app and disable its Finder extension to prevent duplicate menus. Install `notepadrr.app` and enable its extension separately. The new app starts with fresh settings and session storage. Your previous profile stays on disk. If you used the old app as your default editor, select notepadrr again.
+Before switching from `notepad-rust-rust.app`, save any unsaved tabs, quit the old app and disable its Finder extension to prevent duplicate menus. Install `NotepadRR.app` and enable its extension separately. The new app starts with fresh settings and session storage. Your previous profile stays on disk. If you used the old app as your default editor, select NotepadRR again.
 
-To use the short name in your shell after installation, run `alias nrr='open -a notepadrr'`. Then `nrr README.md` opens that file in the editor.
+To use the short name in your shell after installation, run `alias nrr='open -a NotepadRR'`. Then `nrr README.md` opens that file in the editor.
 
 ## Finder integration
 
 Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the package and Finder extension are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
 
-**Open With** works independently of the extension. Select text files and choose notepadrr from the standard Finder menu. A new launch waits for session recovery, then opens the files in tabs. Selecting a file already open activates its tab and keeps unsaved changes.
+**Open With** works independently of the extension. Select text files and choose NotepadRR from the standard Finder menu. A new launch waits for session recovery, then opens the files in tabs. Selecting a file already open activates its tab and keeps unsaved changes.
 
 **Settings → Preferences → File Association → Set as default…** asks before changing the macOS handler for the plain text type associated with `.txt`. To choose another type or undo a change, select a representative file in Finder, press ⌘I, choose the app under **Open with** and click **Change All**.
 
-The Finder context menu section shows whether macOS enabled the extension. Click **Manage Finder Extensions…** to open System Settings. On macOS 27, go to **General → Login Items & Extensions → By App**, click ⓘ next to **notepadrr**, enable **File Provider** and click **Done**. Earlier versions may call this setting **Finder**. Switch back to notepadrr to refresh the status, or click **Refresh**. The standard Open With menu and the default editor setting also work with the extension off.
+The Finder context menu section shows whether macOS enabled the extension. Click **Manage Finder Extensions…** to open System Settings. On macOS 27, go to **General → Login Items & Extensions → By App**, click ⓘ next to **NotepadRR**, enable **File Provider** and click **Done**. Earlier versions may call this setting **Finder**. Switch back to NotepadRR to refresh the status, or click **Refresh**. The standard Open With menu and the default editor setting also work with the extension off.
 
 Try the menu in a local folder. If it is missing, check that you launched the copy in Applications, ejected the installer and enabled that copy's extension. You can inspect registration with `pluginkit -mAvv -i me.ymg.notepadrr.finder`.
 
@@ -23,9 +23,9 @@ Try the menu in a local folder. If it is missing, check that you launched the co
 | Empty space in a Finder folder | **New File → Text File** suggests `Untitled.txt`. |
 | Empty space in a Finder folder | **New File → Rich Text Document** creates a valid `.rtf` and opens it in your system RTF editor. |
 | Empty space in a Finder folder | **New File → Blank Document** suggests `Untitled` without an extension. |
-| One or more recognized text or source files | **Open with notepadrr** opens the selection in tabs. |
+| One or more recognized text or source files | **Open with NotepadRR** opens the selection in tabs. |
 
-The save dialog starts in the clicked folder. Choose an unused name and confirm to create the file. The editor will not overwrite an existing file from this menu. Text and blank files open in notepadrr. The extension requests menus for folders under the filesystem root. It does not scan directories, read document contents or apply badges.
+The save dialog starts in the clicked folder. Choose an unused name and confirm to create the file. The editor will not overwrite an existing file from this menu. Text and blank files open in NotepadRR. The extension requests menus for folders under the filesystem root. It does not scan directories, read document contents or apply badges.
 
 ## Notarizing a release
 

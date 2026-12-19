@@ -69,7 +69,9 @@ static NSMenuItem *item(NSString *label, SEL action, NSString *symbol) {
         NSArray<NSURL *> *urls = controller.selectedItemURLs;
         if (!urls.count) return nil;
         for (NSURL *url in urls) if (!isText(url)) return nil;
-        [menu addItem:item(@"Open with notepadrr", @selector(openText:), @"square.and.pencil")];
+        NSString *name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @"NotepadRR";
+        NSString *title = [NSString stringWithFormat:@"Open with %@", name];
+        [menu addItem:item(title, @selector(openText:), @"square.and.pencil")];
     } else {
         return nil;
     }
@@ -79,13 +81,13 @@ static NSMenuItem *item(NSString *label, SEL action, NSString *symbol) {
 - (void)deliver:(NSArray<NSURL *> *)urls {
     if (!urls.count) return;
     NSURL *app = NSBundle.mainBundle.bundleURL;
-    // notepadrr.app/Contents/PlugIns/NotepadRR.appex
+    // NotepadRR.app/Contents/PlugIns/NotepadRR.appex
     for (int i = 0; i < 3; i++) app = app.URLByDeletingLastPathComponent;
     if (![app.pathExtension isEqual:@"app"]) return;
     [NSWorkspace.sharedWorkspace openURLs:urls withApplicationAtURL:app
         configuration:[NSWorkspaceOpenConfiguration configuration]
         completionHandler:^(NSRunningApplication *running, NSError *error) {
-            if (error) NSLog(@"notepadrr could not launch (%ld)", (long)error.code);
+            if (error) NSLog(@"NotepadRR could not launch (%ld)", (long)error.code);
         }];
 }
 

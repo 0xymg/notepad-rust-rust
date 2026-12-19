@@ -2,7 +2,7 @@
   <img src="assets/svg/ferris-pencil.svg" width="270" alt="An orange crab balancing on a pencil">
 </p>
 
-<h1 align="center">notepadrr</h1>
+<h1 align="center">NotepadRR</h1>
 
 <p align="center">
   <strong>Notepad++ for Mac, rewritten in Rust.</strong><br>
@@ -82,9 +82,9 @@ Suggestions come from nearby words and local keyword lists. No language server o
 
 Open the Apple Silicon DMG, drag the app to **Applications**, eject the image and launch the installed copy. Local builds use an ad hoc signature. The release script labels a DMG `-notarized` only after Apple accepts it and the stapled ticket passes validation.
 
-- Select one or more text files in Finder and choose **Open With → notepadrr**.
-- In **Settings → Preferences → File Association**, choose **Set as default…** to make notepadrr the default for plain text files. Nothing changes until you confirm.
-- For the optional **New File** submenu and **Open with notepadrr** shortcut, choose **Manage Finder Extensions…**. Under **By App**, click ⓘ beside **notepadrr** and turn on **File Provider** (called **Finder** on some macOS versions). See the [Finder guide](docs/guide.md#finder-integration).
+- Select one or more text files in Finder and choose **Open With → NotepadRR**.
+- In **Settings → Preferences → File Association**, choose **Set as default…** to make NotepadRR the default for plain text files. Nothing changes until you confirm.
+- For the optional **New File** submenu and **Open with NotepadRR** shortcut, choose **Manage Finder Extensions…**. Under **By App**, click ⓘ beside **NotepadRR** and turn on **File Provider** (called **Finder** on some macOS versions). See the [Finder guide](docs/guide.md#finder-integration).
 
 ## Build on macOS
 
@@ -97,7 +97,7 @@ xcodebuild -downloadComponent MetalToolchain
 cargo fetch --manifest-path gpui/Cargo.toml --target aarch64-apple-darwin
 scripts/gpui.sh build
 scripts/package-gpui.sh
-open dist/gpui/notepadrr.app
+open dist/gpui/NotepadRR.app
 ```
 
 Run `scripts/package-dmg.sh` to build the app and Finder extension, verify the disk image and write a DMG and SHA-256 checksum under `dist/`. For a Developer ID release, follow the [notarization steps](docs/guide.md#notarizing-a-release).
