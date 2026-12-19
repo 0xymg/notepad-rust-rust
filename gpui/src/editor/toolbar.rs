@@ -30,6 +30,7 @@ assets::icon_assets!(
         Braces,
         ListOrdered,
         FolderTree,
+        LocateFixed,
         Package,
     ]
 );

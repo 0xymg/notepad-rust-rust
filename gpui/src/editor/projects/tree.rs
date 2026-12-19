@@ -206,3 +206,96 @@ mod tests {
         assert_eq!(slot.rows.len(), 1);
     }
 }
+
+/// Move a complete subtree into a project or a virtual folder. Validate both
+/// routes before detaching anything, including the destination after removal.
+pub(super) fn relocate(
+    items: &mut Vec<Item>,
+    from: &[usize],
+    into: &[usize],
+) -> Result<Vec<usize>, &'static str> {
+    fn height(item: &Item) -> usize {
+        match item {
+            Item::Group { items, .. } => 1 + items.iter().map(height).max().unwrap_or(0),
+            _ => 1,
+        }
+    }
+    if from.len() < 2 || into.is_empty() {
+        return Err("Projects stay at the workspace root");
+    }
+    if into.starts_with(from) {
+        return Err("A folder cannot contain itself");
+    }
+    let (&at, parent) = from.split_last().unwrap();
+    let item = get(items, from).ok_or("Project item changed")?;
+    let Some(Item::Group { items: dest, .. }) = get(items, into) else {
+        return Err("Drop onto a project or folder");
+    };
+    if height(item) + into.len() > MAX_DEPTH {
+        return Err("Folder nesting limit reached");
+    }
+    if parent == into {
+        return Err("Already in this folder");
+    }
+    if matches!(item, Item::File(_) | Item::Directory(_)) && dest.contains(item) {
+        return Err("Already in the destination folder");
+    }
+    let mut route = into.to_vec();
+    if route.starts_with(parent)
+        && let Some(i) = route.get_mut(parent.len())
+        && *i > at
+    {
+        *i -= 1;
+    }
+    let moved = children(items, parent).unwrap().remove(at);
+    let list = children(items, &route).expect("validated project destination");
+    route.push(list.len());
+    list.push(moved);
+    Ok(route)
+}
+
+#[cfg(test)]
+mod drag_tests {
+    use super::*;
+    #[test]
+    fn move_to_later_sibling_and_between_projects() {
+        let file = Item::File("/src/app.rs".into());
+        let mut items = vec![
+            group(
+                "One",
+                vec![group("src", vec![file.clone()]), group("other", vec![])],
+            ),
+            group("Two", vec![]),
+        ];
+        let dest = relocate(&mut items, &[0, 0], &[0, 1]).unwrap();
+        assert_eq!(dest, [0, 0, 0]);
+        assert_eq!(get(&items, &[0, 0, 0, 0]), Some(&file));
+        assert_eq!(relocate(&mut items, &[0, 0, 0, 0], &[1]).unwrap(), [1, 0]);
+        assert_eq!(get(&items, &[1, 0]), Some(&file));
+        assert_eq!(relocate(&mut items, &[0, 0, 0], &[0]).unwrap(), [0, 1]);
+    }
+
+    #[test]
+    fn rejected_drops_leave_every_reference_intact() {
+        let file = Item::File("/a".into());
+        let mut items = vec![
+            group(
+                "A",
+                vec![group("b", vec![group("c", vec![])]), file.clone()],
+            ),
+            group("B", vec![file]),
+        ];
+        let original = items.clone();
+        for (src, dest) in [
+            (&[0][..], &[1][..]),
+            (&[0, 0], &[0, 0, 0]),
+            (&[0, 0], &[0, 1]),
+            (&[0, 1], &[1]),
+            (&[0, 1], &[]),
+            (&[0, 3], &[1]),
+        ] {
+            assert!(relocate(&mut items, src, dest).is_err());
+            assert_eq!(items, original);
+        }
+    }
+}

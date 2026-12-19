@@ -9,6 +9,31 @@ use gpui_kit::component::{
 };
 
 #[derive(Clone)]
+struct BranchDrag {
+    index: usize,
+    revision: u64,
+    from: Route,
+    label: String,
+}
+
+impl Render for BranchDrag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = Colors::current(cx);
+        div()
+            .rounded_md()
+            .py_1()
+            .px_2()
+            .shadow_md()
+            .border_1()
+            .border_color(rgb(c.line))
+            .bg(rgb(c.soft))
+            .text_color(rgb(c.ink))
+            .text_sm()
+            .child(self.label.clone())
+    }
+}
+
+#[derive(Clone)]
 struct MenuTarget {
     pad: WeakEntity<Pad>,
     index: usize,
@@ -141,6 +166,9 @@ impl Pad {
         };
         let selected = slot.selected == route;
         let action_route = route.clone();
+        let drop_route = route.clone();
+        let accept = route.clone();
+        let revision = slot.revision;
         let indent = (route.len() as f32 * 14.).min(118.);
         let disclosure = div()
             .id(("project-fold", row))
@@ -174,6 +202,56 @@ impl Pad {
             .role(Role::Button)
             .aria_label(name.clone())
             .aria_selected(selected)
+            .w_full()
+            .when(route.len() > 1 && !slot.busy, |d| {
+                d.on_drag(
+                    BranchDrag {
+                        index,
+                        revision,
+                        from: route.clone(),
+                        label: name.clone(),
+                    },
+                    |drag, _, _, cx| cx.new(|_| drag.clone()),
+                )
+            })
+            .when(
+                matches!(item, Some(Item::Group { .. })) && !slot.busy,
+                |d| {
+                    d.can_drop(move |value, _, _| {
+                        value.downcast_ref::<BranchDrag>().is_some_and(|drag| {
+                            drag.index == index
+                                && drag.revision == revision
+                                && !accept.starts_with(&drag.from)
+                        })
+                    })
+                    .drag_over::<BranchDrag>(move |d, _, _, _| {
+                        d.bg(rgb(colors.line))
+                            .border_1()
+                            .border_color(rgb(colors.muted))
+                    })
+                    .on_drop(cx.listener(
+                        move |p, drag: &BranchDrag, _, cx| {
+                            let slot = &mut p.projects.slots[index];
+                            if slot.busy || drag.index != index || slot.revision != drag.revision {
+                                return;
+                            }
+                            match tree::relocate(&mut slot.workspace.items, &drag.from, &drop_route)
+                            {
+                                Ok(route) => {
+                                    slot.selected = route;
+                                    p.projects.rename = None;
+                                    p.status = format!("Moved {} in workspace", drag.label);
+                                    p.project_changed(index, cx);
+                                }
+                                Err(e) => {
+                                    p.status = e.into();
+                                    cx.notify();
+                                }
+                            }
+                        },
+                    ))
+                },
+            )
             .h(px(23.))
             .pl(px(3. + indent))
             .pr_1()

@@ -231,6 +231,21 @@ impl Pad {
         cx.notify();
     }
 
+    pub(super) fn find_directory(
+        &mut self,
+        dir: &std::path::Path,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_find(TabKind::Files, w, cx);
+        if let Some(panel) = &mut self.find {
+            panel.reset();
+            panel.folder.update(cx, |field, cx| {
+                field.set_value(dir.display().to_string(), w, cx)
+            });
+        }
+    }
+
     fn folder_dialog(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: false,

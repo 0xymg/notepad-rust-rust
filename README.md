@@ -32,6 +32,14 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
 
+## Navigate a codebase in 0.9.8
+
+- Choose **File → Open Folder as Workspace…** to browse files on the left. Right-click a folder to search it, or use **Locate current file** to reveal the active document.
+- Open **View → Document Map** on the right. Click the preview or drag the shaded area to scroll while keeping your selection.
+- In a Project Panel, drag a file or virtual folder onto another folder or project. The files stay where they are on disk.
+
+See [Folders and Document Map](docs/guide.md#folders-and-document-map) for refresh behavior and large-file limits.
+
 ## Open a Notepad++ workspace in 0.9.7
 
 1. Choose **View → Project → Project Panel 1**, then **Workspace → Open Workspace…**. To try the [example workspace](docs/examples/workspace.xml), open it from a local checkout.

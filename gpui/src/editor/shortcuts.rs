@@ -12,7 +12,7 @@ pub(super) struct Mapper {
 
 fn commands() -> Vec<(SharedString, Box<dyn Action>)> {
     let mut seen = std::collections::HashSet::new();
-    document_menus(languages::AUTO, &[], 0, &[], false)
+    document_menus(languages::AUTO, &[], 0, &[], false, false, false)
         .into_iter()
         .flat_map(|m| m.items)
         .chain(bookmarks::menu().items)

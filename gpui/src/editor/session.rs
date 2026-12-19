@@ -133,6 +133,7 @@ impl Pad {
                         panel.project_changed(i, true);
                     }
                 }
+                pad.restore_folders(restored.session.folders, cx);
                 for entry in restored.session.recent {
                     if pad.workspace.recent.len() >= 20 {
                         break;
@@ -237,6 +238,7 @@ impl Pad {
         Session {
             recent: self.workspace.recent.clone(),
             projects: Default::default(),
+            folders: self.folders.roots.clone(),
             workspaces: std::array::from_fn(|i| self.projects.slots[i].workspace.clone()),
             active: self.active,
             tabs: self

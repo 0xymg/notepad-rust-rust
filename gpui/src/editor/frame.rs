@@ -36,6 +36,8 @@ impl Pad {
                 self.active,
                 &self.definitions,
                 self.outline.is_some(),
+                self.folders.visible,
+                self.map.is_some(),
             )
             .into_iter()
             .map(Menu::owned)
@@ -48,6 +50,8 @@ impl Pad {
             self.active,
             &self.definitions,
             self.outline.is_some(),
+            self.folders.visible,
+            self.map.is_some(),
         );
         w.on_next_frame(move |_, cx| native_menus(menus, cx));
     }

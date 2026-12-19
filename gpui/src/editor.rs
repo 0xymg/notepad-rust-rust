@@ -19,7 +19,9 @@ mod workspace;
 use rspad::recovery::Recent;
 use workspace::{DragTab, Workspace};
 mod bookmarks;
+mod document_map;
 mod find;
+mod folders;
 mod library;
 mod lines;
 mod macros;
@@ -55,6 +57,9 @@ actions!(
         ChooseLanguage,
         DefineLanguage,
         ShowFunctionList,
+        ToggleFolders,
+        OpenFolder,
+        ToggleMap,
         CompleteWord,
         GoLine,
         RecentFiles,
@@ -195,11 +200,14 @@ fn document_menus(
     active: usize,
     defs: &[UserLanguage],
     outline: bool,
+    folders: bool,
+    map: bool,
 ) -> Vec<Menu> {
     vec![
         Menu::new("File").items([
             MenuItem::action("New Tab", NewTab),
             MenuItem::action("Open…", Open),
+            MenuItem::action("Open Folder as Workspace…", OpenFolder),
             MenuItem::action("Open as Windows-1252…", OpenWestern),
             MenuItem::action("Open as Windows-1254…", OpenTurkish),
             MenuItem::action("Recent Files…", RecentFiles),
@@ -244,6 +252,8 @@ fn document_menus(
                 MenuItem::action("Project Panel 2", ProjectTwo),
                 MenuItem::action("Project Panel 3", ProjectThree),
             ])),
+            MenuItem::action("Folder as Workspace", ToggleFolders).checked(folders),
+            MenuItem::action("Document Map", ToggleMap).checked(map),
             MenuItem::action("Function List", ShowFunctionList).checked(outline),
             MenuItem::action("Toggle Toolbar", ToggleToolbar),
             MenuItem::action("Toggle Line Numbers", ToggleNumbers),
@@ -347,6 +357,8 @@ pub struct Pad {
     recovery: session::Recovery,
     find: Option<find::Panel>,
     projects: projects::Projects,
+    folders: folders::Folders,
+    map: Option<document_map::Map>,
     writing_files: bool,
     panes: panes::Panes,
     tape: macros::Tape,
@@ -385,6 +397,8 @@ impl Pad {
             recovery: session::Recovery::default(),
             find: None,
             projects: projects::Projects::default(),
+            folders: Default::default(),
+            map: None,
             writing_files: false,
             panes: panes::Panes::default(),
             tape: macros::Tape::default(),
@@ -521,10 +535,19 @@ impl Pad {
         let marks = editor.update(cx, |state, cx| {
             state.create_gutter_decorations_collection(vec![], cx)
         });
+        let mut last_map_view = None;
         let mut last_cursor = (editor.read(cx).cursor(), editor.read(cx).selected_range());
         let cursor = cx.observe(&editor, move |pad, buffer, cx| {
-            let current = (buffer.read(cx).cursor(), buffer.read(cx).selected_range());
-            if current != last_cursor {
+            let state = buffer.read(cx);
+            let current = (state.cursor(), state.selected_range());
+            let map_view = pad.map.as_ref().map(|_| {
+                (
+                    state.scroll_y_f64(),
+                    state.display_map().display_row_count(),
+                )
+            });
+            if current != last_cursor || map_view != last_map_view {
+                last_map_view = map_view;
                 last_cursor = current;
                 if pad
                     .tabs
@@ -910,6 +933,9 @@ impl Render for Pad {
             .text_size(px(12.))
             .bg(rgb(bg))
             .text_color(rgb(ink))
+            .on_action(cx.listener(|p, _: &ToggleFolders, _, cx| p.toggle_folders(cx)))
+            .on_action(cx.listener(|p, _: &OpenFolder, w, cx| p.choose_folders(w, cx)))
+            .on_action(cx.listener(|p, _: &ToggleMap, w, cx| p.toggle_map(w, cx)))
             .on_action(cx.listener(|p, _: &ShowFunctionList, w, cx| p.toggle_outline(w, cx)))
             .on_action(cx.listener(|p, _: &CompleteWord, w, cx| p.complete(w, cx)))
             .on_action(cx.listener(|p, _: &DefineLanguage, w, cx| p.design_language(w, cx)))
@@ -1239,6 +1265,7 @@ impl Render for Pad {
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .children(self.folder_panel(colors, w, cx))
                     .children(self.project_panel(colors, w, cx))
                     .child(
                         div()
@@ -1248,7 +1275,8 @@ impl Render for Pad {
                             .min_w_0()
                             .child(self.content(line, soft, muted, cx)),
                     )
-                    .children(self.outline_panel(colors, w, cx)),
+                    .children(self.outline_panel(colors, w, cx))
+                    .children(self.map_panel(colors, w, cx)),
             )
             .children(self.find_results(colors, w, cx))
             .when(

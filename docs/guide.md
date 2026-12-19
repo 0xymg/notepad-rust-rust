@@ -150,6 +150,16 @@ On paged tabs, Find All in All Pages streams the entire file in the background. 
 
 All Pages supports literal and escaped queries, case and word filters, and regular expressions with a finite maximum length of 65,528 UTF-8 bytes. Use a bounded repetition such as `.{0,80}` for a variable-length gap. Page and Selection accept unbounded regex. Find All stops at 500 results. The viewer checks file identity and version before jumping to a result.
 
+### Folders and Document Map
+
+**File → Open Folder as Workspace…** adds one or more folders to the left sidebar. **View → Folder as Workspace** hides or reopens it. The sidebar shares space with the Project Panels. Local recovery remembers the folder paths.
+
+Double-click a file to open it. Click a disclosure arrow to expand a folder. Right-click a folder for **Find in Files…** with the directory filled in. Use **Locate current file** to expand the path to the active tab. Right-click a root for **Add**, **Remove** or **Remove All**. Removing a folder from the sidebar keeps its files on disk.
+
+While the sidebar is open, the editor checks expanded directories for changes every two seconds. Right-click a folder and choose **Refresh** to rescan immediately. The tree skips dotfiles and symbolic links. It shows up to 20,000 rows and stops descending at depth 64. Collapse unrelated branches to make room.
+
+**View → Document Map** shares the right sidebar with Function List. The monochrome preview follows the active editor’s wrapped and folded lines. The shaded region marks the visible text and the orange line marks the caret. Click outside the shaded region to center a row, drag to scroll through the document or use the scroll wheel. These actions preserve the selection. For long documents the preview scrolls with the editor. On paged files it shows only the loaded page.
+
 ### Project panels and workspace XML
 
 Open **View → Project → Project Panel 1**. The bottom tabs switch between three independent workspaces. Closing the sidebar keeps its contents. With local recovery enabled, the editor remembers the workspace trees and unsaved changes in its private session. Use **Workspace → Save** to update the XML file itself.
@@ -159,6 +169,7 @@ Open **View → Project → Project Panel 1**. The bottom tabs switch between th
 | Open an existing workspace | Choose **Workspace → Open Workspace…**. Try [workspace.xml](examples/workspace.xml) inside the repository. Double-click a file to open it. |
 | Build a tree | Choose **Workspace → Add New Project**. Enter a name and press Return. Select a project or folder and choose **Edit → Add Folder** for a virtual folder. Escape cancels a name edit. |
 | Add files | Use **Edit → Add Files…** for individual files or **Add Files from Directory…** to import the current folder structure. Directory imports skip hidden entries, symbolic links and common build directories. The imported list is a snapshot. Add new files explicitly. |
+| Move between folders | Drag a file or virtual folder onto another folder or project in the same panel. It moves to the end of that group. Project roots stay at the top level and files stay in place on disk. |
 | Organize items | Select an item and use **Edit** or its context menu. **Move Up** and **Move Down** move whole branches among siblings. **Rename** changes a project or virtual folder name. **Remove** only removes references from the workspace. |
 | Relink a file | Choose **Edit → Modify File Path…** and select its local copy. Windows drive letters and UNC paths stay in the XML until you relink them. A missing file blocks search in its panel until relinked or removed. |
 | Save a copy | **Save As…** switches to a new file. **Save a Copy As…** leaves the original workspace active. Choose an unused filename for either operation. **Reload Workspace** reads the original from disk. |

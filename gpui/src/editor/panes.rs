@@ -133,6 +133,9 @@ impl Pad {
             cx.notify();
             return;
         }
+        if self.map.take().is_some() {
+            self.frame.dirty = true;
+        }
         self.stop_recording();
         self.find = None;
         let revisions = pair.map(|i| self.tabs[i].revision);

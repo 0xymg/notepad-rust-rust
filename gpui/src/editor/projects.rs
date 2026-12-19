@@ -34,6 +34,13 @@ pub(super) struct Slot {
     revision: u64,
 }
 
+impl Projects {
+    pub(super) fn hide(&mut self) {
+        self.visible = None;
+        self.rename = None;
+    }
+}
+
 impl Slot {
     pub fn is_empty(&self) -> bool {
         self.files.is_empty() && self.directories.is_empty()
@@ -123,6 +130,8 @@ enum Command {
 
 impl Pad {
     pub(super) fn show_project(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.folders.hide();
+        self.frame.dirty = true;
         self.projects.visible = Some(index);
         self.projects.rename = None;
         let slot = &mut self.projects.slots[index];

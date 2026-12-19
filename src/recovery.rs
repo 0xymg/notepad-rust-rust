@@ -38,6 +38,8 @@ pub struct Session<T> {
     pub projects: [Vec<PathBuf>; 3],
     #[serde(default)]
     pub workspaces: [projects::Workspace; 3],
+    #[serde(default)]
+    pub folders: Vec<PathBuf>,
     pub active: usize,
     pub tabs: Vec<Record<T>>,
 }
@@ -162,6 +164,7 @@ impl Store {
             recent: state.recent,
             projects: state.projects,
             workspaces: state.workspaces,
+            folders: state.folders,
             active: state.active,
             tabs: state
                 .tabs
@@ -230,6 +233,7 @@ mod tests {
             recent: vec![],
             projects: Default::default(),
             workspaces: Default::default(),
+            folders: vec![],
             active: 1,
             tabs: vec![
                 Record {
