@@ -83,7 +83,7 @@ Suggestions come from nearby words and local keyword lists. No language server o
 Open the Apple Silicon DMG, drag the app to **Applications**, eject the image and launch the installed copy. Local builds use an ad hoc signature. The release script labels a DMG `-notarized` only after Apple accepts it and the stapled ticket passes validation.
 
 - Select one or more text files in Finder and choose **Open With → NotepadRR**.
-- At launch, NotepadRR warns if its Finder extension is off. Choose **Open Settings…** to enable it. If you also see the option to make NotepadRR the default for `.txt`, review the checkbox before continuing.
+- On first launch, **Welcome to NotepadRR** shows two optional settings. Choose **Open Settings…** for Finder shortcuts or **Set as Default** for `.txt` files. Choose **Start Editing** to continue with your current choices.
 - **Settings → Preferences → File Association** shows the current status. Choose **Set as default…** to open plain text files with NotepadRR.
 - For the optional **New File** submenu and **Open with NotepadRR** shortcut, choose **Manage Finder Extensions…**. Under **By App**, click ⓘ beside **NotepadRR** and turn on **File Provider** (called **Finder** on some macOS versions). See the [Finder guide](docs/guide.md#finder-integration).
 

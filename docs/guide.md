@@ -10,9 +10,12 @@ To use the short name in your shell after installation, run `alias nrr='open -a 
 
 Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the package and Finder extension are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
 
-At launch, the installed app checks the Finder extension and the default editor for `.txt` after opening the first window. If the extension is off, the warning opens System Settings. If the extension is missing from the app bundle, reinstall the complete app. **Not Now** postpones setup until the next launch.
+The first time you open a version with **Welcome to NotepadRR**, the editor shows your Mac’s current settings. Both options are independent.
 
-If another editor handles plain text, choose **Set as Default** or **Keep Current Editor**. When the Finder warning is also present, the same choice appears as a checked box. Clear it before continuing to keep the current editor. NotepadRR remembers that decision and still checks Finder on later launches. Changing the default may open a macOS confirmation. Source code and structured files remain available through Open With.
+- **Finder shortcuts → Open Settings…** opens the macOS extension controls. Enable NotepadRR under File Providers, then switch back to the editor. A green check appears when Finder reports that the extension is enabled.
+- **Default text editor → Set as Default** asks macOS to open plain text files with NotepadRR. Confirm if macOS asks. Leave this option alone to keep your current editor.
+
+**Start Editing** or Escape closes the welcome screen without changing either setting. On later launches, the editor only shows a reminder if the Finder extension is off or missing. **Not Now** dismisses that reminder until the next launch. If the extension is missing, reinstall the complete app from the disk image.
 
 **Open With** works independently of the extension. Select text files and choose NotepadRR from the standard Finder menu. A new launch waits for session recovery, then opens the files in tabs. Selecting a file already open activates its tab and keeps unsaved changes.
 

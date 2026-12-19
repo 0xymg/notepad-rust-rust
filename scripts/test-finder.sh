@@ -15,5 +15,5 @@ xcrun clang -Wall -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
 "$contents/MacOS/MenuTest"
 xcrun clang -Wall -Wextra -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
     -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
-    -framework FinderSync mac/Finder/SetupTests.m -o "$stage/SetupTests"
+    -framework FinderSync mac/Finder/SetupTests.m mac/Finder/WelcomePanel.m mac/Finder/Preferences.m -o "$stage/SetupTests"
 "$stage/SetupTests"

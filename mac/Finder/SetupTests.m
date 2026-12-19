@@ -1,19 +1,16 @@
-#import "Preferences.m"
+#import "WelcomePanel.h"
 #import <assert.h>
 
 int main(void) {
-    @autoreleasepool {
-        for (int mask = 0; mask < 16; ++mask) {
-            BOOL installed = (mask & 1) != 0;
-            BOOL enabled = (mask & 2) != 0;
-            BOOL isDefault = (mask & 4) != 0;
-            BOOL keepCurrent = (mask & 8) != 0;
-            Setup result = setupNeeded(installed, enabled, isDefault, keepCurrent);
-            assert((result == SetupMissing) == !installed);
-            assert(!!(result & SetupFinder) == (installed && !enabled));
-            assert(!!(result & SetupDefault) == (installed && !isDefault && !keepCurrent));
-            assert((result == 0) == (installed && enabled && (isDefault || keepCurrent)));
-        }
-        NSLog(@"Finder and plain text setup checks passed");
-    }
+    // First launch always introduces both options, even after an upgrade.
+    assert(shouldShowWelcome(NO, YES, YES));
+    assert(shouldShowWelcome(NO, YES, NO));
+    assert(shouldShowWelcome(NO, NO, NO));
+    assert(shouldShowWelcome(NO, NO, YES));
+    // File association is optional. Only Finder can trigger another reminder.
+    assert(!shouldShowWelcome(YES, YES, YES));
+    assert(shouldShowWelcome(YES, YES, NO));
+    assert(shouldShowWelcome(YES, NO, NO));
+    assert(shouldShowWelcome(YES, NO, YES));
+    NSLog(@"First launch and Finder reminder checks passed");
 }

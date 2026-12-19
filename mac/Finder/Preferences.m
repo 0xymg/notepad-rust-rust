@@ -2,7 +2,7 @@
 #import <FinderSync/FinderSync.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-static NSString *const keepEditor = @"KeepCurrentPlainTextEditor";
+#import "WelcomePanel.h"
 
 static NSString *appName(void) {
     return [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @"NotepadRR";
@@ -28,24 +28,11 @@ int nrr_is_default_text(void) {
         isEqual:NSBundle.mainBundle.bundleURL.URLByResolvingSymlinksInPath];
 }
 
-static void setDefaultText(NSWindow *window, BOOL manageFinder) {
+void nrr_request_plain_text(void (^completion)(BOOL changed, NSError *error)) {
     [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:NSBundle.mainBundle.bundleURL
         toOpenContentType:plainText() completionHandler:^(NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!window.isVisible) return;
-            BOOL changed = nrr_is_default_text();
-            if (changed && manageFinder) {
-                nrr_manage_finder();
-                return;
-            }
-            NSAlert *status = [NSAlert new];
-            status.messageText = changed ? [NSString stringWithFormat:@"%@ is now the default for plain text.", appName()]
-                                         : @"The default app did not change.";
-            if (!changed) status.informativeText = error.localizedDescription ?: @"Try Get Info → Open with → Change All on a .txt file.";
-            if (manageFinder) [status addButtonWithTitle:@"Open Finder Settings…"];
-            [status beginSheetModalForWindow:window completionHandler:^(NSModalResponse result) {
-                if (manageFinder && result == NSAlertFirstButtonReturn) nrr_manage_finder();
-            }];
+            completion(nrr_is_default_text(), error);
         });
     }];
 }
@@ -64,63 +51,15 @@ void nrr_default_text(void) {
     [prompt addButtonWithTitle:@"Set as Default"];
     [prompt addButtonWithTitle:@"Cancel"];
     [prompt beginSheetModalForWindow:window completionHandler:^(NSModalResponse result) {
-        if (result == NSAlertFirstButtonReturn) setDefaultText(window, NO);
-    }];
-}
-
-typedef NS_OPTIONS(NSUInteger, Setup) {
-    SetupFinder = 1 << 0,
-    SetupDefault = 1 << 1,
-    SetupMissing = 1 << 2,
-};
-
-static Setup setupNeeded(BOOL installed, BOOL enabled, BOOL isDefault, BOOL keepCurrent) {
-    if (!installed) return SetupMissing;
-    Setup setup = enabled ? 0 : SetupFinder;
-    if (!isDefault && !keepCurrent) setup |= SetupDefault;
-    return setup;
-}
-
-static void showSetup(NSWindow *window, Setup setup) {
-    NSAlert *alert = [NSAlert new];
-    alert.alertStyle = NSAlertStyleWarning;
-    if (setup == SetupMissing) {
-        alert.messageText = @"Finder extension missing";
-        alert.informativeText = [NSString stringWithFormat:@"Reinstall %@ from the full disk image to restore New File and Open with %@ in Finder.", appName(), appName()];
-        [alert beginSheetModalForWindow:window completionHandler:nil];
-        return;
-    }
-    BOOL finder = (setup & SetupFinder) != 0;
-    BOOL offerDefault = (setup & SetupDefault) != 0;
-    NSButton *choice = nil;
-    if (finder) {
-        alert.messageText = @"Finder extension is off";
-        alert.informativeText = [NSString stringWithFormat:
-            @"To show New File and Open with %@, open Login Items & Extensions → By App. Click ⓘ next to %@ and turn on File Provider (Finder on earlier macOS versions).", appName(), appName()];
-        if (offerDefault) {
-            NSString *title = [NSString stringWithFormat:@"Make %@ the default for .txt files", appName()];
-            choice = [NSButton checkboxWithTitle:title target:nil action:nil];
-            choice.state = NSControlStateValueOn;
-            [choice sizeToFit];
-            alert.accessoryView = choice;
-        }
-        [alert addButtonWithTitle:offerDefault ? @"Continue to Settings…" : @"Open Settings…"];
-    } else {
-        alert.alertStyle = NSAlertStyleInformational;
-        alert.messageText = [NSString stringWithFormat:@"Use %@ for plain text files?", appName()];
-        alert.informativeText = @"Open .txt files by default in this editor. You can change this later in Settings → Preferences → File Association.";
-        [alert addButtonWithTitle:@"Set as Default"];
-        [alert addButtonWithTitle:@"Keep Current Editor"];
-    }
-    [alert addButtonWithTitle:@"Not Now"].keyEquivalent = @"\033";
-    [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
-        BOOL proceed = response == NSAlertFirstButtonReturn;
-        BOOL keep = finder ? (proceed && choice && choice.state == NSControlStateValueOff)
-                           : response == NSAlertSecondButtonReturn;
-        if (keep) [NSUserDefaults.standardUserDefaults setBool:YES forKey:keepEditor];
-        if (!proceed) return;
-        if (offerDefault && !keep) setDefaultText(window, finder);
-        else if (finder) nrr_manage_finder();
+        if (result != NSAlertFirstButtonReturn) return;
+        nrr_request_plain_text(^(BOOL changed, NSError *error) {
+            if (!window.isVisible || window.attachedSheet) return;
+            NSAlert *status = [NSAlert new];
+            status.messageText = changed ? [NSString stringWithFormat:@"%@ is now the default for plain text.", appName()]
+                                         : @"The default app did not change.";
+            if (!changed) status.informativeText = error.localizedDescription ?: @"Try Get Info → Open with → Change All on a .txt file.";
+            [status beginSheetModalForWindow:window completionHandler:nil];
+        });
     }];
 }
 
@@ -133,9 +72,10 @@ static BOOL tryStartupCheck(void) {
     NSURL *plugins = NSBundle.mainBundle.builtInPlugInsURL;
     NSURL *extension = [plugins URLByAppendingPathComponent:@"NotepadRR.appex"];
     BOOL installed = extension && [NSBundle bundleWithURL:extension].executableURL != nil;
-    Setup setup = setupNeeded(installed, nrr_finder_enabled(), nrr_is_default_text(),
-                              [NSUserDefaults.standardUserDefaults boolForKey:keepEditor]);
-    if (setup) showSetup(window, setup);
+    BOOL completed = [NSUserDefaults.standardUserDefaults boolForKey:welcomeCompleted];
+    if (shouldShowWelcome(completed, installed, nrr_finder_enabled())) {
+        nrr_show_welcome(window, !completed, installed);
+    }
     return YES;
 }
 

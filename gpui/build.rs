@@ -6,7 +6,10 @@ fn main() {
     }
     let source = "../mac/Finder/Preferences.m";
     println!("cargo:rerun-if-changed={source}");
+    println!("cargo:rerun-if-changed=../mac/Finder/WelcomePanel.h");
+    println!("cargo:rerun-if-changed=../mac/Finder/WelcomePanel.m");
     cc::Build::new()
+        .file("../mac/Finder/WelcomePanel.m")
         .file(source)
         .flag("-fobjc-arc")
         .flag("-fblocks")
