@@ -123,7 +123,7 @@ pub fn nrr_with_direction<T>(rtl: Option<bool>, shape: impl FnOnce() -> T) -> T 
             manifest.write_text(manifest.read_text().replace('runtime_shaders = ["gpui_platform_apple/runtime_shaders"]','runtime_shaders = []'))
         (dest/'.ready').write_bytes(signature)
     patch.append(f'{name} = {{ path = "{dest}" }}')
-(stage/'config.toml').write_text('[patch.crates-io]\n'+'\n'.join(patch)+'\n')
+(stage / os.environ.get("NRR_PATCH_CONFIG", "config.toml")).write_text('[patch.crates-io]\n'+'\n'.join(patch)+'\n')
 
 if parallel_metal and not marker.exists():
     for name in ['gpui_platform_apple', 'gpui_platform_macos']:

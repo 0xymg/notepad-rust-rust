@@ -72,6 +72,10 @@ pub struct Preferences {
     pub hide_single: bool,
     pub close_buttons: bool,
     pub auto_complete: bool,
+    pub auto_pairs: u8,
+    pub custom_pairs: [[char; 2]; 3],
+    pub auto_reload: bool,
+    pub reload_tail: bool,
     pub completion_min: u8,
     pub list_ext: bool,
     pub list_path: bool,
@@ -123,6 +127,10 @@ impl Default for Preferences {
             hide_single: false,
             close_buttons: true,
             auto_complete: true,
+            auto_pairs: 31,
+            custom_pairs: [['\0'; 2]; 3],
+            auto_reload: false,
+            reload_tail: false,
             completion_min: 3,
             list_ext: true,
             list_path: false,
@@ -162,7 +170,8 @@ impl Preferences {
     }
 
     fn validate(self) -> io::Result<Self> {
-        if (!self.completion_keywords && !self.completion_words)
+        if self.auto_pairs & !63 != 0
+            || (!self.completion_keywords && !self.completion_words)
             || self.recent_limit > 30
             || !matches!(self.result_limit, 100 | 500 | 1000 | 5000)
             || !(1..=9).contains(&self.completion_min)
@@ -435,6 +444,10 @@ mod tests {
             find_stay_open: true,
             find_mono: true,
             completion_min: 9,
+            auto_reload: true,
+            reload_tail: true,
+            auto_pairs: 63,
+            custom_pairs: [['«', '»'], ['「', '」'], ['\0'; 2]],
             completion_keywords: false,
             recent_limit: 30,
             ..Default::default()

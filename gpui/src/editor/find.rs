@@ -7,6 +7,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+mod controls;
+use controls::Field;
+use gpui_kit::component::slider::{SliderEvent, SliderState};
 mod dialog;
 mod extras;
 mod replace;
@@ -42,7 +45,7 @@ enum Scope {
 
 #[derive(Clone, PartialEq, Eq)]
 enum Target {
-    Buffer(EntityId, u64, Option<(u64, bool)>),
+    Buffer(EntityId, u64, Option<(u64, u64)>),
     Paged(EntityId),
     Disk(PathBuf),
 }
@@ -59,6 +62,9 @@ pub(super) struct Panel {
     previous: Option<Box<Panel>>,
     only_found: bool,
     transparency: bool,
+    opacity: Entity<SliderState>,
+    two_buttons: bool,
+    replace_stop: bool,
     always: bool,
     purge: bool,
     bookmark_lines: bool,
@@ -141,7 +147,31 @@ enum Output {
         Option<Vec<usize>>,
     ),
     Results(Vec<Row>, bool, String),
-    Edit(EntityId, u64, Range<usize>, String, usize),
+    Edit(
+        EntityId,
+        u64,
+        Range<usize>,
+        String,
+        usize,
+        Option<Range<usize>>,
+    ),
+}
+
+// Compute the following match off the UI thread, against the new text.
+// An empty match immediately after its own insertion must not loop forever.
+fn after_replace(
+    query: &Query,
+    mut text: String,
+    selection: Range<usize>,
+    output: &str,
+    backward: bool,
+    wrap: bool,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<Range<usize>>, String> {
+    let cursor = selection.start + if backward { 0 } else { output.len() };
+    let empty = selection.is_empty();
+    text.replace_range(selection, output);
+    query.step(&text, cursor..cursor, backward, wrap, empty, cancelled)
 }
 
 fn seed_range(
@@ -243,7 +273,7 @@ impl Pad {
             });
             let filters = cx.new(|cx| InputState::new(w, cx).placeholder("*.*"));
             let folder = cx.new(|cx| InputState::new(w, cx).placeholder("Choose a folder"));
-            let subscriptions = [&needle, &filters, &replacement, &folder]
+            let mut subscriptions: Vec<_> = [&needle, &filters, &replacement, &folder]
                 .into_iter()
                 .map(|field| {
                     cx.subscribe_in(field, w, |pad, _, event: &InputEvent, w, cx| match event {
@@ -267,11 +297,22 @@ impl Pad {
                     })
                 })
                 .collect();
+            let opacity = cx.new(|_| {
+                SliderState::new()
+                    .min(20.)
+                    .max(100.)
+                    .step(5.)
+                    .default_value(70.)
+            });
+            subscriptions.push(cx.subscribe(&opacity, |_, _, _: &SliderEvent, cx| cx.notify()));
             self.find = Some(Panel {
                 tab,
                 previous: None,
                 only_found: true,
                 transparency: false,
+                opacity,
+                two_buttons: false,
+                replace_stop: false,
                 always: false,
                 purge: false,
                 bookmark_lines: false,
@@ -409,6 +450,16 @@ impl Pad {
     }
 
     fn search(&mut self, action: SearchAction, w: &mut Window, cx: &mut Context<Self>) {
+        self.search_directed(action, None, w, cx);
+    }
+
+    fn search_directed(
+        &mut self,
+        action: SearchAction,
+        direction: Option<bool>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self
             .find
             .as_ref()
@@ -426,9 +477,10 @@ impl Pad {
             self.writing_files || (action == SearchAction::ReplaceDisk && self.peer_busy(cx));
         let Some(panel) = &mut self.find else { return };
         let last_empty = panel.last_empty;
-        let backward = panel.backward;
+        let backward = direction.unwrap_or(panel.backward);
         let wrap = panel.wrap;
         let dot_all = panel.dot_all;
+        let replace_stop = panel.replace_stop;
         panel.reset();
         cx.notify();
         let needle = panel.needle.read(cx).value().to_string();
@@ -580,7 +632,7 @@ impl Pad {
                     .file
                     .as_ref()
                     .and_then(Source::page)
-                    .map(|p| (p.index, p.extended));
+                    .map(|p| (p.index, p.extra_pages));
                 if action == SearchAction::ReplaceTabs
                     && (page.is_some() || t.read_only || state.selections().len() != 1)
                 {
@@ -601,6 +653,22 @@ impl Pad {
                     state.text().clone(),
                     range,
                 ));
+            }
+        }
+        Field::Find.remember(&needle);
+        if matches!(
+            action,
+            SearchAction::Replace
+                | SearchAction::ReplaceOne
+                | SearchAction::ReplaceTabs
+                | SearchAction::ReplaceDisk
+        ) {
+            Field::Replace.remember(&replacement);
+        }
+        if scope == Scope::Folder {
+            Field::Filters.remember(&files.filters);
+            if !projects && let Some(path) = folder.to_str() {
+                Field::Directory.remember(path);
             }
         }
         let stop = Arc::new(AtomicBool::new(false));
@@ -715,7 +783,20 @@ impl Pad {
                             && let Some(output) =
                                 query.replacement_at(&text, selected.clone(), &replacement)?
                         {
-                            return Ok(Output::Edit(id, revision, selected, output, 1));
+                            let next = if replace_stop {
+                                None
+                            } else {
+                                after_replace(
+                                    &query,
+                                    text,
+                                    selected.clone(),
+                                    &output,
+                                    backward,
+                                    wrap,
+                                    || check.load(Ordering::Relaxed),
+                                )?
+                            };
+                            return Ok(Output::Edit(id, revision, selected, output, 1, next));
                         }
                         let next = query.step(
                             &text,
@@ -752,7 +833,9 @@ impl Pad {
                             query.replace_cancelled(&text[range.clone()], &replacement, || {
                                 check.load(Ordering::Relaxed)
                             })?;
-                        return Ok::<_, String>(Output::Edit(id, revision, range, output, count));
+                        return Ok::<_, String>(Output::Edit(
+                            id, revision, range, output, count, None,
+                        ));
                     }
                     for hit in query.try_hits(&text, range, result_limit - rows.len(), || {
                         check.load(Ordering::Relaxed)
@@ -792,6 +875,7 @@ impl Pad {
                 panel.job = None;
                 let mut marks_changed = false;
                 let mut captured = None;
+                let mut advanced = false;
                 panel.message = match outcome {
                     Ok(Output::Disk(_) | Output::Tabs(..)) => unreachable!(),
                     Err(e) => e.lines().next_back().unwrap_or("Search failed").into(),
@@ -891,7 +975,7 @@ impl Pad {
                             }
                         }
                     }
-                    Ok(Output::Edit(id, rev, range, output, count)) => {
+                    Ok(Output::Edit(id, rev, range, output, count, next)) => {
                         let t = &pad.tabs[pad.active];
                         if t.editor.entity_id() != id
                             || t.revision != rev
@@ -905,16 +989,34 @@ impl Pad {
                         } else {
                             captured = Some((t.editor.clone(), count > 0));
                             if count > 0 {
+                                let next_empty =
+                                    next.as_ref().filter(|r| r.is_empty()).map(|r| r.start);
                                 let marks = t.marked_rows(cx);
                                 let lines = t.editor.read(cx).text().lines_len();
                                 t.editor.update(cx, |state, cx| {
                                     let start = range.start;
                                     state.set_selected_range(range, cx);
                                     state.replace(output, w, cx);
-                                    if action == SearchAction::ReplaceOne && backward {
+                                    if let Some(range) = next {
+                                        state.set_selected_range(range, cx);
+                                        advanced = true;
+                                    } else if action == SearchAction::ReplaceOne && backward {
                                         state.set_selected_range(start..start, cx);
                                     }
                                 });
+                                if let Some(offset) = next_empty {
+                                    // The Change subscriber increments the revision after this update.
+                                    let needle = panel.needle.entity_id();
+                                    cx.defer_in(w, move |p, _, _| {
+                                        if let Some(panel) = &mut p.find
+                                            && panel.needle.entity_id() == needle
+                                            && let Some(tab) = p.tabs.get(p.active)
+                                            && tab.editor.entity_id() == id
+                                        {
+                                            panel.last_empty = Some((id, tab.revision, offset));
+                                        }
+                                    });
+                                }
                                 if t.editor.read(cx).text().lines_len() == lines {
                                     t.set_marks(&marks, cx);
                                 }
@@ -931,12 +1033,19 @@ impl Pad {
                     pad.reveal_panels();
                 }
                 if let (Some(step), Some((editor, edited))) = (record, captured) {
-                    pad.capture_command(
-                        &editor,
-                        rspad::recovery::macros::Step::Search { search: step },
-                        edited,
-                        cx,
-                    );
+                    let follow = advanced.then(|| SearchStep {
+                        operation: SearchOperation::FindNext,
+                        replacement: String::new(),
+                        ..step.clone()
+                    });
+                    for search in std::iter::once(step).chain(follow) {
+                        pad.capture_command(
+                            &editor,
+                            rspad::recovery::macros::Step::Search { search },
+                            edited,
+                            cx,
+                        );
+                    }
                 }
                 if marks_changed {
                     pad.schedule(cx);
@@ -960,7 +1069,7 @@ impl Pad {
                     && t.file
                         .as_ref()
                         .and_then(Source::page)
-                        .map(|p| (p.index, p.extended))
+                        .map(|p| (p.index, p.extra_pages))
                         == page
             }),
             Target::Disk(path) => {
@@ -1055,6 +1164,22 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{input::Rope, search_seed};
+    #[test]
+    fn replace_advance_respects_direction_wrap_and_zero_width_progress() {
+        use super::{Mode, Query, after_replace};
+        let q = Query::new("x", Mode::Literal, true, false).unwrap();
+        let find =
+            |back, wrap| after_replace(&q, "x x".into(), 0..1, "🦀", back, wrap, || false).unwrap();
+        assert_eq!(find(false, false), Some(5..6));
+        assert_eq!(find(true, false), None);
+        assert_eq!(find(true, true), Some(5..6));
+        let q = Query::new(r"(?=x)", Mode::Regex, true, false).unwrap();
+        assert_eq!(
+            after_replace(&q, "xx".into(), 0..0, "a", false, false, || false).unwrap(),
+            Some(2..2)
+        );
+    }
+
     #[test]
     fn seed_uses_unicode_word_or_single_line_selection() {
         let t = Rope::from("İzmir hello\nword");

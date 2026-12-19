@@ -473,6 +473,10 @@ impl Query {
         let mut previous = 0;
         let mut count = 0;
         let template = self.template(replacement)?;
+        // Bound expansion independently of untouched input. A late match in
+        // a large file should cost the same budget as one at the beginning.
+        let mut expanded = String::new();
+        let mut expansion = 0;
         for cap in checked(self.regex.captures_iter(text), cancelled) {
             let cap = cap?;
             let m = cap.range();
@@ -481,7 +485,13 @@ impl Query {
                 return Err("Over 50,000 matches. Narrow your search.".into());
             }
             out.push_str(&text[previous..m.start]);
-            template.expand(&cap, &mut out)?;
+            expanded.clear();
+            template.expand(&cap, &mut expanded)?;
+            expansion += expanded.len();
+            if expansion > syntax::MAX_OUTPUT {
+                return Err("Replacement expansion exceeds 16 MiB".into());
+            }
+            out.push_str(&expanded);
             previous = m.end;
         }
         out.push_str(&text[previous..]);

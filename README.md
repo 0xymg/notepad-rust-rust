@@ -33,6 +33,14 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.32
+
+- **Find and Replace** remembers recent searches during this run. Swap the search and replacement fields, use separate direction buttons or stop after replacing one match.
+- **Preferences → Auto-Completion** offers three custom character pairs and optional HTML and XML closing tags. Use **⌥⌘↑** and **⌥⌘↓** to browse local function signatures.
+- **View → Move to Other View** opens an independent tab group. Drag tabs between groups, clone a document, resize the divider or choose **Rotate Views** to stack the editors. Hover over a filename to preview it. Hold Control and press Tab to switch by recent use.
+- **Preferences → File Status** can refresh unmodified files in the background. The default is to show a warning and wait for your decision.
+- **Edit Large File** supports up to 128 MiB on disk. Whole-file searches support unbounded expressions up to 64 MiB, and disk replacement accepts files up to 32 MiB. See the [editor guide](docs/guide.md#monitoring-and-large-files) for memory and output limits.
+
 ## What's new in 0.9.29
 
 - **Settings → Style Configurator** lets you change colors and text styles by language or import supported styles from a Notepad++ XML theme.
@@ -106,7 +114,7 @@ Open a Notepad++ session XML file with **File → Load Session…**. If the file
 
 ## Search large folders and clean up text in 0.9.19
 
-**Find in Files** and **Find in Projects** can now search past the old 4 MiB cutoff. For a large UTF-8 log, try a literal like `ERROR` or a bounded expression like `ERROR.{0,80}`. Open a result to jump to the matching page. The search summary reports skipped files. Disk replacement still leaves files over 4 MiB untouched.
+**Find in Files** and **Find in Projects** can now search past the old 4 MiB cutoff. For a large UTF-8 log, try a literal like `ERROR` or a bounded expression like `ERROR.{0,80}`. Open a result to jump to the matching page. The search summary reports skipped files. The current 32 MiB disk replacement limit is per input file.
 
 Use **File → Close Multiple Documents** to keep just your pinned tabs or close unchanged files. Sorting keeps pinned tabs on the left. **Lines → More Sort Options** handles case, line length and decimal commas. **Format** adds proper, sentence and inverted case.
 
@@ -247,7 +255,7 @@ The first build prepares local copies of five pinned GPUI crates under `target/g
 ## Before editing important files
 
 - **Session recovery is on by default.** Unsaved text lives in plain text under `~/Library/Application Support/me.ymg.notepadrr`. Turn it off under **File → Toggle Local Recovery**. Saved macros have their own storage and may contain text you typed.
-- **Large files open read-only.** The viewer loads 64 KiB pages for UTF-8 and BOM-marked UTF-16 files of 10 MiB or more or with lines reaching 256 KiB. Editing requires at most 32 MiB on disk and 48 MiB of decoded UTF-8 text. Use **⌘[** and **⌘]** to move between pages, or **Find → Find All in All Pages** to search the file.
+- **Large files open read-only.** The viewer loads 64 KiB pages for UTF-8 and BOM-marked UTF-16 files of 10 MiB or more or with lines reaching 256 KiB. Editing requires at most 128 MiB on disk and 192 MiB of decoded UTF-8 text. Use **⌘[** and **⌘]** to move between pages, or **Find → Find All in All Pages** to search the file.
 - **Save checks for external changes.** If the file changed on disk, save your work to a new path before reloading.
 
 ## Inside the project

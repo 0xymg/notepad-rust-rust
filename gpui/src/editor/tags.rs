@@ -212,6 +212,37 @@ fn raw_close(s: &str, name: &str) -> Option<usize> {
     })
 }
 
+/// Return the tag completed by typing the last '>' in a bounded window.
+/// Reuse the matching scanner's declaration and raw-text exclusions.
+pub(super) fn completed_tag(text: &str, html: bool) -> Option<&str> {
+    let mut pos = 0;
+    while let Some(delta) = text[pos..].find('<') {
+        let at = pos + delta;
+        if matches!(text.as_bytes().get(at + 1), Some(b'!' | b'?' | b'%')) {
+            pos = at + declaration(&text[at..]);
+            continue;
+        }
+        let tag = match parse(text, at, html, |_| {}) {
+            Ok(tag) => tag,
+            Err(next) => {
+                pos = next;
+                continue;
+            }
+        };
+        pos = tag.end;
+        if tag.standalone || tag.closing {
+            continue;
+        }
+        if pos == text.len() {
+            return (tag.name.len() <= 256).then_some(tag.name);
+        }
+        if html && raw_text(tag.name) {
+            pos += raw_close(&text[pos..], tag.name)?;
+        }
+    }
+    None
+}
+
 /// Match only a tag touching the caret, never an arbitrary enclosing pair.
 pub(super) fn matching(
     text: &str,

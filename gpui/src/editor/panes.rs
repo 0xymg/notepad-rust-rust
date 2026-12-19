@@ -1,5 +1,8 @@
 use super::*;
-use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffState};
+use gpui_kit::component::{
+    diff::{Diff, DiffFile, DiffMode, DiffState},
+    h_resizable, resizable_panel, v_resizable,
+};
 use input::RopeExt;
 use rspad::recovery::Layout;
 use similar::TextDiff;
@@ -12,6 +15,7 @@ const MAX_LINES: usize = 50_000;
 // viewport state changes places when the user enters the other pane.
 struct CloneView {
     source: EntityId,
+    live: Entity<EditorState>,
     mirror: Entity<EditorState>,
     active_side: usize,
     _focus: Subscription,
@@ -20,60 +24,129 @@ struct CloneView {
     smart: smart::Layers,
 }
 
+use groups::Groups;
+mod groups;
+
 #[derive(Default)]
 pub(super) struct Panes {
-    cloned: Option<CloneView>,
-    pair: Option<[EntityId; 2]>,
+    clones: Vec<CloneView>,
+    groups: Option<Groups<EntityId>>,
     pub review: Option<Entity<DiffState>>,
     pending: Option<Task<()>>,
 }
 
+impl CloneView {
+    // When just one side of a clone is visible the live editor must occupy it.
+    // Swap only the two viewports. The live document, undo manager, bookmarks
+    // and subscription identities never move between buffers.
+    fn show_live(&mut self, side: usize, cx: &mut App) {
+        if self.active_side == side {
+            return;
+        }
+        let position = |state: &EditorState| {
+            (
+                state.selections(),
+                state.scroll_y_f64(),
+                state.scroll_offset(),
+            )
+        };
+        let (a, ay, axy) = position(self.live.read(cx));
+        let (b, by, bxy) = position(self.mirror.read(cx));
+        self.active_side = side;
+        self.mirror.update(cx, |state, cx| {
+            state.set_selections(a, cx);
+            state.set_scroll_offset(axy, cx);
+            state.set_scroll_y_f64(ay, cx);
+        });
+        self.live.update(cx, |state, cx| {
+            state.set_selections(b, cx);
+            state.set_scroll_offset(bxy, cx);
+            state.set_scroll_y_f64(by, cx);
+        });
+    }
+}
 impl Panes {
-    pub fn select(&mut self, old: EntityId, next: EntityId) {
+    pub fn select(&mut self, _old: EntityId, next: EntityId) {
         self.review = None;
         self.pending = None;
-        if self.cloned.as_ref().is_some_and(|v| v.source != next) {
-            self.cloned = None;
-        }
-        if let Some(pair) = &mut self.pair
-            && !pair.contains(&next)
-        {
-            let slot = usize::from(pair[1] == old);
-            pair[slot] = next;
+        if let Some(groups) = &mut self.groups {
+            groups.select(next);
         }
     }
 
+    pub(super) fn sync_viewports(&mut self, cx: &mut App) {
+        let Some(g) = &self.groups else { return };
+        let pair = g.pair();
+        for clone in &mut self.clones {
+            if pair[g.focus] == clone.source {
+                clone.show_live(g.focus, cx);
+            } else if pair[1 - g.focus] == clone.source {
+                clone.show_live(1 - g.focus, cx);
+            }
+        }
+    }
+
+    fn displayed_clone(&self) -> Option<&CloneView> {
+        let [a, b] = self.groups.as_ref()?.pair();
+        if a != b {
+            return None;
+        }
+        self.clones.iter().find(|c| c.source == a)
+    }
     pub(super) fn mirror_smart(&self) -> Option<&smart::Layers> {
-        self.cloned.as_ref().map(|v| &v.smart)
+        self.displayed_clone().map(|v| &v.smart)
     }
-
     pub(super) fn mirror(&self) -> Option<&Entity<EditorState>> {
-        self.cloned.as_ref().map(|v| &v.mirror)
+        self.displayed_clone().map(|v| &v.mirror)
+    }
+    pub(super) fn mirror_for(&self, id: EntityId) -> Option<&Entity<EditorState>> {
+        self.clones
+            .iter()
+            .find(|v| v.source == id)
+            .map(|v| &v.mirror)
+    }
+    pub(super) fn mirrors(&self) -> impl Iterator<Item = &Entity<EditorState>> {
+        self.clones.iter().map(|v| &v.mirror)
+    }
+    pub(super) fn is_cloned(&self, id: EntityId) -> bool {
+        self.mirror_for(id).is_some()
     }
 
     pub fn end_clone(&mut self) {
-        self.cloned = None;
+        if let Some(g) = &self.groups {
+            self.end_clone_for(g.pair()[g.focus]);
+        }
+    }
+    pub(super) fn end_clone_for(&mut self, id: EntityId) {
+        if let Some(i) = self.clones.iter().position(|v| v.source == id) {
+            let removed = 1 - self.clones.swap_remove(i).active_side;
+            self.remove_from(id, Some(removed));
+        }
     }
     pub fn comparing(&self) -> bool {
         self.pending.is_some() || self.review.is_some()
     }
 
     pub fn split(&self) -> bool {
-        self.pair.is_some() || self.cloned.is_some()
+        self.groups.is_some()
+    }
+
+    fn remove_from(&mut self, id: EntityId, from: Option<usize>) -> Option<EntityId> {
+        let g = self.groups.as_mut()?;
+        if let Err(survivor) = g.remove(id, from) {
+            self.groups = None;
+            self.clones.clear();
+            survivor
+        } else {
+            Some(g.pair()[g.focus])
+        }
     }
 
     pub fn remove(&mut self, id: EntityId) -> Option<EntityId> {
         self.review = None;
         self.pending = None;
-        if self.cloned.as_ref().is_some_and(|v| v.source == id) {
-            self.cloned = None;
-        }
-        let [left, right] = self.pair?;
-        if left != id && right != id {
-            return None;
-        }
-        self.pair = None;
-        Some(if left == id { right } else { left })
+        self.clones.retain(|v| v.source != id);
+        self.remove_from(id, None)
     }
 }
 
@@ -116,8 +189,201 @@ fn split_pair<T: Copy + Eq>(
 }
 
 impl Pad {
+    fn open_groups(&mut self, pair: [EntityId; 2], focus: usize) {
+        self.panes = Panes {
+            groups: Some(Groups::new(
+                self.tabs.iter().map(|t| t.editor.entity_id()),
+                pair,
+                focus,
+                |id| {
+                    self.tabs
+                        .iter()
+                        .any(|t| t.editor.entity_id() == id && t.session_view == Some(1))
+                },
+                false,
+            )),
+            ..Panes::default()
+        };
+    }
+
+    pub(super) fn restore_groups(&mut self, right: &[EntityId], stacked: bool) {
+        let Some(g) = self.panes.groups.as_mut() else {
+            return;
+        };
+        if right.is_empty() {
+            g.stacked = stacked;
+        } else {
+            *g = Groups::new(
+                self.tabs.iter().map(|t| t.editor.entity_id()),
+                g.pair(),
+                g.focus,
+                |id| right.contains(&id),
+                stacked,
+            );
+        }
+    }
+
+    pub(super) fn restore_clones(
+        &mut self,
+        ids: &[EntityId],
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panes.groups.is_none() {
+            return;
+        }
+        for &id in ids {
+            if self.panes.is_cloned(id) {
+                continue;
+            }
+            if let Some(i) = self.tabs.iter().position(|t| t.editor.entity_id() == id) {
+                let side = usize::from(self.tab_in_view(i, 1));
+                if let Some(view) = self.make_clone(i, side, w, cx) {
+                    self.panes.clones.push(view);
+                    if let Some(g) = &mut self.panes.groups {
+                        g.restore_peer(id);
+                    }
+                }
+            }
+        }
+        self.panes.sync_viewports(cx);
+    }
+
+    pub(super) fn stacked_views(&self) -> bool {
+        self.panes.groups.as_ref().is_some_and(|g| g.stacked)
+    }
+
+    pub(super) fn rotate_views(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() || self.panes.comparing() {
+            return;
+        }
+        if !self.panes.split() {
+            self.split(w, cx);
+        }
+        if let Some(g) = &mut self.panes.groups {
+            g.stacked = !g.stacked;
+            self.reset_scroll_link();
+            self.schedule(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn tab_in_view(&self, i: usize, side: usize) -> bool {
+        self.tabs.get(i).is_some_and(|tab| {
+            self.panes.groups.as_ref().map_or(side == 0, |g| {
+                side < 2 && g.has(tab.editor.entity_id(), side)
+            })
+        })
+    }
+
+    pub(super) fn select_in_view(
+        &mut self,
+        i: usize,
+        side: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.tab_in_view(i, side) {
+            return;
+        }
+        if let Some(g) = &mut self.panes.groups {
+            g.show(self.tabs[i].editor.entity_id(), side);
+        }
+        self.reset_scroll_link();
+        self.select(i, w, cx);
+    }
+
+    pub(super) fn new_in_view(&mut self, side: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(g) = &mut self.panes.groups {
+            g.focus = side.min(1);
+        }
+        self.insert(None, String::new(), w, cx);
+    }
+
+    pub(super) fn drop_in_view(
+        &mut self,
+        id: EntityId,
+        side: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if side > 1 || !self.panes.split() || self.panes.comparing() {
+            return;
+        }
+        if let Some(i) = self.tabs.iter().position(|t| t.editor.entity_id() == id) {
+            if !self.tab_in_view(i, side)
+                && let Some(g) = &mut self.panes.groups
+            {
+                g.show(id, side);
+                self.panes.remove_from(id, Some(1 - side));
+            }
+            if self.panes.split() {
+                self.select_in_view(i, side, w, cx);
+            } else {
+                self.select(i, w, cx);
+            }
+        } else if let Some(pair) = self.pane_indices() {
+            // Transfer from a second window is deferred. Focus the destination
+            // now so the new editor joins that group when it arrives.
+            self.select_in_view(pair[side], side, w, cx);
+        }
+    }
+
+    pub(super) fn move_to_other_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.panes.comparing() || self.tabs.is_empty() {
+            return;
+        }
+        if self.panes.split() {
+            let id = self.tabs[self.active].editor.entity_id();
+            if self.panes.is_cloned(id) {
+                let other = 1 - self.active_side();
+                self.select_in_view(self.active, other, w, cx);
+                self.panes.end_clone_for(id);
+                self.select(self.active, w, cx);
+            } else {
+                self.drop_in_view(id, 1 - self.active_side(), w, cx);
+            }
+        } else if self.tabs.len() >= 2 {
+            let keep = self.active.checked_sub(1).unwrap_or(1);
+            let pair = [keep, self.active].map(|i| self.tabs[i].editor.entity_id());
+            self.open_groups(pair, 1);
+            self.select(self.active, w, cx);
+        } else {
+            self.status =
+                i18n::labels(self.settings.prefs.turkish)("Open two tabs to move a document")
+                    .into();
+            cx.notify();
+        }
+    }
+
+    // Closing one viewport never prompts for unsaved changes while the
+    // other still references the document. Batch close removes both.
+    pub(super) fn close_clone(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.panes.comparing() {
+            return false;
+        }
+        let Some(tab) = self.tabs.get(self.active) else {
+            return false;
+        };
+        let id = tab.editor.entity_id();
+        let Some(i) = self.panes.clones.iter().position(|v| v.source == id) else {
+            return false;
+        };
+        let side = self.active_side();
+        let mut clone = self.panes.clones.swap_remove(i);
+        clone.show_live(1 - side, cx);
+        let keep = self.panes.remove_from(id, Some(side));
+        let next = self
+            .tabs
+            .iter()
+            .position(|t| Some(t.editor.entity_id()) == keep)
+            .unwrap_or(self.active);
+        self.select(next, w, cx);
+        true
+    }
+
     pub(super) fn saved_layout(&self, cx: &App) -> Option<Layout> {
-        if let Some(view) = &self.panes.cloned {
+        if let Some(view) = self.panes.displayed_clone() {
             let mirror = view.mirror.read(cx);
             let pos = mirror.cursor_position();
             Some(Layout::Clone {
@@ -143,7 +409,10 @@ impl Pad {
         };
         match layout {
             Layout::Split { left, right } => {
-                self.panes.pair = split_pair(left, right, active.editor.entity_id(), restored);
+                let id = active.editor.entity_id();
+                if let Some(pair) = split_pair(left, right, id, restored) {
+                    self.open_groups(pair, usize::from(pair[1] == id));
+                }
             }
             Layout::Clone {
                 active_right,
@@ -154,7 +423,10 @@ impl Pad {
                     return;
                 }
                 self.clone_view(w, cx);
-                if let Some(view) = &mut self.panes.cloned {
+                if let Some(g) = &mut self.panes.groups {
+                    g.focus = usize::from(active_right);
+                }
+                if let Some(view) = self.panes.clones.last_mut() {
                     view.active_side = usize::from(active_right);
                     view.mirror.update(cx, |mirror, cx| {
                         // Setting the cursor with focus would swap the two panes.
@@ -183,12 +455,8 @@ impl Pad {
         tab.rtl = rtl;
         tab.editor
             .update(cx, |state, cx| state.nrr_set_direction(rtl, cx));
-        if let Some(clone) = &self.panes.cloned
-            && clone.source == tab.editor.entity_id()
-        {
-            clone
-                .mirror
-                .update(cx, |state, cx| state.nrr_set_direction(rtl, cx));
+        if let Some(mirror) = self.panes.mirror_for(tab.editor.entity_id()) {
+            mirror.update(cx, |state, cx| state.nrr_set_direction(rtl, cx));
         }
         self.frame.dirty = true;
         self.schedule(cx);
@@ -196,17 +464,43 @@ impl Pad {
     }
 
     pub(super) fn clone_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.panes.cloned.is_some() {
-            self.split(w, cx);
-            return;
-        }
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
-        if tab.file.as_ref().and_then(Source::page).is_some() {
-            self.status = "Clone View requires an editable document".into();
-            cx.notify();
-            return;
+        let source = tab.editor.entity_id();
+        let side = self.active_side();
+        let existing = self.panes.is_cloned(source);
+        if !existing {
+            let Some(view) = self.make_clone(self.active, side, w, cx) else {
+                self.status = i18n::labels(self.settings.prefs.turkish)(
+                    "Clone View requires an editable document",
+                )
+                .into();
+                cx.notify();
+                return;
+            };
+            if !self.panes.split() {
+                self.open_groups([source; 2], side);
+            }
+            self.panes.clones.push(view);
+        }
+        if let Some(g) = &mut self.panes.groups {
+            g.show(source, 1 - side);
+            g.show(source, side);
+        }
+        self.select_in_view(self.active, if existing { 1 - side } else { side }, w, cx);
+    }
+
+    fn make_clone(
+        &self,
+        index: usize,
+        active_side: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<CloneView> {
+        let tab = self.tabs.get(index)?;
+        if tab.file.as_ref().and_then(Source::page).is_some() || tab.monitor.is_some() {
+            return None;
         }
         let source = tab.editor.entity_id();
         let state = tab.editor.read(cx);
@@ -238,8 +532,7 @@ impl Pad {
                 && editor.focus_handle(cx).is_focused(w)
                 && pad
                     .panes
-                    .cloned
-                    .as_ref()
+                    .displayed_clone()
                     .is_some_and(|v| v.mirror == *editor)
             {
                 pad.focus_other(w, cx);
@@ -250,23 +543,20 @@ impl Pad {
         });
         let highlights = mirror.update(cx, find::Highlights::new);
         let smart = mirror.update(cx, smart::Layers::new);
-        self.panes = Panes {
-            cloned: Some(CloneView {
-                source,
-                mirror,
-                active_side: 0,
-                _focus: focus,
-                marks,
-                highlights,
-                smart,
-            }),
-            ..Panes::default()
-        };
-        self.select(self.active, w, cx);
+        Some(CloneView {
+            source,
+            live: tab.editor.clone(),
+            mirror,
+            active_side,
+            _focus: focus,
+            marks,
+            highlights,
+            smart,
+        })
     }
 
     pub(super) fn sync_clone(&self, cx: &mut App) {
-        let Some(view) = &self.panes.cloned else {
+        let Some(view) = self.panes.displayed_clone() else {
             return;
         };
         let tab = &self.tabs[self.active];
@@ -305,19 +595,13 @@ impl Pad {
         {
             tab.highlights.clear_for_buffer_replacement(cx);
         }
-        if let Some(view) = &self.panes.cloned
-            && view.source == id
-        {
-            view.mirror
-                .update(cx, |mirror, cx| mirror.nrr_mirror(event, w, cx));
+        if let Some(mirror) = self.panes.mirror_for(id) {
+            mirror.update(cx, |mirror, cx| mirror.nrr_mirror(event, w, cx));
         }
     }
 
     pub(super) fn pane_indices(&self) -> Option<[usize; 2]> {
-        if self.panes.cloned.is_some() {
-            return Some([self.active; 2]);
-        }
-        let [left, right] = self.panes.pair?;
+        let [left, right] = self.panes.groups.as_ref()?.pair();
         let locate = |id| self.tabs.iter().position(|t| t.editor.entity_id() == id);
         Some([locate(left)?, locate(right)?])
     }
@@ -326,6 +610,9 @@ impl Pad {
         if self.panes.split() {
             self.panes = Panes::default();
             self.select(self.active, w, cx);
+            return;
+        }
+        if self.tabs.is_empty() {
             return;
         }
         if self.tabs.len() == 1 {
@@ -337,52 +624,21 @@ impl Pad {
         } else {
             [other, self.active]
         };
-        self.panes.pair = Some(pair.map(|i| self.tabs[i].editor.entity_id()));
+        self.open_groups(
+            pair.map(|i| self.tabs[i].editor.entity_id()),
+            usize::from(pair[1] == self.active),
+        );
         self.select(self.active, w, cx);
     }
 
     pub(super) fn active_side(&self) -> usize {
-        self.panes
-            .cloned
-            .as_ref()
-            .map(|view| view.active_side)
-            .unwrap_or_else(|| {
-                usize::from(
-                    self.pane_indices()
-                        .is_some_and(|pair| pair[1] == self.active),
-                )
-            })
+        self.panes.groups.as_ref().map_or(0, |g| g.focus)
     }
 
     pub(super) fn focus_other(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.reset_scroll_link();
-        if let Some(view) = &mut self.panes.cloned {
-            let editor = &self.tabs[self.active].editor;
-            let position = |state: &EditorState| {
-                (
-                    state.selections(),
-                    state.scroll_y_f64(),
-                    state.scroll_offset(),
-                )
-            };
-            let (a, ay, axy) = position(editor.read(cx));
-            let (b, by, bxy) = position(view.mirror.read(cx));
-            view.active_side = 1 - view.active_side;
-            view.mirror.update(cx, |state, cx| {
-                state.set_selections(a, cx);
-                state.set_scroll_offset(axy, cx);
-                state.set_scroll_y_f64(ay, cx);
-            });
-            editor.update(cx, |state, cx| {
-                state.set_selections(b, cx);
-                state.set_scroll_offset(bxy, cx);
-                state.set_scroll_y_f64(by, cx);
-            });
-            editor.focus_handle(cx).focus(w, cx);
-            self.schedule(cx);
-            cx.notify();
-        } else if let Some([a, b]) = self.pane_indices() {
-            self.select(if self.active == a { b } else { a }, w, cx);
+        if let Some(pair) = self.pane_indices() {
+            let side = 1 - self.active_side();
+            self.select_in_view(pair[side], side, w, cx);
         }
     }
 
@@ -402,7 +658,21 @@ impl Pad {
             cx.notify();
             return;
         }
-        self.panes.end_clone();
+        if self.panes.displayed_clone().is_some() {
+            // A second document may only belong to the focused group. Keep
+            // both clone tabs and replace the visible one on that side.
+            let active = self.active;
+            let focus = self.active_side();
+            for side in [1 - focus, focus] {
+                if let Some(i) =
+                    (0..self.tabs.len()).find(|&i| i != active && self.tab_in_view(i, side))
+                {
+                    self.select_in_view(i, side, w, cx);
+                    self.select_in_view(active, 1 - side, w, cx);
+                    break;
+                }
+            }
+        }
         if !self.panes.split() {
             self.split(w, cx);
         }
@@ -465,11 +735,15 @@ impl Pad {
         &self,
         line: u32,
         soft: u32,
-        muted: u32,
+        _muted: u32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let inactive = |side: usize| self.panes.cloned.as_ref().filter(|v| v.active_side != side);
-        let editor = |i: usize, side: usize| {
+        let inactive = |side: usize| {
+            self.panes
+                .displayed_clone()
+                .filter(|v| v.active_side != side)
+        };
+        let editor = |i: usize, side: usize, cx: &App| {
             let tab = &self.tabs[i];
             let editor = Editor::new(inactive(side).map_or(&tab.editor, |v| &v.mirror));
             self.settings
@@ -492,7 +766,7 @@ impl Pad {
                 .flex_1()
         };
         let Some(pair) = self.pane_indices() else {
-            return editor(self.active, 0).into_any_element();
+            return editor(self.active, 0, cx).into_any_element();
         };
         if let Some(state) = &self.panes.review {
             let split = state.read(cx).mode() == DiffMode::Split;
@@ -569,56 +843,25 @@ impl Pad {
                 )
                 .into_any_element();
         }
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
+        let group = if self.stacked_views() {
+            v_resizable("editor-rows")
+        } else {
+            h_resizable("editor-columns")
+        };
+        group
             .children(pair.into_iter().enumerate().map(|(side, i)| {
-                let tab = &self.tabs[i];
-                let title = format!(
-                    "{}{}{}",
-                    if tab.dirty() { "●  " } else { "" },
-                    tab.title,
-                    if tab.file.as_ref().and_then(Source::page).is_some() {
-                        "  ·  Read only"
-                    } else if self.panes.cloned.is_some() {
-                        "  ·  Clone"
-                    } else {
-                        ""
-                    }
-                );
-                let mut pane = div()
-                    .id(("pane", side))
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden();
-                if side == 1 {
-                    pane = pane.border_l_1().border_color(rgb(line));
-                }
-                let other = inactive(side).is_some();
-                let mut label = div()
-                    .id(("pane-title", side))
-                    .flex()
-                    .items_center()
-                    .h(px(27.))
-                    .px_3()
-                    .border_b_1()
-                    .border_color(rgb(line))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |p, _, w, cx| {
-                        if other {
-                            p.focus_other(w, cx)
-                        } else {
-                            p.select(i, w, cx)
-                        }
-                    }));
-                if i != self.active || other {
-                    label = label.text_color(rgb(muted)).bg(rgb(soft));
-                }
-                pane.child(label.child(div().truncate().child(title)))
-                    .child(editor(i, side))
+                resizable_panel().child(
+                    div()
+                        .id(("pane", side))
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(self.view_strip(side, cx))
+                        .child(editor(i, side, cx)),
+                )
             }))
             .into_any_element()
     }

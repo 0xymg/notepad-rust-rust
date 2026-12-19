@@ -14,9 +14,23 @@ esac
 metal_bin=$(xcrun metal --version | sed -n 's/^InstalledDir: //p')
 export RSPAD_METAL="$metal_bin/metal"
 [[ -x "$RSPAD_METAL" ]] || { echo "Install the Metal toolchain." >&2; exit 1; }
-python3 scripts/gpui-compat.py
-python3 scripts/gpui-highlighter.py
-python3 scripts/gpui-views.py
+# Multiple cargo jobs can prepare the same workspace at once. Stage once
+# under a lock and publish only a complete patch table to cargo.
+python3 - <<'PY'
+import fcntl
+import os
+from pathlib import Path
+import runpy
+
+stage = Path("target/gpui-compat")
+stage.mkdir(parents=True, exist_ok=True)
+with (stage / ".prepare.lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    os.environ["NRR_PATCH_CONFIG"] = "config.toml.new"
+    for script in ("gpui-compat", "gpui-highlighter", "gpui-views"):
+        runpy.run_path(f"scripts/{script}.py")
+    (stage / "config.toml.new").replace(stage / "config.toml")
+PY
 task=${1:-build}
 if (($#)); then shift; fi
 # cargo-clippy launches cargo again and only forwards options after the subcommand.

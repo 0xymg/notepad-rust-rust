@@ -45,6 +45,22 @@ pub struct Record<T> {
     pub draft: Option<T>,
 }
 
+/// Indices follow the same tab order as Layout. A shared document has a
+/// single record even when it appears in both tab groups.
+#[derive(Serialize, Deserialize, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TabGroups {
+    pub right: Vec<usize>,
+    pub shared: Vec<usize>,
+    pub stacked: bool,
+}
+
+impl TabGroups {
+    pub fn is_empty(&self) -> bool {
+        !self.stacked && self.right.is_empty() && self.shared.is_empty()
+    }
+}
+
 /// Pane references are positions in the original window's saved tab list.
 /// A clone only needs its other viewport. Both sides share one draft.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
@@ -76,6 +92,8 @@ pub struct Session<T> {
     pub active: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<Layout>,
+    #[serde(default, skip_serializing_if = "TabGroups::is_empty")]
+    pub groups: TabGroups,
     pub tabs: Vec<Record<T>>,
 }
 
@@ -211,6 +229,7 @@ impl Store {
                 folders: state.folders,
                 active: state.active,
                 layout: state.layout,
+                groups: state.groups,
                 tabs: state
                     .tabs
                     .into_iter()
@@ -290,6 +309,7 @@ mod tests {
             folders: vec![],
             active: 1,
             layout: None,
+            groups: Default::default(),
             tabs: vec![
                 Record {
                     file: None,

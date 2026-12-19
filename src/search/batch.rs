@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::document::{PAGED_THRESHOLD, Source};
 
-const MAX_REPLACE_FILE: u64 = 4 * 1024 * 1024;
+const MAX_REPLACE_FILE: u64 = 32 * 1024 * 1024;
 const MAX_ENTRIES: usize = 50_000;
 pub(super) const DEFAULT_ROWS: usize = 500;
 const MAX_ROWS: usize = 5000;
@@ -34,8 +34,8 @@ impl ScanSkips {
         for (n, reason) in [
             (self.unreadable, "unreadable or changed"),
             (self.unsupported, "binary or unsupported encoding"),
-            (self.oversized, "over 4 MiB"),
-            (self.unbounded, "need a bounded pattern"),
+            (self.oversized, "over 32 MiB"),
+            (self.unbounded, "over 64 MiB and need a bounded pattern"),
             (
                 self.paged_failed,
                 "unreadable or invalid text in large files",
@@ -226,20 +226,21 @@ impl FileScope {
         let limited = self.visit(&cancelled, &mut skipped, |path, meta, skipped| {
             let stamp = files::version(&meta);
             if meta.len() >= PAGED_THRESHOLD {
-                let Some(width) = *width.get_or_insert_with(|| query.paged_width()) else {
-                    skipped.unbounded += 1;
-                    return Ok(false);
-                };
-                let hits = Source::open_editor(&path).and_then(|(source, _)| {
-                    if source.stamp() != stamp {
-                        return Err("File changed".into());
-                    }
-                    query.scan_pages(&source, limit - rows.len(), width, true, &cancelled)
-                });
+                let width = *width.get_or_insert_with(|| query.paged_width());
+                let hits = Source::open_editor(&path)
+                    .map_err(paged::ScanError::File)
+                    .and_then(|(source, _)| {
+                        if source.stamp() != stamp {
+                            return Err("File changed".into());
+                        }
+                        query.scan_pages(&source, limit - rows.len(), width, true, &cancelled)
+                    });
                 match hits {
                     Ok(hits) => rows.extend(hits.into_iter().map(|hit| (path.clone(), hit))),
                     Err(_) if cancelled() => return Err("Cancelled".into()),
-                    Err(_) => skipped.paged_failed += 1,
+                    Err(paged::ScanError::NeedsStream) => skipped.unbounded += 1,
+                    Err(paged::ScanError::Pattern(e)) => return Err(e.into()),
+                    Err(paged::ScanError::File(_)) => skipped.paged_failed += 1,
                 }
                 return Ok(rows.len() == limit);
             }
@@ -460,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn searches_beyond_four_mib_without_expanding_disk_writes() {
+    fn replacement_beyond_four_mib_skips_binary_and_oversized_files() {
         let d = tempdir().unwrap();
         let path = d.path().join("medium.txt");
         let body = format!("{}x1", "abc\n".repeat(1_048_576));
@@ -475,11 +476,54 @@ mod tests {
         let plan = query()
             .plan_replacement(&scope, "edited", &[], || false)
             .unwrap();
-        assert_eq!(plan.paths().len(), 0);
-        assert_eq!(plan.scan_skips.oversized, 1);
+        assert_eq!(plan.paths().len(), 1);
+        assert_eq!(plan.scan_skips.oversized, 0);
         assert_eq!(plan.scan_skips.unsupported, 1);
-        assert!(plan.scan_skips.summary().contains("over 4 MiB"));
-        assert_eq!(fs::read_to_string(path).unwrap(), body);
+        assert_eq!(fs::read_to_string(&path).unwrap(), body);
+        plan.apply().unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            body.replace("x1", "edited")
+        );
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(MAX_REPLACE_FILE + 1)
+            .unwrap();
+        let skipped = query()
+            .plan_replacement(&scope, "edited", &[], || false)
+            .unwrap();
+        assert_eq!(skipped.scan_skips.oversized, 1);
+        assert!(skipped.scan_skips.summary().contains("over 32 MiB"));
+    }
+
+    #[test]
+    fn late_replacement_preserves_bom_and_newlines_and_honors_stamps() {
+        let d = tempdir().unwrap();
+        let path = d.path().join("late.txt");
+        let mut bytes = vec![b'.'; 17 * 1024 * 1024];
+        bytes[..3].copy_from_slice(b"\xef\xbb\xbf");
+        bytes.extend_from_slice("🦀\rx1\r\n".as_bytes());
+        fs::write(&path, &bytes).unwrap();
+        let scope = scope(d.path());
+        let plan = || {
+            query()
+                .plan_replacement(&scope, "y$1", &[], || false)
+                .unwrap()
+        };
+        let protected = query()
+            .plan_replacement(&scope, "y$1", std::slice::from_ref(&path), || false)
+            .unwrap();
+        assert_eq!(protected.skipped, 1);
+        assert_eq!(protected.matches(), 0);
+        let stale = plan();
+        fs::write(&path, b"external").unwrap();
+        assert!(stale.apply().is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"external");
+        fs::write(&path, &bytes).unwrap();
+        plan().apply().unwrap();
+        let at = bytes.len() - 4;
+        bytes[at] = b'y';
+        assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 
     #[test]
@@ -502,8 +546,10 @@ mod tests {
         }
         let unbounded = Query::new("x.*", Mode::Regex, true, false).unwrap();
         let partial = unbounded.search_in(&scope, || false).unwrap();
-        assert!(partial.rows.is_empty());
-        assert_eq!(partial.skipped.unbounded, 1);
+        assert_eq!(partial.rows.len(), 2);
+        assert_eq!(partial.skipped.unbounded, 0);
+        let first = source.read_match(&partial.rows[0].1).unwrap();
+        assert_eq!(&first.text[first.range], "x1 x2");
         let checks = std::cell::Cell::new(0);
         let cancelled = query().search_in(&scope, || {
             checks.set(checks.get() + 1);
@@ -518,30 +564,30 @@ mod tests {
         let small = d.path().join("small.txt");
         let large = d.path().join("large.txt");
         fs::write(&small, "🦀 key=abc abc\r\n").unwrap();
-        fs::write(&large, "x".repeat(PAGED_THRESHOLD as usize)).unwrap();
-        let query = Query::new(r"(?<=key=)(\w+) \1", Mode::Regex, true, false).unwrap();
+        let body = format!("🦀 key=abc abc\r\n{}", "x".repeat(PAGED_THRESHOLD as usize));
+        fs::write(&large, &body).unwrap();
+        let query = Query::new(r"\A🦀 key=(\w+) \1", Mode::Regex, true, false).unwrap();
         let scope = scope(d.path());
         let results = query.search_in(&scope, || false).unwrap();
-        assert_eq!(results.rows.len(), 1);
-        assert_eq!(results.rows[0].0, small);
-        assert_eq!(results.rows[0].1.range, 9..16);
-        assert_eq!(results.skipped.unbounded, 1);
+        assert_eq!(results.rows.len(), 2);
+        assert_eq!(results.skipped.summary(), "");
         let source = Source::open_editor(&large).unwrap().0;
-        assert!(
-            query
-                .paged(&source, 10, || false)
-                .unwrap_err()
-                .contains("Lookaround")
-        );
+        let found = query.paged(&source, 10, || false).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].range, 0..16);
 
         let plan = query
-            .plan_replacement(&scope, "[$1]", &[], || false)
+            .plan_replacement(&scope, "🦀 key=[$1]", &[], || false)
             .unwrap();
-        assert_eq!(plan.matches(), 1);
-        assert_eq!(plan.scan_skips.oversized, 1);
+        assert_eq!(plan.matches(), 2);
+        assert_eq!(plan.scan_skips.oversized, 0);
         assert_eq!(fs::read_to_string(&small).unwrap(), "🦀 key=abc abc\r\n");
         plan.apply().unwrap();
         assert_eq!(fs::read_to_string(&small).unwrap(), "🦀 key=[abc]\r\n");
+        assert_eq!(
+            fs::read_to_string(&large).unwrap(),
+            body.replace("abc abc", "[abc]")
+        );
     }
 
     #[test]

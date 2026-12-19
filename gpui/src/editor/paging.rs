@@ -25,7 +25,10 @@ impl Pad {
             return;
         }
         if source.page().unwrap().size > rspad::document::LARGE_EDIT_LIMIT {
-            self.status = "Editable mode is limited to 32 MiB on disk".into();
+            self.status = format!(
+                "Editable mode is limited to {} MiB on disk",
+                rspad::document::LARGE_EDIT_LIMIT / 1048576
+            );
             cx.notify();
             return;
         }
@@ -118,7 +121,7 @@ impl Pad {
             && !direct
             && tab.monitor.is_none()
             && index == page.index
-            && !page.extended)
+            && page.extra_pages == 0)
             || tab.reading
             || tab.saving
         {

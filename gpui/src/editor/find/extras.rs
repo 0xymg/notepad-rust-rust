@@ -204,7 +204,7 @@ impl Pad {
             .file
             .as_ref()
             .and_then(Source::page)
-            .map(|p| (p.index, p.extended));
+            .map(|p| (p.index, p.extra_pages));
         cx.notify();
         let task = cx.background_spawn(async move {
             let text = text.to_string();
@@ -245,7 +245,7 @@ impl Pad {
                         .file
                         .as_ref()
                         .and_then(Source::page)
-                        .map(|p| (p.index, p.extended))
+                        .map(|p| (p.index, p.extra_pages))
                         != page
                     || tab.editor.read(cx).selected_range() != selected
                 {

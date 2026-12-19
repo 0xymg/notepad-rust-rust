@@ -175,7 +175,7 @@ enum Token {
 }
 
 pub(super) struct Template(Vec<Token>);
-const MAX_OUTPUT: usize = 16 * 1024 * 1024;
+pub(super) const MAX_OUTPUT: usize = 16 * 1024 * 1024;
 
 impl Template {
     pub fn literal(text: String) -> Self {

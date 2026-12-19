@@ -251,7 +251,7 @@ impl Pad {
             self.tabs.push(old[row.index].take().unwrap());
         }
         self.frame.dirty = true;
-        self.tab_scroll.scroll_to_item(self.active);
+        self.reveal_current_tab();
         self.schedule(cx);
         cx.notify();
     }

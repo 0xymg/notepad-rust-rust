@@ -1,7 +1,9 @@
 use super::*;
 use TabKind::{Files, Find, Incremental, Mark, Projects, Replace};
 use chrome::Colors;
+use controls::Transfer;
 use extras::{CharacterSet, Extra};
+use gpui_kit::component::slider::Slider;
 use gpui_kit::component::tooltip::Tooltip;
 
 impl TabKind {
@@ -42,9 +44,9 @@ impl Panel {
         }
         let width = px(656.).min(viewport.width - px(16.));
         let height = px(match self.tab {
-            Projects => 444.,
+            Projects => 466.,
             TabKind::Results => 326.,
-            _ => 412.,
+            _ => 438.,
         })
         .min(viewport.height - px(16.));
         let max_x = viewport.width - width - px(8.);
@@ -160,6 +162,42 @@ fn option(
                 if panel.tab == Incremental {
                     pad.search_extra(None, w, cx);
                 }
+                cx.notify();
+            }
+        }))
+}
+
+// Compact, named checkboxes beside the action buttons, as in Notepad++.
+fn action_check(
+    label: &'static str,
+    checked: bool,
+    colors: Colors,
+    change: impl Fn(&mut Panel) + 'static,
+    cx: &Context<Pad>,
+) -> Stateful<Div> {
+    div()
+        .id(label)
+        .role(Role::Button)
+        .aria_label(label)
+        .aria_selected(checked)
+        .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+        .size(px(15.))
+        .flex_shrink_0()
+        .flex()
+        .justify_center()
+        .items_center()
+        .rounded(px(3.))
+        .cursor_pointer()
+        .border_1()
+        .border_color(rgb(colors.muted))
+        .hover(move |d| d.border_color(rgb(colors.ink)))
+        .when(checked, |d| {
+            d.bg(rgb(colors.ink)).text_color(rgb(colors.bg)).child("✓")
+        })
+        .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+        .on_click(cx.listener(move |pad, _, _, cx| {
+            if let Some(panel) = &mut pad.find {
+                change(panel);
                 cx.notify();
             }
         }))
@@ -477,38 +515,56 @@ impl Pad {
                             .on_click(cx.listener(move |p, _, w, cx| p.show_find(kind, w, cx)))
                     }),
             );
-        let mut fields = div()
+        let mut pair = div()
             .flex()
             .flex_col()
             .min_h(px(if refining { 36. } else { 74. }))
             .gap_1()
             .child(field(
                 tr("Find what:"),
-                Input::new(&panel.needle)
-                    .when(self.settings.prefs.find_mono, |i| {
-                        i.font_family(self.settings.prefs.font.name())
-                    })
-                    .aria_label(tr("Find what"))
-                    .cleanable(true),
+                Field::Find.combo(
+                    Input::new(&panel.needle)
+                        .when(self.settings.prefs.find_mono, |i| {
+                            i.font_family(self.settings.prefs.font.name())
+                        })
+                        .aria_label(tr("Find what"))
+                        .cleanable(true),
+                    tr,
+                    cx,
+                ),
                 narrow,
             ));
         if matches!(tab, Replace | Files | Projects) {
-            fields = fields.child(field(
+            pair = pair.child(field(
                 tr("Replace with:"),
-                Input::new(&panel.replacement)
-                    .when(self.settings.prefs.find_mono, |i| {
-                        i.font_family(self.settings.prefs.font.name())
-                    })
-                    .aria_label(tr("Replace with"))
-                    .cleanable(true),
+                Field::Replace.combo(
+                    Input::new(&panel.replacement)
+                        .when(self.settings.prefs.find_mono, |i| {
+                            i.font_family(self.settings.prefs.font.name())
+                        })
+                        .aria_label(tr("Replace with"))
+                        .cleanable(true),
+                    tr,
+                    cx,
+                ),
                 narrow,
             ));
         }
+        let mut fields = div().flex().flex_col().gap_1().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(pair.min_w_0().flex_1())
+                .when(matches!(tab, Replace | Files | Projects), |d| {
+                    d.child(Transfer::buttons(tr, cx))
+                }),
+        );
         let disk = matches!(tab, Files | Projects);
         if disk {
             fields = fields.child(field(
                 tr("Filters:"),
-                Input::new(&panel.filters).aria_label(tr("Filters")),
+                Field::Filters.combo(Input::new(&panel.filters).aria_label(tr("Filters")), tr, cx),
                 narrow,
             ));
         }
@@ -519,12 +575,11 @@ impl Pad {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&panel.folder).aria_label(tr("Directory"))),
-                    )
+                    .child(div().flex_1().min_w_0().child(Field::Directory.combo(
+                        Input::new(&panel.folder).aria_label(tr("Directory")),
+                        tr,
+                        cx,
+                    )))
                     .child(
                         button(tr("…"), false, colors)
                             .aria_label(tr("Browse for directory"))
@@ -835,14 +890,44 @@ impl Pad {
             )));
         } else {
             if can_step {
-                right = right.child(run(
-                    if panel.backward {
-                        "Find Previous"
-                    } else {
-                        "Find Next"
-                    },
-                    true,
-                    SearchAction::Step,
+                let find = if panel.two_buttons {
+                    let step = |icon: &'static str, label: &'static str, backward: bool| {
+                        button(icon, !backward, colors)
+                            .aria_label(tr(label))
+                            .tooltip(move |w, cx| Tooltip::new(tr(label)).build(w, cx))
+                            .flex_1()
+                            .on_click(cx.listener(move |p, _, w, cx| {
+                                p.search_directed(SearchAction::Step, Some(backward), w, cx);
+                            }))
+                    };
+                    div()
+                        .flex()
+                        .gap_1()
+                        .flex_1()
+                        .child(step("▲", "Find Previous", true))
+                        .child(step("▼", "Find Next", false))
+                        .into_any_element()
+                } else {
+                    run(
+                        if panel.backward {
+                            "Find Previous"
+                        } else {
+                            "Find Next"
+                        },
+                        true,
+                        SearchAction::Step,
+                    )
+                    .flex_1()
+                    .into_any_element()
+                };
+                right = right.child(div().flex().items_center().gap_1().child(find).child(
+                    action_check(
+                        tr("Two find buttons"),
+                        panel.two_buttons,
+                        colors,
+                        |p| p.two_buttons = !p.two_buttons,
+                        cx,
+                    ),
                 ));
             }
             match tab {
@@ -872,7 +957,20 @@ impl Pad {
                 }
                 Replace if !paged => {
                     if can_step {
-                        right = right.child(run("Replace", false, SearchAction::ReplaceOne));
+                        right = right.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(run("Replace", false, SearchAction::ReplaceOne).flex_1())
+                                .child(action_check(
+                                    tr("Replace and stop"),
+                                    panel.replace_stop,
+                                    colors,
+                                    |p| p.replace_stop = !p.replace_stop,
+                                    cx,
+                                )),
+                        );
                     }
                     right = right.child(run("Replace All", !can_step, SearchAction::Replace));
                     if !selection {
@@ -961,6 +1059,13 @@ impl Pad {
                         },
                         cx,
                     )),
+            )
+            .child(
+                div().px_2().py_1().child(
+                    Slider::new(&panel.opacity)
+                        .disabled(!panel.transparency)
+                        .accessibility_label(tr("Opacity")),
+                ),
             );
         right = right.child(div().flex_1()).children(side_checks).child(
             button(tr("Close"), false, colors)
@@ -1005,7 +1110,9 @@ impl Pad {
         Some(
             div()
                 .id("search-dialog")
-                .when(fade, |s| s.opacity(0.70))
+                .when(fade, |s| {
+                    s.opacity(panel.opacity.read(cx).value().start() / 100.)
+                })
                 .role(Role::Dialog)
                 .aria_label(tr(tab.title()))
                 .absolute()

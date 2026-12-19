@@ -177,7 +177,7 @@ pub fn save(p: &Path, expected: &str, bytes: &[u8]) -> Result<Value> {
     stat(p)
 }
 
-pub(crate) const EDITABLE_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const EDITABLE_BYTES: u64 = 128 * 1024 * 1024;
 pub(crate) const EDITABLE_TEXT: usize = EDITABLE_BYTES as usize / 2 * 3;
 
 pub(crate) enum OpenMode {
@@ -352,7 +352,7 @@ pub(crate) fn load_text(
         OpenMode::Auto(threshold) if size >= threshold => read_page(0)?,
         OpenMode::EditLarge => {
             if size > EDITABLE_BYTES {
-                return Err("Editable mode is limited to 32 MiB on disk".into());
+                return Err("Editable mode is limited to 128 MiB on disk".into());
             }
             if protected {
                 return Err("Protected or linked file".into());

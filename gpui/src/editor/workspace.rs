@@ -1,3 +1,4 @@
+mod watch;
 use super::*;
 use input::{Input, InputState, RopeExt};
 use std::sync::{
@@ -21,6 +22,13 @@ impl Render for DragTab {
             .shadow_md()
             .child(self.1.clone())
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reload {
+    Manual,
+    PreserveView,
+    ScrollToEnd,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -119,7 +127,7 @@ impl Pad {
         self.tabs[from].pinned = pinned;
         self.active = move_tab(&mut self.tabs, from, from, to);
         self.frame.dirty = true;
-        self.tab_scroll.scroll_to_item(self.active);
+        self.reveal_current_tab();
         self.schedule(cx);
         cx.notify();
     }
@@ -139,7 +147,7 @@ impl Pad {
         }
         self.active = move_tab(&mut self.tabs, self.active, from, to);
         self.frame.dirty = true;
-        self.tab_scroll.scroll_to_item(self.active);
+        self.reveal_current_tab();
         self.schedule(cx);
         cx.notify();
     }
@@ -336,59 +344,6 @@ impl Pad {
         }
     }
 
-    pub(super) fn watch_file(cx: &mut Context<Self>) {
-        cx.spawn(async move |view, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(2)).await;
-                let Ok(file) = view.read_with(cx, |p, _| {
-                    let t = p.tabs.get(p.active)?;
-                    if t.monitor.is_some() {
-                        return None;
-                    }
-                    t.file
-                        .clone()
-                        .filter(|_| !t.saving && !t.reading)
-                        .map(|s| (t.editor.entity_id(), s))
-                }) else {
-                    break;
-                };
-                let Some((id, file)) = file else { continue };
-                let check = cx.background_spawn(async move {
-                    let warning = match file.changed() {
-                        Ok(false) => None,
-                        Ok(true) => Some("File changed on disk"),
-                        Err(_) => Some("File missing or inaccessible"),
-                    };
-                    (file, warning)
-                });
-                let (file, warning) = check.await;
-                if view
-                    .update(cx, |p, cx| {
-                        let Some(t) = p.tabs.get_mut(p.active) else {
-                            return;
-                        };
-                        if t.monitor.is_none()
-                            && t.editor.entity_id() == id
-                            && !t.saving
-                            && !t.reading
-                            && t.file.as_ref().is_some_and(|s| {
-                                s.path() == file.path() && s.stamp() == file.stamp()
-                            })
-                            && t.external != warning
-                        {
-                            t.external = warning;
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
     pub(super) fn reload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.reload_as(None, w, cx);
     }
@@ -442,51 +397,10 @@ impl Pad {
                 }
                 match result {
                     Ok((source, text)) => {
-                        p.panes.end_clone();
-                        let paged = source.page().is_some();
-                        let cursor = editor.read(cx).cursor_position();
-                        let (marks, wrap) = tab
-                            .monitor
-                            .take()
-                            .map(|m| m.previous())
-                            .unwrap_or_else(|| (tab.marked_rows(cx), tab.wrap));
-                        p.frame.dirty = true;
-                        let (text, classic) = endings::for_editor(text, paged);
-                        tab.classic_mac = classic;
-                        tab.wrap = wrap;
-                        tab.wrap &= !paged;
-                        tab.selection_anchor = None;
-                        tab.highlights.clear_for_buffer_replacement(cx);
-                        editor.update(cx, |state, cx| {
-                            state.nrr_set_classic_mac(classic, cx);
-                            state.set_value(text, w, cx);
-                            state.set_readonly(paged || tab.read_only, cx);
-                            state.set_scroll_beyond_last_line(None, w, cx);
-                            state.set_soft_wrap(tab.wrap, w, cx);
-
-                            let row = cursor
-                                .line
-                                .min(state.text().lines_len().saturating_sub(1) as u32);
-                            state.set_cursor_position(
-                                if paged {
-                                    input::Position::new(0, 0)
-                                } else {
-                                    input::Position::new(row, cursor.character)
-                                },
-                                w,
-                                cx,
-                            );
-                        });
-                        tab.set_marks(if paged { &[] } else { &marks }, cx);
+                        p.panes.end_clone_for(editor.entity_id());
                         let recent = Recent::from(&source);
-                        tab.history = Default::default();
-                        tab.output_encoding = None;
-                        tab.file = Some(source);
-                        tab.refresh_language(&p.definitions, p.settings.prefs, true, cx);
-                        tab.external = None;
-                        tab.revision += 1;
-                        tab.saved = tab.revision;
-                        p.status = format!("Reloaded as {}", tab.encoding());
+                        p.apply_reload(i, source, text, Reload::Manual, w, cx);
+                        p.status = format!("Reloaded as {}", p.tabs[i].encoding());
                         p.remember(recent, cx);
                     }
                     Err(e) => p.status = e,
@@ -496,6 +410,80 @@ impl Pad {
         .detach();
     }
 
+    fn apply_reload(
+        &mut self,
+        i: usize,
+        source: Source,
+        text: String,
+        mode: Reload,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = &mut self.tabs[i];
+        let paged = source.page().is_some();
+        let was_paged = tab.file.as_ref().and_then(Source::page).is_some();
+        let (marks, wrap) = tab
+            .monitor
+            .take()
+            .map(|m| m.previous())
+            .unwrap_or_else(|| (tab.marked_rows(cx), tab.wrap));
+        self.frame.dirty = true;
+        let (text, classic) = endings::for_editor(text, paged);
+        tab.classic_mac = classic;
+        tab.wrap = wrap && !paged;
+        tab.selection_anchor = None;
+        tab.occurrence_session = None;
+        tab.highlights.clear_for_buffer_replacement(cx);
+        tab.editor.update(cx, |state, cx| {
+            let cursor = state.cursor_position();
+            let scroll = state.scroll_offset();
+            let y = state.scroll_y_f64();
+            state.nrr_set_classic_mac(classic, cx);
+            state.set_value(text, w, cx);
+            state.set_readonly(paged || tab.read_only, cx);
+            state.set_scroll_beyond_last_line(None, w, cx);
+            state.set_soft_wrap(tab.wrap, w, cx);
+            let row = cursor
+                .line
+                .min(state.text().lines_len().saturating_sub(1) as u32);
+            let position = input::Position::new(row, cursor.character);
+            // set_cursor_position focuses the editor. Automatic refreshes must
+            // leave focus and the active tab alone, including during search.
+            match mode {
+                Reload::ScrollToEnd => {
+                    let end = state.text().len();
+                    state.set_selected_range(end..end, cx);
+                    state.set_scroll_y_f64(-f64::from(i32::MAX), cx);
+                }
+                Reload::PreserveView => {
+                    if was_paged == paged {
+                        let offset = state.text().position_to_offset(&position);
+                        state.set_selected_range(offset..offset, cx);
+                        state.set_scroll_offset(scroll, cx);
+                        state.set_scroll_y_f64(y, cx);
+                    }
+                }
+                Reload::Manual => state.set_cursor_position(
+                    if paged {
+                        input::Position::new(0, 0)
+                    } else {
+                        position
+                    },
+                    w,
+                    cx,
+                ),
+            }
+        });
+        tab.set_marks(if paged { &[] } else { &marks }, cx);
+        tab.history = Default::default();
+        tab.output_encoding = None;
+        tab.file = Some(source);
+        tab.refresh_language(&self.definitions, self.settings.prefs, true, cx);
+        tab.external = None;
+        tab.revision += 1;
+        tab.saved = tab.revision;
+    }
+
     pub(super) fn external_banner(
         &self,
         soft: u32,
@@ -503,7 +491,8 @@ impl Pad {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let tab = &self.tabs[self.active];
-        let warning = tab.external?;
+        let tr = i18n::labels(self.settings.prefs.turkish);
+        let warning = tr(tab.external?);
         let editable = tab.file.as_ref().and_then(Source::page).is_none();
         let mut bar = div()
             .flex()
@@ -515,7 +504,7 @@ impl Pad {
             .px_3()
             .py_2()
             .child(div().flex_1().truncate().child(if tab.dirty() {
-                format!("{warning} · Your edits are still here")
+                format!("{warning} · {}", tr("Your edits are still here"))
             } else {
                 warning.to_owned()
             }));
@@ -525,7 +514,7 @@ impl Pad {
                     .id("reload")
                     .cursor_pointer()
                     .hover(|s| s.underline())
-                    .child("Reload")
+                    .child(tr("Reload"))
                     .on_click(cx.listener(|p, _, w, cx| p.reload(w, cx))),
             );
         }
@@ -535,7 +524,7 @@ impl Pad {
                     .id("save-copy")
                     .cursor_pointer()
                     .hover(|s| s.underline())
-                    .child("Save As…")
+                    .child(tr("Save As…"))
                     .on_click(cx.listener(|p, _, w, cx| p.save(SaveMode::As, w, cx))),
             );
         }

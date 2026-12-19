@@ -23,6 +23,7 @@ struct PortableViews {
 struct RestoreState {
     active: usize,
     layout: Option<rspad::recovery::Layout>,
+    groups: rspad::recovery::TabGroups,
     untouched: bool,
     views: PortableViews,
 }
@@ -356,6 +357,7 @@ impl Pad {
             RestoreState {
                 active: session.active,
                 layout: session.layout,
+                groups: session.groups,
                 untouched,
                 views: PortableViews::default(),
             },
@@ -388,6 +390,7 @@ impl Pad {
         let RestoreState {
             active,
             layout,
+            groups,
             untouched,
             mut views,
         } = restore;
@@ -495,6 +498,17 @@ impl Pad {
                 && let Some(layout) = layout
             {
                 self.restore_layout(layout, &restored, w, cx);
+                if self.panes.split() {
+                    let ids = |indices: Vec<usize>| {
+                        indices
+                            .into_iter()
+                            .filter_map(|i| restored.get(i).copied().flatten())
+                            .collect::<Vec<_>>()
+                    };
+                    self.restore_groups(&ids(groups.right), groups.stacked);
+                    self.restore_clones(&ids(groups.shared), w, cx);
+                    self.reveal_current_tab();
+                }
                 if let Some(view) = views.alternate
                     && let Some(mirror) = self.panes.mirror()
                 {
@@ -525,6 +539,23 @@ impl Pad {
             workspaces: std::array::from_fn(|i| self.projects.slots[i].workspace.clone()),
             active: self.active,
             layout: self.saved_layout(cx),
+            groups: if self.panes.split() {
+                let right: Vec<_> = (0..self.tabs.len())
+                    .filter(|&i| self.tab_in_view(i, 1))
+                    .collect();
+                let shared = right
+                    .iter()
+                    .copied()
+                    .filter(|&i| self.tab_in_view(i, 0))
+                    .collect();
+                rspad::recovery::TabGroups {
+                    right,
+                    shared,
+                    stacked: self.stacked_views(),
+                }
+            } else {
+                Default::default()
+            },
             tabs: self
                 .tabs
                 .iter()
@@ -712,12 +743,18 @@ impl Pad {
                 .tabs
                 .iter()
                 .zip(&mut snapshot.tabs)
-                .map(|(tab, record)| {
+                .enumerate()
+                .map(|(i, (tab, record))| {
                     let state = tab.editor.read(cx);
                     if state.language_name() != languages::AUTO {
                         record.manual_language = Some(state.language_name().to_string());
                     }
-                    Some(capture_view(state, tab.session_view.unwrap_or(0)))
+                    let side = if self.panes.split() {
+                        usize::from(!self.tab_in_view(i, 0))
+                    } else {
+                        tab.session_view.unwrap_or(0)
+                    };
+                    Some(capture_view(state, side))
                 })
                 .collect::<Vec<_>>();
             if let Some(mirror) = self.panes.mirror() {
@@ -865,6 +902,7 @@ impl Pad {
                         RestoreState {
                             active: loaded.active,
                             layout: loaded.layout,
+                            groups: loaded.groups,
                             untouched: unchanged,
                             views: PortableViews {
                                 tabs: loaded.views,

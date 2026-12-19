@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 const CALL_WINDOW: usize = 16 * 1024;
 const DEFINITION_WINDOW: usize = 64 * 1024;
 
-pub(super) struct Provider(pub String);
+pub(super) struct Provider(pub String, pub i32);
 
 impl HoverProvider for Provider {
     fn hover(
@@ -18,8 +18,9 @@ impl HoverProvider for Provider {
     ) -> Task<anyhow::Result<Option<Hover>>> {
         let text = text.clone();
         let language = self.0.clone();
+        let index = self.1;
         cx.background_spawn(async move {
-            Ok(hint(&text, offset, &language).map(|markdown| {
+            Ok(hint_at(&text, offset, &language, index).map(|markdown| {
                 let position = text.offset_to_position(offset);
                 Hover {
                     contents: HoverContents::Markup(MarkupContent {
@@ -220,7 +221,7 @@ fn parameters(source: &str, language: &str) -> Option<(Vec<String>, usize)> {
     Some((params, end))
 }
 
-fn declaration(source: &str, offset: usize, name: &str, language: &str) -> Option<Vec<String>> {
+fn declarations(source: &str, offset: usize, name: &str, language: &str) -> Vec<Vec<String>> {
     let mut patterns = vec![(&*NAMED, false, false)];
     if matches!(language, "javascript" | "typescript" | "tsx") {
         patterns.push((&*ARROW, true, false));
@@ -228,32 +229,43 @@ fn declaration(source: &str, offset: usize, name: &str, language: &str) -> Optio
     if matches!(language, "java" | "c" | "cpp" | "csharp") {
         patterns.push((&*TYPED, false, true));
     }
-    patterns
-        .into_iter()
-        .flat_map(|(pattern, arrow, typed)| {
-            pattern.captures_iter(source).filter_map(move |found| {
-                let declaration = found.get(0)?;
-                if found.get(1)?.as_str() != name || declaration.end() == offset + 1 {
-                    return None;
-                }
-                let after = &source[declaration.end()..];
-                let (params, end) = parameters(after, language)?;
-                let suffix = after[end + 1..].trim_start();
-                if arrow && !suffix.starts_with("=>") && !suffix.starts_with(':')
-                    || typed
-                        && (!suffix.starts_with(['{', ';'])
-                            || declaration
-                                .as_str()
-                                .split_whitespace()
-                                .any(|token| matches!(token, "return" | "new" | "await" | "throw")))
-                {
-                    return None;
-                }
-                Some((offset.abs_diff(declaration.start()), params))
-            })
+    let candidates = patterns.into_iter().flat_map(|(pattern, arrow, typed)| {
+        pattern.captures_iter(source).filter_map(move |found| {
+            let declaration = found.get(0)?;
+            if found.get(1)?.as_str() != name || declaration.end() == offset + 1 {
+                return None;
+            }
+            let after = &source[declaration.end()..];
+            let (params, end) = parameters(after, language)?;
+            let suffix = after[end + 1..].trim_start();
+            if arrow && !suffix.starts_with("=>") && !suffix.starts_with(':')
+                || typed
+                    && (!suffix.starts_with(['{', ';'])
+                        || declaration
+                            .as_str()
+                            .split_whitespace()
+                            .any(|token| matches!(token, "return" | "new" | "await" | "throw")))
+            {
+                return None;
+            }
+            Some((offset.abs_diff(declaration.start()), params))
         })
-        .min_by_key(|(distance, _)| *distance)
-        .map(|(_, params)| params)
+    });
+    // Bound the retained signatures even for generated source files.
+    let mut variants: Vec<(usize, Vec<String>)> = Vec::new();
+    for (distance, params) in candidates {
+        if let Some((old, _)) = variants
+            .iter_mut()
+            .find(|(_, existing)| *existing == params)
+        {
+            *old = distance.min(*old);
+        } else {
+            variants.push((distance, params));
+        }
+        variants.sort_by_key(|v| v.0);
+        variants.truncate(32);
+    }
+    variants.into_iter().map(|(_, params)| params).collect()
 }
 
 fn builtin(language: &str, name: &str) -> Option<&'static [&'static str]> {
@@ -338,7 +350,11 @@ fn render(name: &str, params: &[String], argument: usize, keyword: Option<&str>)
     )
 }
 
+#[cfg(test)]
 fn hint(text: &Rope, offset: usize, language: &str) -> Option<String> {
+    hint_at(text, offset, language, 0)
+}
+fn hint_at(text: &Rope, offset: usize, language: &str, index: i32) -> Option<String> {
     if offset > text.len() || !text.is_char_boundary(offset) {
         return None;
     }
@@ -372,10 +388,15 @@ fn hint(text: &Rope, offset: usize, language: &str) -> Option<String> {
             );
             (text.slice(lo..end).to_string(), lo)
         });
-        let params = declaration(source, lo + frame.at - *base, name, language).or_else(|| {
-            builtin(language, name).map(|params| params.iter().map(|s| (*s).to_owned()).collect())
-        });
-        if let Some(params) = params {
+        let mut variants = declarations(source, lo + frame.at - *base, name, language);
+        if variants.is_empty()
+            && let Some(params) = builtin(language, name)
+        {
+            variants.push(params.iter().map(|s| (*s).to_owned()).collect());
+        }
+        if !variants.is_empty() {
+            let selected = index.rem_euclid(variants.len() as i32) as usize;
+            let params = &variants[selected];
             let keyword = (language == "python")
                 .then(|| before[frame.start..].split_once('='))
                 .flatten()
@@ -385,7 +406,12 @@ fn hint(text: &Rope, offset: usize, language: &str) -> Option<String> {
                         && name.trim().chars().all(identifier))
                     .then_some(name.trim())
                 });
-            return Some(render(name, &params, frame.argument, keyword));
+            let tip = render(name, params, frame.argument, keyword);
+            return Some(if variants.len() > 1 {
+                format!("{} / {}  ·  {tip}", selected + 1, variants.len())
+            } else {
+                tip
+            });
         }
     }
     None
@@ -394,6 +420,18 @@ fn hint(text: &Rope, offset: usize, language: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overloads_cycle_in_both_directions_and_deduplicate() {
+        let src = "int draw(int x);\nint draw(int x);\nint draw(double x, int y);\ndraw(";
+        let text = Rope::from(src);
+        let next = |step| hint_at(&text, src.len(), "cpp", step).unwrap();
+        assert!(next(0).contains("1 / 2"));
+        assert!(next(0).contains("double x"));
+        assert!(next(-1).contains("int x"));
+        assert_eq!(next(1), next(-1));
+        assert_eq!(next(0), next(2));
+    }
 
     #[test]
     fn local_signatures_ignore_nested_calls_strings_and_type_commas() {

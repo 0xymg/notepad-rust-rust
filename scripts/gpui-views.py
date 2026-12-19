@@ -25,6 +25,17 @@ if not marker.exists() or marker.read_bytes() != signature:
     # Reuse the exact input hooks installed by new_in_mode. Keep the same
     # entity, history, decoration handles and selection when changing windows.
     methods = """
+    // Override only pairing. Enter and indentation still use the language's
+    // original structural rules. Reuse this config for skip-over and deletion.
+    pub fn nrr_set_pairs(
+        &mut self,
+        pairs: Option<Vec<crate::input::AutoClosingPair>>,
+        closer: Option<fn(&ropey::Rope, usize) -> Option<String>>,
+    ) {
+        self.nrr_pairs = pairs.map(|v| crate::input::LanguageConfig::default().auto_closing_pairs(v));
+        self.nrr_closer = closer;
+    }
+
     pub fn nrr_set_symbols(&mut self, mask: u8, classic: bool, cx: &mut Context<Self>) {
         self.nrr_classic_mac = classic;
         self.nrr_set_symbol_mask(mask, cx);
@@ -98,6 +109,35 @@ if not marker.exists() or marker.read_bytes() != signature:
 
 """
     text = text[:start] + methods + text[start:]
+    # Keep the native single-caret / IME / silent-replay guards, undo
+    # transaction, and caret placement for generated markup too.
+    start = text.index("    fn auto_close_target(")
+    end = text.index("    pub(super) fn delete(", start)
+    section = text[start:end]
+    key = "        let rules = self.mode.language_config()?;"
+    assert section.count(key) == 2
+    section = section.replace(key, """
+        if text == ">" {
+            if let Some(closer) = self.nrr_closer {
+                return closer(&self.text, range.start).map(|s| (1, s.into()));
+            }
+        }
+""" + key, 1)
+    section = section.replace(key, key + """
+        let rules = self.nrr_pairs.as_ref().unwrap_or(&rules);""")
+    key = "let deletion = self.mode.language_config().and_then(|rules| {"
+    assert section.count(key) == 1
+    section = section.replace(key, key + """
+                let rules = self.nrr_pairs.as_ref().unwrap_or(&rules);""")
+    text = text[:start] + section + text[end:]
+    text = text.replace('pub(crate) text_align: TextAlign,', """
+    nrr_pairs: Option<crate::input::LanguageConfig>,
+    nrr_closer: Option<fn(&ropey::Rope, usize) -> Option<String>>,
+    pub(crate) text_align: TextAlign,""")
+    text = text.replace("text_align: TextAlign::Left,", """
+            nrr_pairs: None,
+            nrr_closer: None,
+            text_align: TextAlign::Left,""")
     text = text.replace('pub(crate) text_align: TextAlign,', 'pub(crate) nrr_symbols: u8,\n    pub(crate) nrr_classic_mac: bool,\n    pub(crate) nrr_rtl: Option<bool>,\n    pub(crate) text_align: TextAlign,')
     path.write_text(text.replace('text_align: TextAlign::Left,', 'nrr_symbols: 0,\n            nrr_classic_mac: false,\n            nrr_rtl: None,\n            text_align: TextAlign::Left,'))
     element = dest / "src/input/base/element.rs"
@@ -198,5 +238,5 @@ if not marker.exists() or marker.read_bytes() != signature:
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'] }
 """)
     marker.write_bytes(signature)
-with (stage / "config.toml").open("a") as config:
+with (stage / os.environ.get("NRR_PATCH_CONFIG", "config.toml")).open("a") as config:
     config.write(f'gpui-base = {{ path = "{dest}" }}\n')

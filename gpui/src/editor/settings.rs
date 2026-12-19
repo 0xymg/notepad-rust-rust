@@ -23,6 +23,7 @@ pub(super) enum Page {
     Searching,
     Backup,
     Completion,
+    FileStatus,
     Style,
     Shortcuts,
 }
@@ -43,6 +44,7 @@ const PAGES: &[(Page, &str)] = &[
     (Page::Searching, "Searching"),
     (Page::Backup, "Backup"),
     (Page::Completion, "Auto-Completion"),
+    (Page::FileStatus, "File Status"),
     (Page::Style, "Style Configurator"),
     (Page::Shortcuts, "Shortcut Mapper"),
 ];
@@ -54,6 +56,8 @@ pub(super) struct Settings {
     pub page: Page,
     finder_enabled: bool,
     designer: Option<styles::Designer>,
+    pub(super) signature_index: Option<(EntityId, usize, i32)>,
+    pub(super) pair_fields: Option<completion::PairFields>,
     pending: Vec<Change>,
 }
 
@@ -83,6 +87,10 @@ pub(super) enum Change {
     HideSingle(bool),
     CloseButtons(bool),
     Completion(bool),
+    AutoPairs(u8),
+    CustomPairs([[char; 2]; 3]),
+    AutoReload(bool),
+    ReloadTail(bool),
     Minimum(u8),
     ListExt(bool),
     ListPath(bool),
@@ -139,6 +147,10 @@ impl Change {
             Self::HideSingle(v) => prefs.hide_single = v,
             Self::CloseButtons(v) => prefs.close_buttons = v,
             Self::Completion(v) => prefs.auto_complete = v,
+            Self::AutoPairs(v) => prefs.auto_pairs = v,
+            Self::CustomPairs(v) => prefs.custom_pairs = v,
+            Self::AutoReload(v) => prefs.auto_reload = v,
+            Self::ReloadTail(v) => prefs.reload_tail = v,
             Self::Minimum(v) => prefs.completion_min = v,
             Self::ListExt(v) => prefs.list_ext = v,
             Self::ListPath(v) => prefs.list_path = v,
@@ -257,6 +269,8 @@ impl Pad {
             }
         }
         if old.auto_complete != prefs.auto_complete
+            || old.auto_pairs != prefs.auto_pairs
+            || old.custom_pairs != prefs.custom_pairs
             || old.completion_min != prefs.completion_min
             || old.completion_keywords != prefs.completion_keywords
             || old.completion_words != prefs.completion_words
@@ -289,7 +303,7 @@ impl Pad {
                 .tabs
                 .iter()
                 .map(|t| &t.editor)
-                .chain(self.panes.mirror())
+                .chain(self.panes.mirrors())
             {
                 editor.update(cx, |state, cx| {
                     if old.indent_guides != prefs.indent_guides {
@@ -455,6 +469,9 @@ impl Pad {
         self.begin_dialog(w, cx);
         self.settings.visible = true;
         self.settings.page = page;
+        if page == Page::Completion {
+            self.open_pairs(w, cx);
+        }
         if page == Page::Shortcuts {
             self.prepare_shortcut_filter(w, cx);
         }
@@ -774,7 +791,12 @@ impl Pad {
                         .child(row().child(option("−",false,Change::Minimum(prefs.completion_min.saturating_sub(1).max(1))))
                             .child(div().w(px(22.)).text_center().child(prefs.completion_min.to_string()))
                             .child(option("+",false,Change::Minimum((prefs.completion_min+1).min(9))))))))
-                .child(tr("Control-Space shows suggestions on demand.")),
+                .child(tr("Control-Space shows suggestions on demand."))
+                .child(self.pair_panel(colors,cx)),
+            Page::FileStatus => panel.child(group("File Status Auto-Detection")
+                .child(check("Update unmodified files silently",prefs.auto_reload,Change::AutoReload(!prefs.auto_reload)))
+                .when(prefs.auto_reload, |s| s.child(check("Scroll to the last line after update",prefs.reload_tail,Change::ReloadTail(!prefs.reload_tail))))
+                .child(tr("Modified tabs keep your edits and show a warning."))),
             Page::Backup => panel.child(group("Session snapshot and periodic backup")
                 .child(self.recovery.label().to_owned())
                 .child(row().child(button("Toggle local recovery…").on_click(cx.listener(|p,_,w,cx| p.toggle_recovery(w,cx))))))
@@ -826,8 +848,11 @@ impl Pad {
                                 .when(page == id, |s| s.bg(rgb(ink)).text_color(rgb(bg)))
                                 .when(page != id, |s| s.hover(move |s| s.bg(rgb(line))))
                                 .child(tr(label))
-                                .on_click(cx.listener(move |p, _, _, cx| {
+                                .on_click(cx.listener(move |p, _, w, cx| {
                                     p.settings.page = id;
+                                    if id == Page::Completion {
+                                        p.open_pairs(w, cx);
+                                    }
                                     p.refresh_finder_status(cx);
                                     p.shortcuts.cancel();
                                     cx.notify();

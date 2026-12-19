@@ -204,7 +204,9 @@ The first window prepares Metal pipelines in parallel with AppKit startup. If th
 
 ### Monitoring and large files
 
-To change a paged document, stop monitoring and choose **File → Edit Large File**. The editor checks the disk revision and loads the full file in the background. The limits are 32 MiB on disk and 48 MiB of decoded UTF-8. Saving in this mode also checks the encoded size. Larger files stay in the viewer.
+NotepadRR checks open files in the background about every two seconds. An exclamation mark on a tab indicates an external change or an inaccessible file. Choose **Preferences → File Status → Update unmodified files silently** to reload clean tabs automatically. You can also scroll to the end after each refresh. With that option off, the editor tries to retain your cursor and scroll position. A missing file, modified buffer or cloned document keeps its contents and displays a warning. Monitoring has its own refresh cycle.
+
+To change a paged document, stop monitoring and choose **File → Edit Large File**. The editor checks the disk revision and loads the full file in the background. The limits are 128 MiB on disk and 192 MiB of decoded UTF-8. Saving in this mode also checks the encoded size. Larger files stay in the viewer.
 
 **File → Open Log…** opens the latest 64 KiB of a UTF-8 log, with or without a byte order mark. **View → Monitoring (tail -f)**, the radio icon on the toolbar and **⇧⌘Y** toggle monitoring for the current file. Save any local edits first. Monitoring uses a read-only snapshot and clears editor undo history.
 
@@ -263,7 +265,7 @@ In HTML and XML, move the caret into a tag to see the matching tag. Enable **Hig
 
 Use ⌘+ or ⌘= to increase the document font size, ⌘− to decrease it and ⌘0 to return to 13 px. Changing indentation affects future input. Existing text stays intact. Editor preferences are stored separately from recovery in `preferences-v1.json` in the GPUI profile. They remain available with recovery off.
 
-The tab bar scrolls to the selected tab. Hover over a filename to see its path. A dot replaces the document icon for unsaved changes. Click the position in the status bar to go to a line, the language to choose a highlighting mode, or the wrap indicator to toggle wrapping for the active tab. The indentation and size indicators open Indentation and Style Configurator. The line ending indicator reports the first break in the loaded text. A dash means no break was found. Narrow windows hide secondary controls. The menu commands stay available.
+The tab bar scrolls to the selected tab. Hover over a filename for its path and up to nine lines around the caret from the loaded text. Hold Control and press Tab or Shift-Tab to cycle through recently used documents. Release Control to switch or press Escape to cancel. A dot replaces the document icon for unsaved changes. Click the position in the status bar to go to a line, the language to choose a highlighting mode, or the wrap indicator to toggle wrapping for the active tab. The indentation and size indicators open Indentation and Style Configurator. The line ending indicator reports the first break in the loaded text. A dash means no break was found. Narrow windows hide secondary controls. The menu commands stay available.
 
 ### Language tools in 0.9.4
 
@@ -279,13 +281,15 @@ Manual selection overrides file detection. A custom extension overrides a built-
 
 #### Local completion
 
+In **Preferences → Auto-Completion → Auto-Insert**, toggle bracket and quote pairs for supported languages. Type one opening and one closing character for each custom pair, then click **Apply pairs**. Up to three pairs are available. Clear both fields to remove a pair. The optional **HTML/XML close tag** switch inserts a closing tag when you type `>` at a single caret. It checks up to 64 KiB before the caret and skips self-closing tags and HTML void elements.
+
 The default trigger is three characters. Under **Settings → Preferences → Auto-Completion**, choose one to nine characters, select keywords, nearby words or both, or turn off automatic suggestions. **Edit → Complete Word** (Control-Space) works with automatic suggestions off. Navigate with the arrow keys, press Return to accept or Escape to dismiss.
 
 Completion matches prefixes against up to 32,768 characters on each side of the cursor and the active keyword list, where available. It offers up to 48 matches. Choosing one replaces the identifier around the caret. Plain text uses nearby words. The provider has no network dependency or project-wide type information.
 
 For file completion, type a relative path such as `./src/` in a saved document and press **Control-Space**. Quoted paths, absolute paths and `~/` are also supported. The provider scans at most 8,192 directory entries and returns up to 48 suggestions. It resolves relative paths from the document folder.
 
-**Edit → Function Parameters** (⌥⌘I) shows a local declaration or a known built-in signature and emphasizes the current argument. Hints also appear while typing with auto-completion enabled. Coverage includes Rust, Python, JavaScript, TypeScript, TSX, Go, Swift, Kotlin, Java, C, C++ and C#. The provider uses nearby text and can miss declarations in other files or complex expressions.
+**Edit → Function Parameters** (⌥⌘I) shows a local declaration or a known built-in signature and emphasizes the current argument. Use **⌥⌘↑** or **⌥⌘↓** to cycle through up to 32 nearby distinct declarations at the same caret. Hints also appear while typing with auto-completion enabled. Coverage includes Rust, Python, JavaScript, TypeScript, TSX, Go, Swift, Kotlin, Java, C, C++ and C#. The provider uses nearby text and can miss declarations in other files or complex expressions.
 
 #### Function List
 
@@ -415,10 +419,12 @@ Click a header to sort ascending, click again for descending and a third time to
 
 Press **⌘F** for Find, **⌥⌘F** for Replace or **⇧⌘F** for Advanced Find. All three open the same movable panel. Switch tabs to keep the current search text. Drag its title bar to reveal the match underneath. Escape closes the panel.
 
+The arrows beside Find, Replace, Filters and Directory recall up to 20 entries per field, each up to 4 KiB. History is shared between windows in memory and cleared when you quit. Use the transfer menu to swap the fields or copy text in either direction. Turn on **Two find buttons** for separate backward and forward buttons. With **Transparency** enabled, set opacity from 20% to 100%.
+
 | Tab | How to use it |
 | --- | --- |
 | Find | Press Return for the next match. Backward direction searches toward the beginning. Wrap around continues at the other end. Count reports the full match count. Find All opens the results below the editor. Click a result to select it or Edit search to return to the panel. |
-| Replace | Enter the replacement text. Replace changes the selected match, or selects the next match if the selection does not match. Replace All changes the active editable document in one undo step. |
+| Replace | Enter the replacement text. Replace changes a matching selection and advances. Check **Replace and stop** to stay at the edit. If the selection is not a match, Replace selects a match first. Replace All changes the active editable document in one undo step. |
 | Find in Files | Type an absolute directory path, use **…** to browse or **≪** to use the current document’s folder. Separate filename patterns with semicolons, for example `*.rs;*.toml`. Clear In all sub-folders to search only that directory. |
 | Find in Projects | Use **+** to add files and folders to a panel. Check one or more panels on the right, then choose **Find All**. |
 | Mark | Mark All colors matching text. Check Bookmark line to also bookmark matching lines. Purge for each search replaces the previous marks and, when selected, the bookmarks. |
@@ -442,9 +448,9 @@ For example, find `^(\w+)\h+(\w+)$` and replace with `\U\2\E, \1` to turn *Ada L
 
 **Preferences → Searching** can fill a new dialog from a single-line selection or the word at the caret, up to 1,024 UTF-8 bytes. The directory option fills an empty directory field from the current file. Opening Find in Files from the folder tree uses the folder you clicked. You can also keep Find open above the results and use a monospaced font for search and replacement text.
 
-On paged tabs, Find All in All Pages streams the entire file in the background. Current page only and In selection search loaded text. Find All in All Opened Documents includes entire paged files. The results list counts file lines by LF. Clicking a hit loads its page and the next page if needed to select the whole match.
+On paged tabs, Find All in All Pages searches the entire file in the background. Current page only and In selection search loaded text. Find All in All Opened Documents includes entire paged files. Clicking a hit loads all pages needed to select the whole match.
 
-All Pages supports literal and escaped queries, case and word filters, and regular expressions with a finite maximum length of 65,528 UTF-8 bytes. Use a bounded repetition such as `.{0,80}` for a variable-length gap. Page and Selection accept unbounded regex. Streaming excludes lookaround and pattern backreferences. Set the Find All result limit to 100, 500, 1,000 or 5,000 in **Preferences → Searching**. The viewer checks file identity and version before jumping to a result.
+All Pages streams bounded patterns. For an open-ended match like `BEGIN.*END`, lookaround or a backreference, NotepadRR can decode the entire file up to 64 MiB on disk. Backtracking limits still apply. Above that size, use a literal or a bounded expression like `ERROR.{0,80}` without lookaround or backreferences. Streaming accepts a maximum match width of 65,528 bytes for UTF-8 files or 32,764 UTF-8 bytes for UTF-16 files. Current page only and In selection accept unbounded regex on the loaded text. Set the Find All result limit to 100, 500, 1,000 or 5,000 in **Preferences → Searching**. The viewer checks file identity and version before jumping to a result.
 
 ### Folders and Document Map
 
@@ -486,9 +492,9 @@ Review the count and sample paths in the confirmation dialog. **Cancel** leaves 
 
 Folder scans exclude symlinks, hidden files, common build folders and simple per-directory `.gitignore` matches. **In hidden folders** includes hidden subfolders in Find in Files. Version control folders remain excluded during traversal.
 
-**Find in Files** and **Find in Projects** read UTF-8 and BOM-marked UTF-16 below 10 MiB. At 10 MiB and above, the scanner streams either encoding and requires a bounded match width of at most 65,528 bytes. For example, use `ERROR.{0,80}` to limit the match. Results show the first match per line. Click a result to load its page. The status and results header report skipped files, including unsupported data, changed or unreadable files and patterns too wide for streaming. Hover over the summary to read the full text.
+**Find in Files** and **Find in Projects** read UTF-8 and BOM-marked UTF-16. At 10 MiB and above, they use the same streaming and whole-file rules as All Pages. For example, use `ERROR.{0,80}` to limit the match. Results show the first match per line. Click a result to load its page. The status and results header report skipped files, including unsupported data, changed or unreadable files and patterns too wide for streaming. Hover over the summary to read the full text.
 
-**Replace in Files** and **Replace in Projects** report and skip files over 4 MiB. Replacement preserves encoding and untouched line endings.
+**Replace in Files** and **Replace in Projects** report and skip input files over 32 MiB. Replacement preserves encoding and untouched line endings. Each file has a 50,000-match limit and a 16 MiB expansion budget.
 
 Search stops at 50,000 directory entries. Disk replacement refuses an incomplete scan at this limit, more than 500 changed files or more than 64 MiB of combined output. The same 64 MiB output limit applies to replacing across tabs.
 
@@ -539,7 +545,8 @@ Mark All with Bookmark line and Invert Bookmarks allow up to 10,000 resulting bo
 
 - **File → New Window** (⇧⌘N) opens a separate welcome screen. Open files from Finder in the active window. If a file is already open, NotepadRR brings its window and tab forward.
 - Right-click a tab or open the **Window** menu. **Move Tab to New Window** detaches the live editor. **Move Tab to Other Window…** lists destinations by their current tab, or opens a new window if this is the only one. Finish saves and comparisons before moving a tab.
-- **View → Clone to Other View** shows two parts of the same editable document. Click a pane title or press ⌥⌘O to switch. Edits, undo and saving operate on one document. Press ⌥⌘2 to join the panes. Switching to another tab or reloading the file also ends the clone. Paged read-only files cannot be cloned.
+- **View → Move to Other View** moves a tab to the other group. Drag a tab between strips or double-click unused space to create a document in that group. Drag the divider to resize. **View → Rotate Views** switches between side-by-side and stacked panes.
+- **View → Clone to Other View** shows the same document in both groups. Press ⌥⌘O to switch sides. Edits, undo and saving operate on one document. Changing tabs preserves clones. Closing one copy leaves the other open. Paged and monitored files cannot be cloned. Press ⌥⌘2 to join the panes.
 - **Save All** applies to the current window. Disk replacements protect open documents and project files across all windows. Settings, custom keyboard shortcuts and user-defined languages are shared.
 - Use **⌘Q** to keep all windows together with local recovery enabled. Each window reopens with its own tabs, active document, folder roots and projects. Split and clone layouts retain both panes, the active side and scroll positions when the referenced tabs can be restored. Closing a window while others remain removes it from the session. NotepadRR asks before discarding unsaved changes in that window.
 
@@ -575,7 +582,7 @@ Right-click a tab and choose **Pin Tab** or **Unpin Tab**. Pinned tabs stay at t
 | Play the last recording | ⌥⌘P |
 | Open saved macros | ⇧⌘M |
 
-Split pairs the active tab with its previous neighbor, or with the next tab when the first is active. If only one tab is open, Split creates a blank second tab. Click a pane to work in it. Selecting a third tab replaces the focused pane. Join keeps both tabs open. Recovery restores one pane per window.
+Split pairs the active tab with its previous neighbor, or with the next tab when the first is active. If only one tab is open, Split creates a blank second tab. Click a pane to work in it. Join keeps all documents open. Local recovery and saved NotepadRR sessions retain group membership, shared documents and orientation when both selected documents are restored. The divider size and the extra cursor of a background clone are temporary.
 
 Compare reads the current text including unsaved edits. Choose Unified or Side by side and use Previous or Next to move between changes. Done returns to editing. Carriage returns appear as ␍ and a literal marker is escaped with ␛. This is a read-only text comparison, limited to 2 MiB and 50,000 lines per editable tab. Paged files are excluded. Changing either tab invalidates a pending comparison.
 

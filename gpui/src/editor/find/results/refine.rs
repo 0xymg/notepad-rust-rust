@@ -80,7 +80,7 @@ impl Results {
                             .file
                             .as_ref()
                             .and_then(Source::page)
-                            .map(|p| (p.index, p.extended))
+                            .map(|p| (p.index, p.extra_pages))
                             != *page
                     {
                         return Err(changed.into());
@@ -200,6 +200,7 @@ impl Pad {
                 return;
             }
         };
+        Field::Find.remember(&needle);
         let limit = self.settings.prefs.result_limit;
         let (mode, case, word, dot, only) = (
             panel.mode,

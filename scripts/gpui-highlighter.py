@@ -84,5 +84,5 @@ pub fn syntect_styles(language: &str, code: &str, resolver: &dyn gpui_base::inpu
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'] }
 """)
     marker.write_bytes(signature)
-with (stage / "config.toml").open("a") as config:
+with (stage / os.environ.get("NRR_PATCH_CONFIG", "config.toml")).open("a") as config:
     config.write(f'gpui-component = {{ path = "{dest}" }}\n')

@@ -8,6 +8,8 @@ use lsp_types::{
 use rspad::recovery::preferences::Preferences;
 use std::{collections::BTreeMap, path::Path, rc::Rc};
 
+mod pairs;
+pub(super) use pairs::PairFields;
 mod paths;
 mod signatures;
 
@@ -216,6 +218,7 @@ pub(super) fn configure(
     paged: bool,
     source: Option<&Path>,
 ) {
+    pairs::install(editor, id, prefs, paged);
     let lsp = editor.lsp_mut();
     lsp.completion_provider = (!paged).then(|| {
         let mut provider = Local::new(id, defs, prefs);
@@ -223,7 +226,7 @@ pub(super) fn configure(
         Rc::new(provider) as Rc<dyn CompletionProvider>
     });
     lsp.hover_provider = (!paged && signatures::supported(id))
-        .then(|| Rc::new(signatures::Provider(id.to_owned())) as Rc<dyn HoverProvider>);
+        .then(|| Rc::new(signatures::Provider(id.to_owned(), 0)) as Rc<dyn HoverProvider>);
 }
 
 impl Pad {
@@ -241,11 +244,44 @@ impl Pad {
             .update(cx, |state, cx| state.show_completions(w, cx));
     }
 
+    pub(super) fn cycle_signature(&mut self, step: i32, w: &mut Window, cx: &mut Context<Self>) {
+        if self.panes.comparing() {
+            return;
+        }
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let editor = &tab.editor;
+        let id = editor.entity_id();
+        let cursor = editor.read(cx).cursor();
+        let current = self
+            .settings
+            .signature_index
+            .filter(|(e, c, _)| *e == id && *c == cursor)
+            .map_or(0, |(_, _, i)| i);
+        let index = current.saturating_add(step);
+        self.settings.signature_index = Some((id, cursor, index));
+        editor.update(cx, |state, cx| {
+            let Some(provider) = state.lsp_mut().hover_provider.take() else {
+                return;
+            };
+            let lang = state.language_name().to_string();
+            state.dismiss_hover_popover(cx);
+            state.lsp_mut().hover_provider = Some(Rc::new(signatures::Provider(lang, index)));
+            state.show_hover(w, cx);
+            state.lsp_mut().hover_provider = Some(provider);
+        });
+    }
+
     pub(super) fn signature_hint(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.settings.signature_index = None;
         if !self.panes.comparing()
             && let Some(tab) = self.tabs.get(self.active)
         {
-            tab.editor.update(cx, |state, cx| state.show_hover(w, cx));
+            tab.editor.update(cx, |state, cx| {
+                state.dismiss_hover_popover(cx);
+                state.show_hover(w, cx)
+            });
         }
     }
 
@@ -255,6 +291,7 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.settings.signature_index = None;
         if self.settings.prefs.auto_complete
             && !self.panes.comparing()
             && self

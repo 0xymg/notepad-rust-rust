@@ -43,6 +43,88 @@ impl Pad {
         colors: Colors,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.group_strip(None, colors, cx)
+    }
+
+    pub(super) fn view_strip(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
+        let prefs = self.settings.prefs;
+        if prefs.hide_tabs
+            || self.views.options.focus
+            || self.views.options.post_it
+            || (prefs.hide_single && self.group_tabs(Some(side)).count() <= 1)
+        {
+            return div().into_any_element();
+        }
+        self.group_strip(Some(side), Colors::current(cx), cx)
+            .into_any_element()
+    }
+
+    fn group_tabs(&self, side: Option<usize>) -> impl Iterator<Item = usize> + '_ {
+        (0..self.tabs.len()).filter(move |&i| side.is_none_or(|s| self.tab_in_view(i, s)))
+    }
+
+    pub(super) fn reveal_current_tab(&self) {
+        if self.panes.split() && self.panes.review.is_none() {
+            if let Some(pair) = self.pane_indices() {
+                for (side, i) in pair.into_iter().enumerate() {
+                    if let Some(position) = self.group_tabs(Some(side)).position(|k| k == i) {
+                        let scroll = if side == 0 {
+                            &self.tab_scroll
+                        } else {
+                            &self.secondary_scroll
+                        };
+                        scroll.scroll_to_item(position);
+                    }
+                }
+            }
+        } else {
+            self.tab_scroll.scroll_to_item(self.active);
+        }
+    }
+
+    fn open_from_strip(
+        &mut self,
+        side: Option<usize>,
+        i: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(side) = side {
+            self.select_in_view(i, side, w, cx);
+        } else {
+            self.select(i, w, cx);
+        }
+    }
+
+    fn add_from_strip(&mut self, side: Option<usize>, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(side) = side {
+            self.new_in_view(side, w, cx);
+        } else {
+            self.insert(None, String::new(), w, cx);
+        }
+    }
+
+    fn group_strip(
+        &self,
+        side: Option<usize>,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let selected = side
+            .and_then(|s| self.pane_indices().map(|pair| pair[s]))
+            .unwrap_or(self.active);
+        let tabs: Vec<_> = self.group_tabs(side).collect();
+        let scroll = if side == Some(1) {
+            &self.secondary_scroll
+        } else {
+            &self.tab_scroll
+        };
+        let index = tabs.iter().position(|&i| i == selected).unwrap_or_default();
+        let count = tabs.len();
+        let prev = tabs
+            .get((index + count.saturating_sub(1)) % count.max(1))
+            .copied();
+        let next = tabs.get((index + 1) % count.max(1)).copied();
         let Colors {
             bg,
             ink,
@@ -58,15 +140,17 @@ impl Pad {
         let prefs = self.settings.prefs;
         let height = if prefs.compact_tabs { 26. } else { 32. };
         let strip = div()
-            .id("tabs")
+            .id(("tabs", side.unwrap_or(2)))
             .role(Role::TabList)
             .flex()
             .min_w_0()
             .flex_1()
             .overflow_x_scroll()
-            .track_scroll(&self.tab_scroll)
-            .children(self.tabs.iter().enumerate().map(|(i, tab)| {
-                let active = i == self.active;
+            .track_scroll(scroll)
+            .children(tabs.into_iter().map(|i| {
+                let tab = &self.tabs[i];
+                let active = i == selected;
+                let focused = side.is_none_or(|s| self.active_side() == s);
                 let pinned = tab.pinned;
                 let selected_color = tab.tab_color;
                 let swatch = selected_color.and_then(|c| {
@@ -93,9 +177,14 @@ impl Pad {
                             |drag, _, _, cx| cx.new(|_| drag.clone()),
                         )
                         .drag_over::<DragTab>(move |s, _, _, _| s.bg(rgb(line)))
-                        .on_drop(
-                            cx.listener(move |p, drag: &DragTab, _, cx| p.drop_tab(drag.0, i, cx)),
-                        )
+                        .on_drop(cx.listener(
+                            move |p, drag: &DragTab, w, cx| {
+                                if let Some(side) = side {
+                                    p.drop_in_view(drag.0, side, w, cx);
+                                }
+                                p.drop_tab(drag.0, i, cx);
+                            },
+                        ))
                     })
                     .flex()
                     .items_center()
@@ -104,7 +193,7 @@ impl Pad {
                     .border_t_2()
                     .border_color(rgb(if let Some(color) = swatch {
                         color
-                    } else if active && prefs.active_stripe {
+                    } else if active && focused && prefs.active_stripe {
                         accent
                     } else if active {
                         bg
@@ -130,7 +219,7 @@ impl Pad {
                     .when(active, |s| s.font_weight(FontWeight::MEDIUM))
                     .when(!active, |s| s.hover(move |s| s.bg(rgb(line))))
                     .on_click(cx.listener(move |p, ev: &ClickEvent, w, cx| {
-                        p.select(i, w, cx);
+                        p.open_from_strip(side, i, w, cx);
                         if !pinned && prefs.double_close && ev.click_count() == 2 {
                             p.close(w, cx);
                         }
@@ -162,9 +251,17 @@ impl Pad {
                             .id(("filename", i))
                             .max_w(px(174.))
                             .truncate()
-                            .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx))
+                            .tooltip(switcher::peeker(tab, path))
                             .child(tab.title.clone()),
                     )
+                    .when(tab.external.is_some(), |s| {
+                        s.child(
+                            div()
+                                .text_color(rgb(accent))
+                                .font_weight(FontWeight::BOLD)
+                                .child("!"),
+                        )
+                    })
                     .when(pinned, |s| s.child(icon("icons/bookmark.svg", 12.)))
                     .when(!pinned && self.settings.prefs.close_buttons, |s| {
                         s.child(
@@ -183,7 +280,7 @@ impl Pad {
                                 })
                                 .on_click(cx.listener(move |p, _, w, cx| {
                                     cx.stop_propagation();
-                                    p.select(i, w, cx);
+                                    p.open_from_strip(side, i, w, cx);
                                     p.close(w, cx)
                                 }))
                                 .child(icon("icons/close.svg", 12.)),
@@ -199,12 +296,13 @@ impl Pad {
                                     else {
                                         return;
                                     };
-                                    p.select(index, w, cx);
+                                    p.open_from_strip(side, index, w, cx);
                                     match title {
                                         "Pin Tab" | "Unpin Tab" => p.toggle_pin(cx),
                                         "Move Tab to New Window" => p.new_window(Some(id), cx),
                                         "Move Tab to Other Window…" => p.move_other(w, cx),
                                         "Clone to Other View" => p.clone_view(w, cx),
+                                        "Move to Other View" => p.move_to_other_view(w, cx),
                                         _ => p.close(w, cx),
                                     }
                                 });
@@ -215,6 +313,7 @@ impl Pad {
                             .separator()
                             .item(item("Move Tab to New Window"))
                             .item(item("Move Tab to Other Window…"))
+                            .item(item("Move to Other View"))
                             .item(item("Clone to Other View"))
                             .submenu(tr("Tab Color"), w, cx, move |menu, _, _| {
                                 ["Red", "Orange", "Green", "Blue", "Purple", "No Color"]
@@ -252,16 +351,19 @@ impl Pad {
                 div()
                     .id("new-text-tab")
                     .when(!prefs.lock_tabs, |d| {
-                        d.on_drop(cx.listener(|p, drag: &DragTab, _, cx| {
+                        d.on_drop(cx.listener(move |p, drag: &DragTab, w, cx| {
+                            if let Some(side) = side {
+                                p.drop_in_view(drag.0, side, w, cx);
+                            }
                             p.drop_tab(drag.0, usize::MAX, cx)
                         }))
                     })
                     .flex_1()
                     .min_w_0()
                     .h(px(height))
-                    .on_click(cx.listener(|p, event: &ClickEvent, w, cx| {
+                    .on_click(cx.listener(move |p, event: &ClickEvent, w, cx| {
                         if event.click_count() == 2 {
-                            p.insert(None, String::new(), w, cx);
+                            p.add_from_strip(side, w, cx);
                         }
                     })),
             );
@@ -282,6 +384,7 @@ impl Pad {
                 .child(icon(path, 15.))
         };
         div()
+            .id(("tab-strip", side.unwrap_or(2)))
             .flex()
             .items_center()
             .h(px(height + 1.))
@@ -298,7 +401,7 @@ impl Pad {
                     .items_center()
                     .child(strip)
                     .child(gpui_kit::component::scroll::ScrollableMask::vertical_wheel(
-                        &self.tab_scroll,
+                        scroll,
                     )),
             )
             .child(
@@ -307,21 +410,27 @@ impl Pad {
                     .items_center()
                     .flex_shrink_0()
                     .px_1()
-                    .when(self.tabs.len() > 1, |s| {
+                    .when(count > 1, |s| {
                         s.child(control("Previous tab", "icons/chevron-left.svg").on_click(
-                            cx.listener(|p, _, w, cx| {
-                                p.select((p.active + p.tabs.len() - 1) % p.tabs.len(), w, cx)
+                            cx.listener(move |p, _, w, cx| {
+                                if let Some(i) = prev {
+                                    p.open_from_strip(side, i, w, cx);
+                                }
                             }),
                         ))
                         .child(
                             control("Next tab", "icons/chevron-right.svg").on_click(cx.listener(
-                                |p, _, w, cx| p.select((p.active + 1) % p.tabs.len(), w, cx),
+                                move |p, _, w, cx| {
+                                    if let Some(i) = next {
+                                        p.open_from_strip(side, i, w, cx);
+                                    }
+                                },
                             )),
                         )
                     })
                     .child(
                         control("New tab", "icons/plus.svg").on_click(
-                            cx.listener(|p, _, w, cx| p.insert(None, String::new(), w, cx)),
+                            cx.listener(move |p, _, w, cx| p.add_from_strip(side, w, cx)),
                         ),
                     ),
             )
@@ -330,7 +439,9 @@ impl Pad {
     pub(super) fn toggle_wrap(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let tab = &mut self.tabs[self.active];
         tab.wrap = !tab.wrap;
-        for editor in std::iter::once(&tab.editor).chain(self.panes.mirror()) {
+        for editor in
+            std::iter::once(&tab.editor).chain(self.panes.mirror_for(tab.editor.entity_id()))
+        {
             editor.update(cx, |e, cx| e.set_soft_wrap(tab.wrap, w, cx));
         }
         self.schedule(cx);

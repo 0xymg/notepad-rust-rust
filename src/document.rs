@@ -3,6 +3,8 @@ pub mod monitor;
 
 pub(crate) const PAGED_THRESHOLD: u64 = 10 * 1024 * 1024;
 pub const LARGE_EDIT_LIMIT: u64 = files::EDITABLE_BYTES;
+/// Limit the decoded-search fallback and the largest selectable match together.
+pub(crate) const SEARCH_BUFFER_LIMIT: u64 = 64 * 1024 * 1024;
 use crate::files::{self, OpenMode, Utf16};
 use std::path::{Path, PathBuf};
 
@@ -14,7 +16,7 @@ pub struct Page {
     #[serde(default)]
     pub start: u64,
     #[serde(skip)]
-    pub extended: bool,
+    pub extra_pages: u64,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -266,7 +268,7 @@ impl Source {
             || hit.stamp.as_deref() != Some(self.stamp())
             || hit.range.start > hit.range.end
             || hit.range.end as u64 > page.size
-            || hit.range.len() > files::PAGE - 8
+            || hit.range.len() as u64 > SEARCH_BUFFER_LIMIT
         {
             return Err("Invalid or stale match".into());
         }
@@ -278,10 +280,20 @@ impl Source {
             (source, text) = self.read_page(index - 1)?;
         }
         let first = source.page.unwrap();
-        if hit.range.end as u64 > source.page_end(&text) && first.index + 1 < first.count {
-            let (_, more) = self.read_page(first.index + 1)?;
+        // An unbounded expression can match across many pages. Compute each
+        // UTF-16 chunk's disk width just once, and verify every read's stamp.
+        let mut end = source.page_end(&text);
+        for next in first.index + 1..first.count {
+            if hit.range.end as u64 <= end {
+                break;
+            }
+            let (page, more) = self.read_page(next)?;
+            if page.page.unwrap().start != end {
+                return Err("Invalid match continuation".into());
+            }
+            end = page.page_end(&more);
             text.push_str(&more);
-            source.page.as_mut().unwrap().extended = true;
+            source.page.as_mut().unwrap().extra_pages = next - first.index;
         }
         let range =
             source.text_offset(&text, start)?..source.text_offset(&text, hit.range.end as u64)?;
@@ -358,7 +370,7 @@ impl Source {
             count: data.size.div_ceil(files::PAGE as u64).max(1),
             size: data.size,
             start: range.start,
-            extended: false,
+            extra_pages: 0,
         });
         let source = Self {
             path,
@@ -439,7 +451,7 @@ impl Source {
         };
         if self.large_edit {
             if text.len() > files::EDITABLE_TEXT {
-                return Err("Large-file edits exceed the 48 MiB text limit".into());
+                return Err("Large-file edits exceed the 192 MiB text limit".into());
             }
             if !utf16 && !matches!(encoding, "UTF-8" | "UTF-8 BOM") {
                 return Err("Large-file editing requires UTF-8 or UTF-16".into());
@@ -450,7 +462,7 @@ impl Source {
                 text.len()
             };
             if (size + bom as usize) as u64 > LARGE_EDIT_LIMIT {
-                return Err("Editable mode is limited to 32 MiB on disk".into());
+                return Err("Editable mode is limited to 128 MiB on disk".into());
             }
         }
         let bytes = files::encode(text, encoding).map_err(|e| e.to_string())?;
@@ -692,7 +704,24 @@ mod page_tests {
         too_big.write_all(&vec![b'a'; files::PAGE]).unwrap();
         too_big.set_len(LARGE_EDIT_LIMIT + 1).unwrap();
         let (source, _) = Source::open_editor(&path).unwrap();
-        assert!(source.edit_large_file().unwrap_err().contains("32 MiB"));
+        assert!(source.edit_large_file().unwrap_err().contains("128 MiB"));
+    }
+
+    #[test]
+    fn opt_in_edit_saves_above_the_old_limit_and_still_rejects_stale_saves() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("editable.log");
+        let len = 33 * 1024 * 1024;
+        fs::write(&path, vec![b'x'; len]).unwrap();
+        let (source, _) = Source::open_editor(&path).unwrap();
+        let (mut editable, mut text, _) = source.edit_large_file().unwrap();
+        assert_eq!(text.len(), len);
+        text.push('🦀');
+        editable.save(&text).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), text.as_bytes());
+        fs::write(&path, "other editor").unwrap();
+        assert!(editable.save(&text).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"other editor");
     }
 
     #[test]

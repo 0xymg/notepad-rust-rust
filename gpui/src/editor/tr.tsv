@@ -669,3 +669,42 @@ Show Control Characters & Unicode EOL	Denetim Karakterlerini ve Unicode Satır S
 Show All Characters	Tüm Karakterleri Göster
 Show Indent Guide	Girinti Kılavuzunu Göster
 Show Wrap Symbol	Satır Kaydırma Sembolünü Göster
+Function Parameters Previous Hint	Önceki İşlev İmzası
+Function Parameters Next Hint	Sonraki İşlev İmzası
+Auto-Insert	Otomatik Ekleme
+HTML/XML close tag	HTML/XML kapanış etiketi
+Built-in pairs follow the document language.	Yerleşik çiftler belgenin diline göre çalışır.
+Matched pair	Eşleşen çift
+Apply pairs	Çiftleri uygula
+Pairs applied.	Çiftler uygulandı.
+Pairs changed in another window. Reopen this page.	Çiftler başka bir pencerede değişti. Bu sayfayı yeniden açın.
+Enter two visible characters per pair. Use a unique opener.	Her çift için iki görünür karakter girin. Açılış karakteri benzersiz olmalı.
+Opener	Açılış
+Closer	Kapanış
+File changed on disk	Dosya diskte değişti
+File missing or inaccessible	Dosya bulunamadı veya dosyaya erişilemiyor
+Your edits are still here	Düzenlemeleriniz korunuyor
+Reload	Yeniden Yükle
+Move to Other View	Diğer Görünüme Taşı
+Rotate Views	Görünümleri Döndür
+File Status	Dosya Durumu
+File Status Auto-Detection	Dosya Durumunu Otomatik Algıla
+Update unmodified files silently	Değiştirilmemiş dosyaları sessizce güncelle
+Scroll to the last line after update	Güncellemeden sonra son satıra kaydır
+Modified tabs keep your edits and show a warning.	Değişiklik yaptığınız sekmelerde düzenlemeleriniz korunur ve uyarı gösterilir.
+Open two tabs to move a document	Belgeyi taşımak için iki sekme açın
+Clone View requires an editable document	Görünümü çoğaltmak için düzenlenebilir bir belge gerekiyor
+Find history	Arama geçmişi
+Replace history	Değiştirme geçmişi
+Filter history	Filtre geçmişi
+Directory history	Klasör geçmişi
+No history	Geçmiş boş
+Swap Find with Replace	Bul ve Değiştir alanlarını takas et
+Copy Find to Replace	Bul alanını Değiştir alanına kopyala
+Copy Replace to Find	Değiştir alanını Bul alanına kopyala
+Transfer search text	Arama metnini aktar
+Two find buttons	İki arama düğmesi
+Replace and stop	Değiştir ve dur
+Opacity	Opaklık
+Document Switcher	Belge Değiştirici
+Release Control to switch · Esc to cancel	Geçmek için Control tuşunu bırakın · İptal için Esc

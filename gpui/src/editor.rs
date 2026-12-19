@@ -15,6 +15,7 @@ pub(crate) use desktop::route_files;
 use file_actions::{Output, SaveMode, SaveResult};
 mod shortcuts;
 mod smart;
+mod switcher;
 mod symbols;
 mod tags;
 mod toolbar;
@@ -123,6 +124,8 @@ actions!(
         PreviousResult,
         CompleteWord,
         SignatureHint,
+        NextSignature,
+        PreviousSignature,
         ExportNppSession,
         GoLine,
         RecentFiles,
@@ -162,6 +165,8 @@ actions!(
         MoveNewWindow,
         MoveOtherWindow,
         CloneView,
+        MoveToOtherView,
+        RotateViews,
         Open,
         OpenLog,
         ToggleMonitoring,
@@ -255,6 +260,16 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("shift-f2", PreviousMark, None),
         KeyBinding::new("cmd-alt-c", ColumnCursors, None),
         KeyBinding::new("cmd-shift-c", ColumnEditor, None),
+        KeyBinding::new(
+            "cmd-alt-up",
+            PreviousSignature,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
+            "cmd-alt-down",
+            NextSignature,
+            Some("Input && mode == editor"),
+        ),
         KeyBinding::new("cmd-alt-i", SignatureHint, Some("Input && mode == editor")),
         KeyBinding::new("cmd-shift-f11", views::FocusMode, None),
         KeyBinding::new("f12", PostIt, None),
@@ -515,6 +530,8 @@ fn document_menus(
                 MenuItem::Separator,
                 MenuItem::action("Complete Word", CompleteWord),
                 MenuItem::action("Function Parameters", SignatureHint),
+                MenuItem::action("Function Parameters Previous Hint", PreviousSignature),
+                MenuItem::action("Function Parameters Next Hint", NextSignature),
                 MenuItem::action("Clipboard History", panels::ToggleClipboardHistory)
                     .checked(checks.clipboard),
                 MenuItem::action("Character Panel", panels::ToggleCharacterPanel)
@@ -587,7 +604,9 @@ fn document_menus(
             symbols::menu(checks.symbols),
             MenuItem::Separator,
             MenuItem::action("Split or Join Editors", SplitView),
+            MenuItem::action("Move to Other View", MoveToOtherView),
             MenuItem::action("Clone to Other View", CloneView),
+            MenuItem::action("Rotate Views", RotateViews),
             MenuItem::action("Focus Other Editor", SwitchPane),
             MenuItem::action("Compare Editors", CompareTabs),
             MenuItem::Separator,
@@ -758,6 +777,8 @@ pub struct Pad {
     designer: Option<udl::Designer>,
     outline: Option<outline::Panel>,
     tab_scroll: ScrollHandle,
+    secondary_scroll: ScrollHandle,
+    switcher: switcher::State,
     command_scroll: ScrollHandle,
     frame: frame::Frame,
     manager: Option<windows::Manager>,
@@ -819,6 +840,8 @@ impl Pad {
             designer: None,
             outline: None,
             tab_scroll: ScrollHandle::new(),
+            secondary_scroll: ScrollHandle::new(),
+            switcher: Default::default(),
             command_scroll: ScrollHandle::new(),
             frame,
             manager: None,
@@ -850,7 +873,7 @@ impl Pad {
                 cx.on_next_frame(window, |pad, _, cx| pad.check_updates(false, cx));
             }
         }
-        Self::watch_file(cx);
+        Self::watch_file(window, cx);
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |w, cx| {
             view.update(cx, |this, cx| this.confirm_close(w, cx))
@@ -1094,9 +1117,10 @@ impl Pad {
         }
         self.dismiss_tools();
         self.panes.select(old, next);
+        self.panes.sync_viewports(cx);
         self.active = index;
         self.frame.dirty = true;
-        self.tab_scroll.scroll_to_item(index);
+        self.reveal_current_tab();
         self.status.clear();
         let tab = &self.tabs[index];
         w.set_window_title(&format!("{} — {}", tab.title, PRODUCT.trim()));
@@ -1420,6 +1444,9 @@ impl Pad {
     }
 
     fn close(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.panes.review.is_none() && self.close_clone(w, cx) {
+            return;
+        }
         self.close_then(windows::Batch::closing(), w, cx);
     }
 
@@ -1516,7 +1543,9 @@ impl Render for Pad {
             soft,
             muted,
         } = colors;
+        self.track_switcher(w);
         let root = div()
+            .on_modifiers_changed(cx.listener(Self::switcher_modifiers))
             .size_full()
             .flex()
             .flex_col()
@@ -1598,6 +1627,7 @@ impl Render for Pad {
             )
             .when(
                 !focus_mode
+                    && (!self.panes.split() || self.panes.review.is_some())
                     && !self.settings.prefs.hide_tabs
                     && (!self.settings.prefs.hide_single || self.tabs.len() > 1),
                 |s| s.child(self.tab_strip(colors, cx)),
@@ -1621,6 +1651,8 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &ShowFunctionList, w, cx| p.toggle_outline(w, cx)))
             .on_action(cx.listener(|p, _: &CompleteWord, w, cx| p.complete(w, cx)))
             .on_action(cx.listener(|p, _: &SignatureHint, w, cx| p.signature_hint(w, cx)))
+            .on_action(cx.listener(|p, _: &PreviousSignature, w, cx| p.cycle_signature(-1, w, cx)))
+            .on_action(cx.listener(|p, _: &NextSignature, w, cx| p.cycle_signature(1, w, cx)))
             .on_action(cx.listener(|p, _: &panels::ToggleClipboardHistory, _, cx| {
                 p.toggle_clipboard_history(cx)
             }))
@@ -1707,6 +1739,8 @@ impl Render for Pad {
                 p.gutter_click(e, w, cx)
             }))
             .on_action(cx.listener(|p, _: &CloneView, w, cx| p.clone_view(w, cx)))
+            .on_action(cx.listener(|p, _: &MoveToOtherView, w, cx| p.move_to_other_view(w, cx)))
+            .on_action(cx.listener(|p, _: &RotateViews, w, cx| p.rotate_views(w, cx)))
             .on_action(cx.listener(|p, _: &MoveNewWindow, _, cx| {
                 p.new_window(Some(p.tabs[p.active].editor.entity_id()), cx)
             }))
@@ -1986,12 +2020,8 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &FindInResults, w, cx| p.find_in_results(w, cx)))
             .on_action(cx.listener(|p, _: &NextResult, w, cx| p.next_result(false, w, cx)))
             .on_action(cx.listener(|p, _: &PreviousResult, w, cx| p.next_result(true, w, cx)))
-            .on_action(
-                cx.listener(|p, _: &NextTab, w, cx| p.select((p.active + 1) % p.tabs.len(), w, cx)),
-            )
-            .on_action(cx.listener(|p, _: &PreviousTab, w, cx| {
-                p.select((p.active + p.tabs.len() - 1) % p.tabs.len(), w, cx)
-            }))
+            .on_action(cx.listener(|p, _: &NextTab, w, cx| p.switch_tab(false, w, cx)))
+            .on_action(cx.listener(|p, _: &PreviousTab, w, cx| p.switch_tab(true, w, cx)))
             .children(self.language_panel(soft, line, ink, cx))
             .children(self.external_banner(soft, line, cx))
             .children(self.monitor_bar(colors, cx))
@@ -2021,8 +2051,12 @@ impl Render for Pad {
                             } else {
                                 format!(
                                     "Read only   ·   Page {} of {}   ·   {:.2} MiB",
-                                    if page.extended {
-                                        format!("{}–{}", page.index + 1, page.index + 2)
+                                    if page.extra_pages != 0 {
+                                        format!(
+                                            "{}–{}",
+                                            page.index + 1,
+                                            page.index + 1 + page.extra_pages
+                                        )
                                     } else {
                                         (page.index + 1).to_string()
                                     },
@@ -2115,6 +2149,7 @@ impl Render for Pad {
             .children(self.designer_panel(colors, cx))
             .children(self.column_dialog(w, cx))
             .children(self.tools_panel(colors, cx))
+            .children(self.switcher_panel(colors, w, cx))
             .into_any_element()
     }
 }

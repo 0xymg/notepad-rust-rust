@@ -1,6 +1,6 @@
 //! An explicit session file is a list of references, never a recovery checkpoint.
 //! Do not serialize drafts, file revisions, directory trees, or recent history.
-use super::{Layout, Record, Session};
+use super::{Layout, Record, Session, TabGroups};
 use crate::{document::Source, encoding::Encoding};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,6 +19,8 @@ pub struct SessionFile {
     version: u8,
     pub active: usize,
     pub layout: Option<Layout>,
+    #[serde(default, skip_serializing_if = "TabGroups::is_empty")]
+    pub groups: TabGroups,
     tabs: Vec<Reference>,
 }
 
@@ -56,6 +58,7 @@ pub struct Opened {
     pub skipped: usize,
     pub active: usize,
     pub layout: Option<Layout>,
+    pub groups: TabGroups,
     pub views: std::collections::HashMap<usize, ViewState>,
 }
 
@@ -103,7 +106,15 @@ impl SessionFile {
                 other => other,
             })
         });
-        Self::from_references(active.unwrap_or(0), layout, tabs)
+        let mut file = Self::from_references(active.unwrap_or(0), layout, tabs)?;
+        if layout.is_some() {
+            file.groups = TabGroups {
+                right: window.groups.right.into_iter().filter_map(index).collect(),
+                shared: window.groups.shared.into_iter().filter_map(index).collect(),
+                stacked: window.groups.stacked,
+            };
+        }
+        Ok(file)
     }
 
     pub fn from_references(
@@ -115,6 +126,7 @@ impl SessionFile {
             version: 1,
             active,
             layout,
+            groups: TabGroups::default(),
             tabs,
         };
         result.validate()?;
@@ -131,6 +143,15 @@ impl SessionFile {
         }
         if self.tabs.is_empty() || self.tabs.len() > MAX_TABS || self.active >= self.tabs.len() {
             return Err("A session needs 1–256 files and a valid active tab".into());
+        }
+        let right: HashSet<_> = self.groups.right.iter().copied().collect();
+        let shared: HashSet<_> = self.groups.shared.iter().copied().collect();
+        if right.len() != self.groups.right.len()
+            || shared.len() != self.groups.shared.len()
+            || !shared.is_subset(&right)
+            || right.iter().any(|&i| i >= self.tabs.len())
+        {
+            return Err("Invalid tab groups".into());
         }
         let mut paths = HashSet::new();
         for tab in &self.tabs {
@@ -213,6 +234,7 @@ impl SessionFile {
             records,
             active: self.active,
             layout: self.layout,
+            groups: self.groups,
             views,
         })
     }
@@ -278,6 +300,11 @@ mod tests {
         let session = Session {
             active: 2,
             layout: Some(Layout::Split { left: 1, right: 2 }),
+            groups: TabGroups {
+                right: vec![0, 1, 2],
+                shared: vec![0, 1],
+                stacked: true,
+            },
             tabs: vec![tab, record(&first), record(&last)],
             ..Default::default()
         };
@@ -303,6 +330,14 @@ mod tests {
             .unwrap();
         assert_eq!(loaded.layout, Some(Layout::Split { left: 0, right: 1 }));
         assert_eq!(loaded.active, 1);
+        assert_eq!(
+            loaded.groups,
+            TabGroups {
+                right: vec![0, 1],
+                shared: vec![0],
+                stacked: true
+            }
+        );
         assert!(loaded.records[1].1.pinned);
         assert!(loaded.records[1].1.read_only);
         assert_eq!(loaded.records[1].1.tab_color, Some(2));

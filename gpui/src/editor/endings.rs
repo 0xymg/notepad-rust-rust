@@ -52,7 +52,7 @@ impl Pad {
             t.classic_mac = classic;
             t.editor
                 .update(cx, |state, cx| state.nrr_set_classic_mac(classic, cx));
-            if let Some(mirror) = self.panes.mirror() {
+            if let Some(mirror) = self.panes.mirror_for(t.editor.entity_id()) {
                 mirror.update(cx, |state, cx| state.nrr_set_classic_mac(classic, cx));
             }
             t.revision += 1;

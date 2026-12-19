@@ -150,6 +150,7 @@ fn parse(text: &str, base: &Path) -> Result<Parsed, String> {
     let active_pane = usize::from(number::<u8>(session, "activeView") == Some(1));
     let mut tabs = Vec::<Reference>::new();
     let mut by_path = HashMap::new();
+    let mut members = [HashSet::new(), HashSet::new()];
     let mut active = [None, None];
     let mut selected_views = [None, None];
     let mut skipped = 0;
@@ -181,6 +182,7 @@ fn parse(text: &str, base: &Path) -> Result<Parsed, String> {
                     id
                 }
             };
+            members[pane].insert(id);
             if index == selected || active[pane].is_none() {
                 active[pane] = Some(id);
                 selected_views[pane] = reference.view.clone();
@@ -206,11 +208,21 @@ fn parse(text: &str, base: &Path) -> Result<Parsed, String> {
     if tabs.is_empty() {
         return Err("Session has no local file references. Windows drive and network paths must be relinked.".into());
     }
-    let file = SessionFile::from_references(
+    let mut file = SessionFile::from_references(
         active[active_pane].or(active[1 - active_pane]).unwrap_or(0),
         layout,
         tabs,
     )?;
+    if layout.is_some() {
+        for id in 0..file.references().len() {
+            if members[1].contains(&id) {
+                file.groups.right.push(id);
+                if members[0].contains(&id) {
+                    file.groups.shared.push(id);
+                }
+            }
+        }
+    }
     Ok(Parsed {
         file,
         skipped,
@@ -277,6 +289,8 @@ fn encode(file: &SessionFile, clone: Option<&ViewState>) -> Result<String, Strin
         {
             selected[1 - pane] = panes[1 - pane].len();
             panes[1 - pane].push((reference, Some(view)));
+        } else if file.groups.shared.contains(&index) {
+            panes[1 - pane].push((reference, reference.view.as_ref()));
         }
     }
     let mut xml = format!(
@@ -385,6 +399,22 @@ mod tests {
             let output = encode(&session.file, None).unwrap();
             assert!(output.contains(&attrs), "{encoding:?}");
         }
+    }
+
+    #[test]
+    fn background_clone_keeps_its_group_in_xml() {
+        let xml = r#"<NotepadPlus><Session activeView="1">
+            <mainView activeIndex="1"><File filename="/one"/><File filename="/two"/></mainView>
+            <subView activeIndex="0"><File filename="/three"/><File filename="/one"/></subView>
+        </Session></NotepadPlus>"#;
+        let base = Path::new("/");
+        let file = parse(xml, base).unwrap().file;
+        assert_eq!(file.groups.shared, [0]);
+        assert_eq!(file.groups.right, [0, 2]);
+        let reopened = parse(&encode(&file, None).unwrap(), base).unwrap().file;
+        assert_eq!(reopened.layout, file.layout);
+        assert_eq!(reopened.active, file.active);
+        assert_eq!(reopened.groups, file.groups);
     }
 
     #[test]

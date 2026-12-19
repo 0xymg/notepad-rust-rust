@@ -1,10 +1,32 @@
 //! Streaming search over UTF-8 and UTF-16 files. Match ranges are physical file offsets.
 use super::{Hit, Query};
 use crate::{
-    document::Source,
+    document::{SEARCH_BUFFER_LIMIT, Source},
     files::{self, PAGE, Utf16, version},
 };
-use std::{borrow::Cow, io::Read};
+use std::{borrow::Cow, cell::Cell, io::Read};
+
+// Directory search skips unreadable files, but should never silently
+// suppress a failing pattern or count it as a file decoding problem.
+pub(super) enum ScanError {
+    File(String),
+    Pattern(String),
+    NeedsStream,
+}
+
+impl From<String> for ScanError {
+    fn from(reason: String) -> Self {
+        Self::File(reason)
+    }
+}
+
+impl From<&str> for ScanError {
+    fn from(reason: &str) -> Self {
+        Self::File(reason.into())
+    }
+}
+
+const NEEDS_STREAM: &str = "This pattern needs the whole file (limit 64 MiB). Use a shorter bounded pattern without lookaround or backreferences, or search the current page.";
 
 struct DecodedWindow<'a> {
     text: Cow<'a, str>,
@@ -80,7 +102,7 @@ impl Query {
     }
 
     /// Apply a result-line filter before truncation, using physical offsets
-    /// and the same bounded streaming scan as a regular paged search.
+    /// and the same streaming or buffered scan as a regular paged search.
     pub fn paged_where(
         &self,
         source: &Source,
@@ -88,15 +110,11 @@ impl Query {
         include: impl Fn(usize) -> bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<Hit>, String> {
-        if self.regex.regular().is_none() {
-            return Err(
-                "Lookaround and backreferences require Page or an editable document".into(),
-            );
-        }
-        let width = self
-            .paged_width()
-            .ok_or("Use a bounded pattern for paged files, e.g. .{0,80} instead of .*")?;
-        self.scan_pages_where(source, limit, width, false, include, cancelled)
+        self.scan_pages_where(source, limit, self.paged_width(), false, include, cancelled)
+            .map_err(|error| match error {
+                ScanError::File(e) | ScanError::Pattern(e) => e,
+                ScanError::NeedsStream => NEEDS_STREAM.into(),
+            })
     }
 
     pub(super) fn paged_width(&self) -> Option<usize> {
@@ -118,29 +136,75 @@ impl Query {
         &self,
         source: &Source,
         limit: usize,
-        width: usize,
+        width: Option<usize>,
         one_per_line: bool,
         cancelled: impl Fn() -> bool,
-    ) -> Result<Vec<Hit>, String> {
+    ) -> Result<Vec<Hit>, ScanError> {
         self.scan_pages_where(source, limit, width, one_per_line, |_| true, cancelled)
+    }
+
+    fn buffered_hits(
+        &self,
+        source: &Source,
+        raw: Vec<u8>,
+        limit: usize,
+        one_per_line: bool,
+        include: impl Fn(usize) -> bool,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<Hit>, ScanError> {
+        let (mut text, _) = files::decode(&raw, source.encoding()).map_err(|e| e.to_string())?;
+        drop(raw);
+        if let Some(normalized) = files::page_lines(&text) {
+            text = normalized;
+        }
+        let last = Cell::new(0);
+        let mut hits = self
+            .try_hits_where(
+                &text,
+                0..text.len(),
+                limit,
+                |line| include(line) && (!one_per_line || last.replace(line) != line),
+                &cancelled,
+            )
+            .map_err(ScanError::Pattern)?;
+        let mut previous = 0;
+        let mut disk = source.content_start();
+        for hit in &mut hits {
+            if cancelled() {
+                return Err("Search cancelled".into());
+            }
+            for offset in [&mut hit.range.start, &mut hit.range.end] {
+                let part = &text[previous..*offset];
+                disk += if Utf16::for_encoding(source.encoding()).is_some() {
+                    part.encode_utf16().count() * 2
+                } else {
+                    part.len()
+                };
+                previous = *offset;
+                *offset = disk;
+            }
+            hit.disk_offsets = true;
+            hit.stamp = Some(source.stamp().to_owned());
+        }
+        if cancelled() {
+            return Err("Search cancelled".into());
+        }
+        Ok(hits)
     }
 
     fn scan_pages_where(
         &self,
         source: &Source,
         limit: usize,
-        width: usize,
+        width: Option<usize>,
         one_per_line: bool,
         include: impl Fn(usize) -> bool,
         cancelled: impl Fn() -> bool,
-    ) -> Result<Vec<Hit>, String> {
-        let regex = self.regex.regular().ok_or("Expected a bounded pattern")?;
+    ) -> Result<Vec<Hit>, ScanError> {
         let page = source.page().ok_or("Expected a paged file")?;
         let utf16 = Utf16::for_encoding(source.encoding());
         let factor = if utf16.is_some() { 2 } else { 1 };
-        if width * factor > PAGE - 8 {
-            return Err("Use a shorter bounded pattern for UTF-16 paging".into());
-        }
+        let width = width.filter(|width| width * factor <= PAGE - 8);
         if utf16.is_some() && !page.size.is_multiple_of(2) {
             return Err("Odd UTF-16 length".into());
         }
@@ -153,6 +217,29 @@ impl Query {
         {
             return Err(changed.into());
         }
+        let Some(width) = width else {
+            // Fixed overlap cannot prove where a greedy expression ends.
+            // Decode once within a known byte budget and map only returned
+            // hits, avoiding a per-codepoint index for multi-MiB UTF-16.
+            if page.size > SEARCH_BUFFER_LIMIT {
+                return Err(ScanError::NeedsStream);
+            }
+            if cancelled() {
+                return Err("Search cancelled".into());
+            }
+            let mut raw = vec![0; page.size as usize];
+            for chunk in raw.chunks_mut(PAGE) {
+                if cancelled() {
+                    return Err("Search cancelled".into());
+                }
+                file.read_exact(chunk).map_err(|e| e.to_string())?;
+            }
+            let hits = self.buffered_hits(source, raw, limit, one_per_line, include, cancelled)?;
+            files::verify_open(&file, source.path(), source.stamp(), changed)
+                .map_err(|e| e.to_string())?;
+            return Ok(hits);
+        };
+        let regex = self.regex.regular().ok_or("Expected a bounded pattern")?;
         let mut hits = vec![];
         let mut buf = vec![0; (PAGE + width + 16) * factor];
         let (mut base, mut filled, mut cursor, mut line) = (0usize, 0usize, 0usize, 1usize);
@@ -355,7 +442,10 @@ mod tests {
             assert_eq!(hits.len(), 1);
             let page = file.read_match(&hits[0]).unwrap();
             assert_eq!(&page.text[page.range], term);
-            assert_eq!(page.source.page().unwrap().extended, term.contains("BEGIN"));
+            assert_eq!(
+                page.source.page().unwrap().extra_pages != 0,
+                term.contains("BEGIN")
+            );
         }
     }
 
@@ -381,7 +471,7 @@ mod tests {
             assert_eq!(&loaded.text[loaded.range], "rustpad");
             let page = loaded.source.page().unwrap();
             assert_eq!(page.index as usize, start / PAGE);
-            assert_eq!(page.extended, start == offsets[0]);
+            assert_eq!(page.extra_pages != 0, start == offsets[0]);
         }
         let calls = std::cell::Cell::new(0);
         assert!(
@@ -396,6 +486,82 @@ mod tests {
     }
 
     #[test]
+    fn buffered_matches_preserve_disk_offsets_across_pages_and_classic_breaks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("buffered.log");
+        let body = format!("🦀BEGIN東京END\r🦀BEGIN{}END\r\n東京", "字".repeat(145_000));
+        let query = Query::new("BEGIN.*END", Mode::Regex, true, false).unwrap();
+        for encoding in ["UTF-8 BOM", "UTF-16 BE", "UTF-16 LE"] {
+            fs::write(&path, files::encode(&body, encoding).unwrap()).unwrap();
+            let source = Source::open_editor(&path).unwrap().0;
+            let hits = query.paged_where(&source, 1, |n| n == 2, || false).unwrap();
+            assert_eq!(hits.len(), 1);
+            let hit = &hits[0];
+            assert_eq!(hit.line, 2);
+            let start = files::encode("🦀BEGIN東京END\r🦀", encoding).unwrap().len();
+            assert_eq!(hit.range.start, start);
+            assert!(hit.range.len() > PAGE * 4);
+            let found = source.read_match(hit).unwrap();
+            assert_eq!(
+                found.source.page().unwrap().extra_pages,
+                (hit.range.end as u64 - 1) / PAGE as u64
+            );
+            assert_eq!(
+                &found.text[found.range],
+                body.split('\r').nth(1).unwrap().trim_start_matches('🦀')
+            );
+            let look = Query::new("(?<=🦀)BEGIN", Mode::Regex, true, false).unwrap();
+            let both = look.paged(&source, 2, || false).unwrap();
+            assert_eq!(both.len(), 2);
+            assert_eq!(both[1].range.start, start);
+            let calls = Cell::new(0);
+            assert!(
+                query
+                    .paged(&source, 10, || {
+                        calls.set(calls.get() + 1);
+                        calls.get() > 2
+                    })
+                    .unwrap_err()
+                    .contains("cancelled")
+            );
+            fs::write(&path, "changed").unwrap();
+            assert!(
+                query
+                    .paged(&source, 1, || false)
+                    .unwrap_err()
+                    .contains("changed")
+            );
+        }
+    }
+
+    #[test]
+    fn oversized_files_keep_streaming_without_whole_file_allocations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("oversized.log");
+        fs::write(&path, vec![b'x'; PAGE * 2]).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(SEARCH_BUFFER_LIMIT + 1)
+            .unwrap();
+        let source = Source::open_editor(&path).unwrap().0;
+        let query = Query::new("x.*", Mode::Regex, true, false).unwrap();
+        assert_eq!(query.paged(&source, 1, || false).unwrap_err(), NEEDS_STREAM);
+        let direct = Query::new("xx", Mode::Literal, true, false).unwrap();
+        assert_eq!(direct.paged(&source, 1, || false).unwrap()[0].range, 0..2);
+        let scope = crate::search::FileScope {
+            paths: vec![path],
+            filters: String::new(),
+            recursive: false,
+            hidden: false,
+        };
+        let report = query.search_in(&scope, || false).unwrap();
+        assert_eq!(report.skipped.unbounded, 1);
+        assert!(report.skipped.summary().contains("64 MiB"));
+    }
+
+    #[test]
     fn cancellation_limits_and_rotation() {
         let (_dir, file) = fixture(&"x".repeat(PAGE * 6));
         let query = Query::new("x", Mode::Literal, true, false).unwrap();
@@ -406,7 +572,8 @@ mod tests {
             Query::new("a.*b", Mode::Regex, true, false)
                 .unwrap()
                 .paged(&file, 3, || false)
-                .is_err()
+                .unwrap()
+                .is_empty()
         );
         fs::write(file.path(), "new").unwrap();
         assert!(file.read_match(&hits[0]).is_err());

@@ -139,7 +139,7 @@ impl Tail {
             count,
             size,
             start: base + begin as u64,
-            extended: false,
+            extra_pages: 0,
         };
         Ok(Self {
             change: change(previous, &stamp, size),
