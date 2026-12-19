@@ -4,10 +4,12 @@ cd "$(dirname "$0")/.."
 name=$(cat PRODUCT_NAME)
 [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9.\ _-]*$ ]] || exit 1
 id="sh.312.rspad.gpui"
+display=NotepadRR
 if [[ "${1:-}" == "--diagnostics" ]]; then
     directory=$(mktemp -d "$PWD/target/test-gpui-XXXXXX")
     id="$id.check.$(basename "$directory")"
     name="${name}Check"
+    display="$name"
     app="$directory/$name.app"
     scripts/gpui.sh build --locked --features diagnostics
 else
@@ -24,17 +26,46 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
 <key>CFBundleName</key><string>$name</string>
-<key>CFBundleDisplayName</key><string>$name</string>
+<key>CFBundleDisplayName</key><string>$display</string>
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>18</string>
+<key>CFBundleVersion</key><string>19</string>
 <key>CFBundleShortVersionString</key><string>0.9.9</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
 PLIST
+if [[ "${1:-}" != "--diagnostics" ]]; then
+    # Keep test apps out of Finder's list of document and URL handlers.
+    python3 - "$app/Contents/Info.plist" <<'PYPLIST'
+import plistlib, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+info = plistlib.loads(path.read_bytes())
+info["CFBundleDocumentTypes"] = [{
+    "CFBundleTypeName": "Text and source code",
+    "CFBundleTypeRole": "Editor",
+    "LSHandlerRank": "Alternate",
+    "LSItemContentTypes": [
+        "public.plain-text", "public.source-code", "public.script",
+        "public.utf8-plain-text", "public.utf16-plain-text",
+        "public.json", "public.xml", "public.html", "public.yaml",
+        "public.delimited-values-text", "public.comma-separated-values-text",
+        "public.tab-separated-values-text", "net.daringfireball.markdown",
+        "com.apple.log", "public.css", "public.javascript",
+    ],
+}]
+info["CFBundleURLTypes"] = [{
+    "CFBundleURLName": info["CFBundleIdentifier"] + ".new",
+    "CFBundleURLSchemes": ["notepadrr-new"],
+    "CFBundleTypeRole": "Editor",
+}]
+path.write_bytes(plistlib.dumps(info))
+PYPLIST
+    scripts/package-finder.sh "$app"
+fi
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 echo "$app"

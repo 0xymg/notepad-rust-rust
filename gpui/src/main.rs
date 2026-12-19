@@ -35,6 +35,9 @@ fn main() {
     let application = gpui_kit::application();
     #[cfg(feature = "editor")]
     let application = application.with_assets(editor::EditorAssets);
+    // Finder can send its initial open event before the first window exists.
+    #[cfg(feature = "editor")]
+    let requests = editor::finder::listen(&application);
     application.run(move |cx| {
         #[cfg(feature = "diagnostics")]
         let run_us = started.elapsed().as_micros();
@@ -72,7 +75,11 @@ fn main() {
                 #[cfg(feature = "diagnostics")]
                 let window_us = started.elapsed().as_micros();
                 #[cfg(feature = "editor")]
-                let view = cx.new(|cx| editor::Pad::new(window, cx));
+                let view = cx.new(|cx| {
+                    let pad = editor::Pad::new(window, cx);
+                    editor::Pad::receive_files(requests, window, cx);
+                    pad
+                });
                 #[cfg(not(feature = "editor"))]
                 let view = cx.new(|_| Shell);
                 #[cfg(feature = "diagnostics")]

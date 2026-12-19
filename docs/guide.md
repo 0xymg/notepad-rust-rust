@@ -1,6 +1,25 @@
 # Editor guide
 
-Local development builds for Apple Silicon, macOS 14 or newer. Both use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The Finder name, executable, menus and window titles follow the new name. The identifiers remain stable.
+Local development builds for Apple Silicon, macOS 14 or newer. Both use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle uses NotepadRR as its macOS display name. The identifiers remain stable.
+
+## Finder integration
+
+Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. The local package and its Finder extension are ad hoc signed. This build has no Developer ID signature or Apple notarization.
+
+**Open With** works independently of the extension. Select text files and choose NotepadRR from the standard Finder menu. A new launch waits for session recovery, then opens the files in tabs. Selecting a file already open activates its tab and keeps unsaved changes.
+
+**Settings → Preferences → File Association → Set as default…** asks before changing the macOS handler for the plain text type associated with `.txt`. To choose another type or undo a change, select a representative file in Finder, press ⌘I, choose the app under **Open with** and click **Change All**.
+
+**Manage Finder Extensions…** opens the macOS controls for the optional NotepadRR Finder extension. Enable it there to add the following menus. Use the same controls to turn it off.
+
+| Right-click target | Action |
+| --- | --- |
+| Empty space in a Finder folder | **New File → Text File** suggests `Untitled.txt`. |
+| Empty space in a Finder folder | **New File → Rich Text Document** creates a valid `.rtf` and opens it in your system RTF editor. |
+| Empty space in a Finder folder | **New File → Blank Document** suggests `Untitled` without an extension. |
+| One or more recognized text or source files | **Open with NotepadRR** opens the selection in tabs. |
+
+The save dialog starts in the clicked folder. Choose an unused name and confirm to create the file. The editor will not overwrite an existing file from this menu. Text and blank files open in NotepadRR. The extension requests menus for folders under the filesystem root. It does not scan directories, read document contents or apply badges.
 
 ## GPUI Kit 1.0.0
 

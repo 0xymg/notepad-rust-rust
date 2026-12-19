@@ -1,0 +1,34 @@
+#!/bin/bash
+set -euo pipefail
+app=$1
+info="$app/Contents/Info.plist"
+plugin="$app/Contents/PlugIns/NotepadRR.appex"
+id=$(plutil -extract CFBundleIdentifier raw "$info")
+build=$(plutil -extract CFBundleVersion raw "$info")
+version=$(plutil -extract CFBundleShortVersionString raw "$info")
+mkdir -p "$plugin/Contents/MacOS"
+xcrun clang -Os -Wall -Werror -fobjc-arc -fblocks -fapplication-extension \
+    -mmacosx-version-min=14.0 -framework AppKit -framework Foundation \
+    -framework UniformTypeIdentifiers -framework FinderSync -Wl,-e,_NSExtensionMain \
+    mac/Finder/FinderSync.m -o "$plugin/Contents/MacOS/NotepadRR"
+cat > "$plugin/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>NotepadRR</string>
+<key>CFBundleDisplayName</key><string>NotepadRR</string>
+<key>CFBundleExecutable</key><string>NotepadRR</string>
+<key>CFBundleIdentifier</key><string>$id.finder</string>
+<key>CFBundlePackageType</key><string>XPC!</string>
+<key>CFBundleVersion</key><string>$build</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSExtension</key><dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.FinderSync</string>
+    <key>NSExtensionPrincipalClass</key><string>NotepadRRFinder</string>
+</dict>
+</dict></plist>
+PLIST
+plutil -lint "$plugin/Contents/Info.plist"
+codesign --force --sign - --entitlements mac/Finder/Extension.entitlements "$plugin"
+codesign --verify --strict "$plugin"

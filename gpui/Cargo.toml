@@ -10,7 +10,7 @@ publish = false
 [features]
 diagnostics = []
 default = ["syntax"]
-editor = ["dep:anyhow", "dep:lsp-types", "dep:roxmltree", "dep:regex", "dep:jiff", "dep:similar", "gpui-kit/component", "gpui-kit/assets"]
+editor = ["dep:async-channel", "dep:url", "dep:anyhow", "dep:lsp-types", "dep:roxmltree", "dep:regex", "dep:jiff", "dep:similar", "gpui-kit/component", "gpui-kit/assets"]
 # Keep cc 1.2.67 in Cargo.lock. tree-sitter-sequel requires ~1.2.1
 # and tree-sitter 0.27.3 requires ^1.2.63.
 syntax = [
@@ -21,7 +21,12 @@ syntax = [
     "gpui-kit/syntect",
 ]
 
+[build-dependencies]
+cc = "~1.2.63"
+
 [dependencies]
+async-channel = { version = "2", optional = true }
+url = { version = "2", optional = true }
 anyhow = { version = "1", optional = true }
 lsp-types = { version = "0.97", optional = true }
 roxmltree = { version = "0.21", optional = true }

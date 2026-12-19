@@ -1,0 +1,227 @@
+//! Queue Launch Services deliveries across startup, session restore and multi-file opens.
+use super::*;
+use async_channel::Receiver;
+use url::Url;
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn nrr_manage_finder();
+    fn nrr_default_text();
+}
+
+pub(super) fn manage_extension() {
+    #[cfg(target_os = "macos")]
+    // SAFETY: settings actions run on the AppKit main thread.
+    unsafe {
+        nrr_manage_finder()
+    }
+}
+
+pub(super) fn default_text() {
+    #[cfg(target_os = "macos")]
+    // SAFETY: settings actions run on the AppKit main thread.
+    unsafe {
+        nrr_default_text()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Template {
+    Text,
+    Rich,
+    Blank,
+}
+
+impl Template {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Text => "Untitled.txt",
+            Self::Rich => "Untitled.rtf",
+            Self::Blank => "Untitled",
+        }
+    }
+
+    fn create(self, mut path: PathBuf) -> std::io::Result<PathBuf> {
+        use std::io::Write;
+        if self == Self::Rich
+            && !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("rtf"))
+        {
+            path.as_mut_os_string().push(".rtf");
+        }
+        let mut file = std::fs::File::create_new(&path)?;
+        if self == Self::Rich {
+            file.write_all(br"{\rtf1\ansi\deff0{\fonttbl{\f0 Helvetica;}}\f0\fs24 }")?;
+        }
+        Ok(path)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Request {
+    Open(PathBuf),
+    New(Template, PathBuf),
+}
+
+fn parse(raw: &str) -> Option<Request> {
+    let url = Url::parse(raw).ok()?;
+    if url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
+    }
+    let request = match url.scheme() {
+        "file" if url.host().is_none() => Request::Open(url.to_file_path().ok()?),
+        "notepadrr-new" => {
+            let template = match url.host_str()? {
+                "text" => Template::Text,
+                "rich" => Template::Rich,
+                "blank" => Template::Blank,
+                _ => return None,
+            };
+            let folder = Url::parse(&format!("file://{}", url.path()))
+                .ok()?
+                .to_file_path()
+                .ok()?;
+            Request::New(template, folder)
+        }
+        _ => return None,
+    };
+    let (Request::Open(path) | Request::New(_, path)) = &request;
+    (path.is_absolute() && !path.as_os_str().as_encoded_bytes().contains(&0)).then_some(request)
+}
+
+pub(crate) fn listen(app: &Application) -> Receiver<Request> {
+    let (sender, receiver) = async_channel::unbounded();
+    for arg in std::env::args_os()
+        .skip(1)
+        .filter(|s| !s.to_string_lossy().starts_with('-'))
+    {
+        let _ = sender.try_send(Request::Open(PathBuf::from(arg)));
+    }
+    app.on_open_urls(move |urls| {
+        for request in urls.iter().filter_map(|s| parse(s)) {
+            let _ = sender.try_send(request);
+        }
+    });
+    receiver
+}
+
+impl Pad {
+    pub(crate) fn receive_files(requests: Receiver<Request>, w: &Window, cx: &mut Context<Self>) {
+        cx.spawn_in(w, async move |view, cx| {
+            while let Ok(request) = requests.recv().await {
+                let path = match request {
+                    Request::Open(path) => path,
+                    Request::New(template, directory) => {
+                        // A URL is only a suggestion. The user must choose a destination.
+                        let Ok(dialog) = view.update_in(cx, |_, _, cx| {
+                            cx.prompt_for_new_path(&directory, Some(template.name()))
+                        }) else {
+                            break;
+                        };
+                        let Ok(Ok(Some(target))) = dialog.await else {
+                            continue;
+                        };
+                        match cx
+                            .background_spawn(async move { template.create(target) })
+                            .await
+                        {
+                            Ok(path) if template == Template::Rich => {
+                                let _ = view.update(cx, |_, cx| cx.open_with_system(&path));
+                                continue;
+                            }
+                            Ok(path) => path,
+                            Err(error) => {
+                                let _ = view.update(cx, |pad, cx| {
+                                    pad.status = format!("Could not create file · {error}");
+                                    cx.notify();
+                                });
+                                continue;
+                            }
+                        }
+                    }
+                };
+                // Opening before restore could duplicate a recovered draft. Starting
+                // the next read too early would invalidate the previous open_request.
+                loop {
+                    match view.update_in(cx, |pad, w, cx| {
+                        if pad.loading() || pad.writing_files {
+                            return None;
+                        }
+                        if let Some(index) = pad.tabs.iter().position(|tab| {
+                            tab.file.as_ref().is_some_and(|file| file.path() == path)
+                        }) {
+                            pad.select(index, w, cx);
+                            return Some(Task::ready(()));
+                        }
+                        Some(pad.load_task(path.clone(), String::new(), None, w, cx))
+                    }) {
+                        Ok(Some(task)) => {
+                            task.await;
+                            break;
+                        }
+                        Ok(None) => {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(25))
+                                .await
+                        }
+                        Err(_) => return,
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PathBuf, Request, Template, parse};
+    #[test]
+    fn local_paths_decode_once() {
+        assert_eq!(
+            parse("file:///tmp/%C4%B0zmir%20%23%2520%2B.txt"),
+            Some(Request::Open(PathBuf::from("/tmp/İzmir #%20+.txt")))
+        );
+        assert_eq!(
+            parse("notepadrr-new://text/Users/a%20b/%23notes"),
+            Some(Request::New(
+                Template::Text,
+                PathBuf::from("/Users/a b/#notes")
+            ))
+        );
+        for url in [
+            "https://example.com/",
+            "file://server/path",
+            "notepadrr-new://run/tmp",
+            "notepadrr-new://rich/tmp?x=y",
+            "file:///tmp/%00",
+            "notepadrr-new://blank/tmp#x",
+        ] {
+            assert_eq!(parse(url), None);
+        }
+    }
+    #[test]
+    fn new_files_never_replace_existing_content() {
+        let dir = std::env::temp_dir().join(format!("nrr-templates-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for kind in [Template::Text, Template::Blank, Template::Rich] {
+            let path = kind.create(dir.join(kind.name())).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            if kind == Template::Rich {
+                assert!(bytes.starts_with(br"{\rtf1"));
+            } else {
+                assert!(bytes.is_empty());
+            }
+            std::fs::write(&path, "keep").unwrap();
+            assert!(kind.create(path.clone()).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -78,6 +78,14 @@ Bookmark All adds to existing bookmarks. [The bookmark guide](docs/guide.md#book
 
 Suggestions come from nearby words and local keyword lists. No language server or account is required. The [language tools guide](docs/guide.md#language-tools-in-094) explains XML compatibility and how to change the suggestion threshold.
 
+## Install on macOS
+
+Open the Apple Silicon DMG, drag the app to **Applications**, eject the image and launch the installed copy. This development build uses a local ad hoc signature and has not been notarized by Apple.
+
+- Select one or more text files in Finder and choose **Open With → NotepadRR**.
+- In **Settings → Preferences → File Association**, choose **Set as default…** to make NotepadRR the default for plain text files. Nothing changes until you confirm.
+- For the optional **New File** submenu and **Open with NotepadRR** shortcut, choose **Manage Finder Extensions…** and enable **NotepadRR**. See the [Finder guide](docs/guide.md#finder-integration).
+
 ## Build on macOS
 
 This project is in **pre-1.0 development**. The build targets Apple Silicon and macOS 14 or newer. Install Rust 1.95 or newer, Python 3 and full Xcode with the Metal toolchain.
@@ -91,6 +99,8 @@ scripts/gpui.sh build
 scripts/package-gpui.sh
 open dist/gpui/notepad-rust-rust.app
 ```
+
+Run `scripts/package-dmg.sh` to build the app and Finder extension, verify the disk image and write a DMG and SHA-256 checksum under `dist/`.
 
 The first build prepares local copies of four pinned GPUI crates under `target/gpui-compat`. The scripts leave your Cargo registry untouched. Packaging runs offline and signs the app locally. See the [build notes](docs/guide.md#gpui-kit-100) for dependency cache and Metal options.
 

@@ -22,6 +22,7 @@ mod bookmarks;
 mod document_map;
 mod documents;
 mod find;
+pub(crate) mod finder;
 mod folders;
 mod library;
 mod lines;
@@ -447,12 +448,6 @@ impl Pad {
             view.update(cx, |this, cx| this.confirm_quit(w, cx))
                 .unwrap_or(true)
         });
-        if let Some(p) = std::env::args_os()
-            .skip(1)
-            .find(|a| !a.to_string_lossy().starts_with('-'))
-        {
-            pad.open(PathBuf::from(p), window, cx);
-        }
         pad
     }
 
@@ -682,10 +677,21 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.load_task(path, hint, hit, w, cx).detach();
+    }
+
+    fn load_task(
+        &mut self,
+        path: PathBuf,
+        hint: String,
+        hit: Option<rspad::search::Hit>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
         if self.writing_files {
             self.status = "Wait for replacement to finish".into();
             cx.notify();
-            return;
+            return Task::ready(());
         }
         self.open_request += 1;
         let request = self.open_request;
@@ -744,7 +750,6 @@ impl Pad {
                 }
             });
         })
-        .detach();
     }
 
     fn save(&mut self, copy: bool, w: &mut Window, cx: &mut Context<Self>) {

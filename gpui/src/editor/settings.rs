@@ -14,6 +14,7 @@ pub(super) enum Page {
     Margins,
     NewDocument,
     Recent,
+    FileAssociation,
     Language,
     Indentation,
     Searching,
@@ -32,6 +33,7 @@ const PAGES: &[(Page, &str)] = &[
     (Page::Margins, "Margins/Border/Edge"),
     (Page::NewDocument, "New Document"),
     (Page::Recent, "Recent Files History"),
+    (Page::FileAssociation, "File Association"),
     (Page::Language, "Language"),
     (Page::Indentation, "Indentation"),
     (Page::Searching, "Searching"),
@@ -629,6 +631,16 @@ impl Pad {
                     .child(button("Clear history").on_click(cx.listener(|p,_,_,cx| {
                         p.workspace.recent.clear(); p.workspace.closed.clear(); p.write_later(true,cx); cx.notify();
                     })))),
+            Page::FileAssociation => centered()
+                .child(group("Default editor")
+                    .child("Open plain text files (.txt) in NotepadRR.")
+                    .child(row().child(button("Set as default…")
+                        .on_click(cx.listener(|_,_,_,_| finder::default_text()))))
+                    .child("For other types, select a file in Finder and use Get Info → Open with → Change All."))
+                .child(group("Finder context menu")
+                    .child("Enable NotepadRR in Finder Extensions to add New File and Open with NotepadRR.")
+                    .child(row().child(button("Manage Finder Extensions…")
+                        .on_click(cx.listener(|_,_,_,_| finder::manage_extension()))))),
             Page::Language => {
                 let t = &self.tabs[self.active];
                 let label = syntax::label(&t.editor.read(cx).language_name());

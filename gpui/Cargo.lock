@@ -5691,6 +5691,8 @@ name = "rspad-gpui"
 version = "0.9.9"
 dependencies = [
  "anyhow",
+ "async-channel",
+ "cc",
  "gpui-kit",
  "jiff 1.1.1",
  "lsp-types",
@@ -5701,6 +5703,7 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-json",
  "tree-sitter-rust",
+ "url",
 ]
 
 [[package]]
