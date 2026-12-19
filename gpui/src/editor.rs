@@ -404,6 +404,12 @@ impl Pad {
         let frame = frame::Frame::new(window, cx);
         let settings = settings::Settings::default();
         settings.sync_theme(window, cx);
+        cx.observe_window_activation(window, |pad, w, cx| {
+            if w.is_window_active() {
+                pad.refresh_finder_status(cx);
+            }
+        })
+        .detach();
         cx.observe_window_appearance(window, |pad, w, cx| {
             pad.settings.sync_theme(w, cx);
             cx.notify();

@@ -6,7 +6,18 @@ use url::Url;
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn nrr_manage_finder();
+    fn nrr_finder_enabled() -> std::ffi::c_int;
     fn nrr_default_text();
+}
+
+pub(super) fn extension_enabled() -> bool {
+    #[cfg(target_os = "macos")]
+    // SAFETY: the Finder Sync status query runs on the AppKit main thread.
+    unsafe {
+        nrr_finder_enabled() != 0
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 pub(super) fn manage_extension() {

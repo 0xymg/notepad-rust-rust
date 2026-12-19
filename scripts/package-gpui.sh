@@ -30,7 +30,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>19</string>
+<key>CFBundleVersion</key><string>20</string>
 <key>CFBundleShortVersionString</key><string>0.9.9</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -66,6 +66,6 @@ PYPLIST
     scripts/package-finder.sh "$app"
 fi
 plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
+codesign --force --sign - --options runtime "$app"
 codesign --verify --deep --strict "$app"
 echo "$app"

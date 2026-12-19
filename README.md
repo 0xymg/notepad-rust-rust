@@ -80,11 +80,11 @@ Suggestions come from nearby words and local keyword lists. No language server o
 
 ## Install on macOS
 
-Open the Apple Silicon DMG, drag the app to **Applications**, eject the image and launch the installed copy. This development build uses a local ad hoc signature and has not been notarized by Apple.
+Open the Apple Silicon DMG, drag the app to **Applications**, eject the image and launch the installed copy. Local builds use an ad hoc signature. The release script labels a DMG `-notarized` only after Apple accepts it and the stapled ticket passes validation.
 
 - Select one or more text files in Finder and choose **Open With → NotepadRR**.
 - In **Settings → Preferences → File Association**, choose **Set as default…** to make NotepadRR the default for plain text files. Nothing changes until you confirm.
-- For the optional **New File** submenu and **Open with NotepadRR** shortcut, choose **Manage Finder Extensions…** and enable **NotepadRR**. See the [Finder guide](docs/guide.md#finder-integration).
+- For the optional **New File** submenu and **Open with NotepadRR** shortcut, choose **Manage Finder Extensions…**. Under **By App**, click ⓘ beside **notepad-rust-rust** and turn on **File Provider** (called **Finder** on some macOS versions). See the [Finder guide](docs/guide.md#finder-integration).
 
 ## Build on macOS
 
@@ -100,7 +100,7 @@ scripts/package-gpui.sh
 open dist/gpui/notepad-rust-rust.app
 ```
 
-Run `scripts/package-dmg.sh` to build the app and Finder extension, verify the disk image and write a DMG and SHA-256 checksum under `dist/`.
+Run `scripts/package-dmg.sh` to build the app and Finder extension, verify the disk image and write a DMG and SHA-256 checksum under `dist/`. For a Developer ID release, follow the [notarization steps](docs/guide.md#notarizing-a-release).
 
 The first build prepares local copies of four pinned GPUI crates under `target/gpui-compat`. The scripts leave your Cargo registry untouched. Packaging runs offline and signs the app locally. See the [build notes](docs/guide.md#gpui-kit-100) for dependency cache and Metal options.
 

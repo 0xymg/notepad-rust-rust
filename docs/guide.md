@@ -4,13 +4,15 @@ Local development builds for Apple Silicon, macOS 14 or newer. Both use the sing
 
 ## Finder integration
 
-Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. The local package and its Finder extension are ad hoc signed. This build has no Developer ID signature or Apple notarization.
+Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the package and Finder extension are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
 
 **Open With** works independently of the extension. Select text files and choose NotepadRR from the standard Finder menu. A new launch waits for session recovery, then opens the files in tabs. Selecting a file already open activates its tab and keeps unsaved changes.
 
 **Settings → Preferences → File Association → Set as default…** asks before changing the macOS handler for the plain text type associated with `.txt`. To choose another type or undo a change, select a representative file in Finder, press ⌘I, choose the app under **Open with** and click **Change All**.
 
-**Manage Finder Extensions…** opens the macOS controls for the optional NotepadRR Finder extension. Enable it there to add the following menus. Use the same controls to turn it off.
+The Finder context menu section shows whether macOS enabled the extension. Click **Manage Finder Extensions…** to open System Settings. On macOS 27, go to **General → Login Items & Extensions → By App**, click ⓘ next to **notepad-rust-rust**, enable **File Provider** and click **Done**. Earlier versions may call this setting **Finder**. Switch back to NotepadRR to refresh the status, or click **Refresh**. The standard Open With menu and the default editor setting also work with the extension off.
+
+Try the menu in a local folder. If it is missing, check that you launched the copy in Applications, ejected the installer and enabled that copy's extension. You can inspect registration with `pluginkit -mAvv -i sh.312.rspad.gpui.finder`.
 
 | Right-click target | Action |
 | --- | --- |
@@ -20,6 +22,22 @@ Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the ap
 | One or more recognized text or source files | **Open with NotepadRR** opens the selection in tabs. |
 
 The save dialog starts in the clicked folder. Choose an unused name and confirm to create the file. The editor will not overwrite an existing file from this menu. Text and blank files open in NotepadRR. The extension requests menus for folders under the filesystem root. It does not scan directories, read document contents or apply badges.
+
+## Notarizing a release
+
+Use a Mac with one valid **Developer ID Application** identity and its private key for your team. Run `security find-identity -v -p codesigning` to check availability. A local build does not require these credentials.
+
+```sh
+scripts/notarize.sh TEAM_ID
+# To use a different existing notarytool keychain profile
+scripts/notarize.sh TEAM_ID PROFILE_NAME
+```
+
+Replace `TEAM_ID` with the ten-character team identifier. The default profile is `notepadrr`. If unavailable, the script offers interactive setup with your Apple Account email and an app-specific password. Enter that password only at the secure notarytool prompt. Press Return at the email prompt to stop without updating the profile.
+
+The script signs the embedded extension and app with hardened runtime and secure timestamps, signs the DMG and checks the app signature inside a read-only mount. It sends the signed DMG to Apple and records the submission under `target/notary/`. The `-signed.dmg` is an intermediate artifact. Distribute the `-notarized.dmg` in `dist/` after the script reports success. Its SHA-256 checksum covers the stapled image.
+
+If a submission is interrupted, check its ID with `xcrun notarytool info SUBMISSION_ID --keychain-profile PROFILE_NAME`. For rejected submissions, use `xcrun notarytool log` with the same arguments. See [Apple’s distribution guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
 
 ## GPUI Kit 1.0.0
 

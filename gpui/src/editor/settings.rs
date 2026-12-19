@@ -48,6 +48,7 @@ pub(super) struct Settings {
     pub prefs: Preferences,
     pub visible: bool,
     pub page: Page,
+    finder_enabled: bool,
     pending: Vec<Change>,
 }
 
@@ -395,6 +396,14 @@ impl Pad {
         self.begin_dialog(w, cx);
         self.settings.visible = true;
         self.settings.page = page;
+        self.refresh_finder_status(cx);
+    }
+
+    pub(super) fn refresh_finder_status(&mut self, cx: &mut Context<Self>) {
+        if self.settings.visible && self.settings.page == Page::FileAssociation {
+            self.settings.finder_enabled = finder::extension_enabled();
+            cx.notify();
+        }
     }
 
     pub(super) fn toggle_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -638,9 +647,14 @@ impl Pad {
                         .on_click(cx.listener(|_,_,_,_| finder::default_text()))))
                     .child("For other types, select a file in Finder and use Get Info → Open with → Change All."))
                 .child(group("Finder context menu")
-                    .child("Enable NotepadRR in Finder Extensions to add New File and Open with NotepadRR.")
+                    .child(if self.settings.finder_enabled {
+                        "Enabled. Right-click a folder background for New File or a text file for Open with NotepadRR."
+                    } else {
+                        "Off. In Login Items & Extensions, find notepad-rust-rust under By App. Click ⓘ and enable File Provider (Finder on earlier macOS versions)."
+                    })
                     .child(row().child(button("Manage Finder Extensions…")
-                        .on_click(cx.listener(|_,_,_,_| finder::manage_extension()))))),
+                        .on_click(cx.listener(|_,_,_,_| finder::manage_extension())))
+                        .child(button("Refresh").on_click(cx.listener(|p,_,_,cx|p.refresh_finder_status(cx)))))),
             Page::Language => {
                 let t = &self.tabs[self.active];
                 let label = syntax::label(&t.editor.read(cx).language_name());
@@ -719,6 +733,7 @@ impl Pad {
                                 .child(label)
                                 .on_click(cx.listener(move |p, _, _, cx| {
                                     p.settings.page = id;
+                                    p.refresh_finder_status(cx);
                                     p.shortcuts.cancel();
                                     cx.notify();
                                 }))

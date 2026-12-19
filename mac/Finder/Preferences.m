@@ -3,6 +3,10 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 // Called from the settings page on the AppKit main thread.
+int nrr_finder_enabled(void) {
+    return FIFinderSyncController.isExtensionEnabled ? 1 : 0;
+}
+
 void nrr_manage_finder(void) {
     [FIFinderSyncController showExtensionManagementInterface];
 }

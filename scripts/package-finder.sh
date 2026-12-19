@@ -23,12 +23,14 @@ cat > "$plugin/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$build</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>LSUIElement</key><true/>
 <key>NSExtension</key><dict>
+    <key>NSExtensionAttributes</key><dict/>
     <key>NSExtensionPointIdentifier</key><string>com.apple.FinderSync</string>
     <key>NSExtensionPrincipalClass</key><string>NotepadRRFinder</string>
 </dict>
 </dict></plist>
 PLIST
 plutil -lint "$plugin/Contents/Info.plist"
-codesign --force --sign - --entitlements mac/Finder/Extension.entitlements "$plugin"
+codesign --force --sign - --options runtime --entitlements mac/Finder/Extension.entitlements "$plugin"
 codesign --verify --strict "$plugin"
