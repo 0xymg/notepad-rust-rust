@@ -158,6 +158,7 @@ actions!(
         InvertMarks,
         CopyMarked,
         CutMarked,
+        PasteMarked,
         RemoveMarked,
         KeepMarked,
         ColumnCursors,
@@ -1668,6 +1669,9 @@ impl Render for Pad {
                     }))
                     .on_action(cx.listener(|p, _: &CutMarked, w, cx| {
                         p.marked_lines(bookmarks::Operation::Cut, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &PasteMarked, w, cx| {
+                        p.marked_lines(bookmarks::Operation::Paste, w, cx)
                     }))
                     .on_action(cx.listener(|p, _: &RemoveMarked, w, cx| {
                         p.marked_lines(bookmarks::Operation::Remove, w, cx)

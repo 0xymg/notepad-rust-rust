@@ -30,6 +30,7 @@ const CODE_PAGES: &[(i32, Encoding)] = &[
     (1258, Encoding::Vietnamese),
     (874, Encoding::Thai),
     (20866, Encoding::Koi8R),
+    (21866, Encoding::Koi8U),
     (28591, Encoding::Iso8859_1),
     (28592, Encoding::Iso8859_2),
     (28593, Encoding::Iso8859_3),
@@ -130,6 +131,10 @@ fn language_id(name: &str) -> Option<String> {
     match name {
         "Normal Text" => return Some(languages::PLAIN.into()),
         "Shell" => return Some("bash".into()),
+        "Fortran" => return Some("f90".into()),
+        "Assembly" => return Some("asm".into()),
+        "Caml" => return Some("ocaml".into()),
+        "INI file" => return Some("ini".into()),
         _ => {}
     }
     languages::MODES
@@ -148,7 +153,12 @@ fn read_reference(node: Node<'_, '_>, pane: usize, base: &Path) -> Option<Refere
     let yes = |key| node.attribute(key) == Some("yes");
     Some(Reference {
         path,
-        hint: encoding.map_or("", |(_, encoding)| encoding.label()).into(),
+        hint: match encoding {
+            Some((_, codec)) => codec.label(),
+            None if node.attribute("nrrEncoding") == Some("ISO-8859-10") => "ISO-8859-10",
+            None => "",
+        }
+        .into(),
         language: node.attribute("lang").and_then(language_id),
         pinned: yes("tabPinned"),
         read_only: yes("userReadOnly"),
@@ -327,6 +337,10 @@ fn encode(file: &SessionFile, clone: Option<&ViewState>) -> Result<String, Strin
             let lang = match reference.language.as_deref() {
                 Some(languages::PLAIN) => "Normal Text",
                 Some("bash") => "Shell",
+                Some("f90") => "Fortran",
+                Some("asm") => "Assembly",
+                Some("ocaml") => "Caml",
+                Some("ini") => "INI file",
                 Some(id) => languages::MODES
                     .iter()
                     .find(|mode| mode.id == id)
@@ -338,12 +352,18 @@ fn encode(file: &SessionFile, clone: Option<&ViewState>) -> Result<String, Strin
                 .iter()
                 .find(|(_, encoding)| reference.hint == encoding.label())
                 .map_or(-1, |(page, _)| *page);
+            // Preserve Nordic text in our own XML round trips without inventing a Windows code page.
+            let extra_encoding = if reference.hint == "ISO-8859-10" {
+                r#" nrrEncoding="ISO-8859-10""#
+            } else {
+                ""
+            };
             let yes = |value| if value { "yes" } else { "no" };
             let (start, end) = view.map_or((0, 0), |view| view.selection);
             let line = view.map_or(0, |view| view.first_visible_line);
             let x = view.map_or(0, |view| view.horizontal_offset);
             let color = reference.tab_color.map_or(-1, i32::from);
-            writeln!(xml, "      <File filename=\"{path}\" lang=\"{lang}\" encoding=\"{encoding}\" userReadOnly=\"{}\" tabPinned=\"{}\" wordWrap=\"{}\" tabColourId=\"{color}\" startPos=\"{start}\" endPos=\"{end}\" firstVisibleLine=\"{line}\" xOffset=\"{x}\" selMode=\"0\" backupFilePath=\"\">", yes(reference.read_only), yes(reference.pinned), yes(reference.wrap)).unwrap();
+            writeln!(xml, "      <File filename=\"{path}\" lang=\"{lang}\" encoding=\"{encoding}\"{extra_encoding} userReadOnly=\"{}\" tabPinned=\"{}\" wordWrap=\"{}\" tabColourId=\"{color}\" startPos=\"{start}\" endPos=\"{end}\" firstVisibleLine=\"{line}\" xOffset=\"{x}\" selMode=\"0\" backupFilePath=\"\">", yes(reference.read_only), yes(reference.pinned), yes(reference.wrap)).unwrap();
             for line in &reference.bookmarks {
                 writeln!(xml, "        <Mark line=\"{line}\" />").unwrap();
             }
@@ -376,22 +396,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn language_aliases_survive_upgrade() {
+        for (old, id) in [
+            ("Fortran", "f90"),
+            ("Assembly", "asm"),
+            ("Caml", "ocaml"),
+            ("INI file", "ini"),
+        ] {
+            assert_eq!(language_id(old).as_deref(), Some(id));
+            assert!(languages::mode(id).is_some());
+        }
+    }
+
+    #[test]
     fn all_legacy_session_code_pages_round_trip() {
         for &encoding in Encoding::ALL.iter().filter(|e| e.is_legacy()) {
-            let code = CODE_PAGES
-                .iter()
-                .find(|(_, value)| *value == encoding)
-                .unwrap()
-                .0;
+            let attrs = if encoding == Encoding::Iso8859_10 {
+                r#"encoding="-1" nrrEncoding="ISO-8859-10""#.to_string()
+            } else {
+                let code = CODE_PAGES
+                    .iter()
+                    .find(|(_, value)| *value == encoding)
+                    .unwrap()
+                    .0;
+                format!(r#"encoding="{code}""#)
+            };
             let source = format!(
-                r#"<NotepadPlus><Session activeView="0"><mainView activeIndex="0"><File filename="/sample.txt" encoding="{code}" /></mainView><subView activeIndex="0"/></Session></NotepadPlus>"#
+                r#"<NotepadPlus><Session activeView="0"><mainView activeIndex="0"><File filename="/sample.txt" {attrs} /></mainView><subView activeIndex="0"/></Session></NotepadPlus>"#
             );
             let session = parse(&source, Path::new("/")).unwrap();
             let output = encode(&session.file, None).unwrap();
-            assert!(
-                output.contains(&format!(r#"encoding="{code}""#)),
-                "{encoding:?}"
-            );
+            assert!(output.contains(&attrs), "{encoding:?}");
         }
     }
 

@@ -1,34 +1,40 @@
 # Notepad++ compatibility checklist
 
-Reference snapshot for NotepadRR 0.9.23, build 43, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.24, build 44, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
-The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). This pass covers the 0.9.22 editor. Version 0.9.23 changes packaging and update checks. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.
+The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). Version 0.9.24 adds language modes, two encodings and paste to bookmarked lines. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.
 
 ### Gaps a tester can reproduce
 
 | Area | How to check | Current difference |
 | --- | --- | --- |
-| Bookmarks | Bookmark two lines, copy a replacement and open Search → Bookmark. | Copy, cut, remove and invert are available. Paste to replace bookmarked lines is missing. |
 | File paths and dates | Open two saved files and inspect Edit. | No dedicated commands for copying all filenames or paths, or inserting short, long and custom timestamps. |
 | Selection and clipboard | Inspect Edit with a selection and with rich content on the clipboard. | Missing Begin/End Select, redaction, binary clipboard commands and dedicated HTML/RTF paste actions. |
 | Search | Try finding the current selection temporarily while preserving the previous search. | Find can start from the selection. Separate volatile next and previous actions are missing. |
 | Document state | Open two editable files and try to lock and unlock all tabs together. | Read Only operates on one tab. Print opens a panel. There is no separate Print Now action. |
 | View | Inspect View and compare the status bar with the original Summary dialog. | The status bar reports lengths and counts. No dedicated Summary, Hide Lines, Post-It, Always on Top or explicit RTL/LTR switching. |
-| File formats | Compare the character set and line-ending choices. | No distinct ISO-8859-10 option or classic Mac CR-only conversion. GB18030 and Windows-874 should be tested separately against GB2312 and TIS-620 files. |
+| File formats | Compare the character set and line-ending choices. | Classic Mac CR-only conversion is missing. GB18030 and Windows-874 should be tested separately against GB2312 and TIS-620 files. |
 | Help and diagnostics | Look in the application and Settings menus. | Update checks are present. There is no dedicated About or copyable Debug Info dialog. |
 
 ### Language menu coverage
 
-The reference has 93 distinct named syntax entries after removing the repeated menu, plain text and user-language management commands. NotepadRR has 136 built-in modes besides Automatic and Plain Text. After allowing for case, INI, x86 Assembly, OCaml, Bash and a shared Fortran mode, 34 upstream names have no direct match. This counts labels and shared modes, not lexer equivalence.
+The reference has 93 distinct named syntax entries after removing the repeated menu, plain text and user-language management commands. Each has a corresponding mode in the 171-mode registry, allowing for aliases such as Bash for Shell and OCaml for Caml. The editor now distinguishes fixed-form and free-form Fortran.
+
+Version 0.9.24 adds local highlighting rules for the following 34 modes.
 
 - ASN.1, AviSynth, BaanC, Blitzbasic, CSound, ErrorList, Escape Sequence (ANSI), ESCRIPT, Forth.
 - Freebasic, Gui4Cli, Hollywood, KIXtart, Microsoft Transact-SQL, MMIXAL, MS-DOS Style, Nncrontab, OScript.
 - PostScript, Purebasic, Raku, REBOL, Registry, Resource file, SAS, Scheme.
 - Smalltalk, Spice, Structured Text, S-Record, Tektronix extended HEX, TeX, txt2tags, Visual Prolog.
 
-Some related extensions already open with another mode. For example, `.tex` selects LaTeX, `.bas` selects Visual Basic and `.escript` selects Erlang. Check real fixtures before claiming equivalent parsing. The two Fortran entries share a single mode here.
+Color samples cover both themes. Local rules can differ from Lexilla on multiline expressions, nested structures and folding. ANSI escapes are highlighted as source text. The editor does not execute terminal commands. The [guide](guide.md) covers ambiguous extensions.
+
+### Encoding and bookmark checks
+
+- KOI8-U uses code page 21866 in session XML. ISO-8859-10 is an additional choice in NotepadRR. The reference menu line is commented out. NotepadRR preserves it with an optional `nrrEncoding` attribute in XML, which other editors may ignore.
+- Copy two lines, bookmark several nonadjacent lines and use **Paste to (Replace) Bookmarked Lines**. Each receives the entire copied block. Check mixed CRLF and LF endings, then undo once.
 
 ### RC checks
 

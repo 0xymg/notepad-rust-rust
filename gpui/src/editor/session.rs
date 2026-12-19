@@ -244,7 +244,7 @@ impl Pad {
                 match settings
                     .2
                     .map_err(|e| e.to_string())
-                    .and_then(udl::validate_all)
+                    .and_then(udl::restore_all)
                 {
                     Ok(defs) => pad.apply_definitions(defs, None, cx),
                     Err(e) => pad.language_error = Some(e),

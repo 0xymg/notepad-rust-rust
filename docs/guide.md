@@ -130,7 +130,7 @@ The save dialog starts in the clicked folder. Choose an unused name and confirm 
 NotepadRR requests the `.txt` default once from the installed copy in **Applications** or **~/Applications**. If prompted by macOS, confirm or decline. After that, changing the default in Finder or declining the request prevents another automatic attempt. The welcome sheet still offers a manual retry.
 
 1. Open **Settings → Preferences → File Association → Manage file associations…**.
-2. Search for a suffix such as `.csv` or a language such as **Rust**. The list includes 320 built-in extensions and any extensions from your user-defined languages. The current default app appears beside each extension.
+2. Search for a suffix such as `.csv` or a language such as **Rust**. The list includes 394 built-in extensions and any extensions from your user-defined languages. The current default app appears beside each extension.
 3. Choose **Set as Default…** on the desired row and check the affected extensions before confirming. The list refreshes when macOS responds.
 
 macOS assigns defaults by file type. For example, `.md` and `.markdown` can share a default, as can `.txt` and `.text`. A filename such as `Makefile` has no extension to assign. For ambiguous extensions such as `.ts`, NotepadRR targets a text type when available. Other formats using the same suffix can still open in their own apps.
@@ -284,21 +284,23 @@ Declaration support varies by language. The panel extracts syntax-tree declarati
 
 ### Syntax highlighting
 
-The Language menu and the lower-left dropdown offer 136 languages and formats in 13 alphabetical groups. Click or right-click the language in the status bar to open the dropdown. Language → Search Languages… (⌥⌘L) opens a floating search field. Search by language, extension or filename, then press Return for the first match or click a language. Escape closes the picker. Choose Plain Text to turn highlighting off for the tab, or Automatic to resume detection. A dot after the language marks a manual choice. The choice follows the tab through Save As and local session recovery.
+The Language menu and the lower-left dropdown offer 171 languages and formats in 17 alphabetical groups. Click or right-click the language in the status bar to open the dropdown. Language → Search Languages… (⌥⌘L) opens a floating search field. Search by language, extension or filename, then press Return for the first match or click a language. Escape closes the picker. Choose Plain Text to turn highlighting off for the tab, or Automatic to resume detection. A dot after the language marks a manual choice. The choice follows the tab through Save As and local session recovery.
 
 Automatic detection checks filenames such as `Cargo.lock`, `Gemfile`, `.bashrc`, `.env.local`, `Dockerfile.dev` and `CMakeLists.txt`, then extensions. If neither matches, it checks the beginning of the file for XML, SVG, PHP, Git diffs and interpreter lines such as `#!/usr/bin/env python3`. Detection runs on open, save and reload. Unknown formats and read-only paged files use plain text.
 
 For ambiguous suffixes, the editor defaults to Objective-C for `.m` and Pascal for `.pp`. A MATLAB function, class or leading percent comment switches `.m` to MATLAB. A Puppet class, node declaration or a path inside `manifests/` selects Puppet for `.pp`. Shell scripts such as `.zshrc` share Bash highlighting. The Language menu can override detection for any editable file.
 
+The picker treats `.tex` as an extension and **TeX** as a language name. A file named `report.tex` defaults to LaTeX, while a leading `\input plain` selects plain TeX. Similarly, header hints can switch `.bas` from Visual Basic to Freebasic, `.cl` from Lisp to Visual Prolog, `.st` from Smalltalk to Structured Text and `.sql` from SQL to Transact-SQL. Fortran uses fixed form for `.f`, `.for` and `.f77`, and free form for `.f90` and `.f95`. Existing custom languages keep their extension priority after an upgrade, even if a new built-in shares the name.
+
 | Engine | Modes | Behavior |
 |---|---:|---|
 | Tree-sitter | 35 | Incremental parsing. HTML includes JavaScript and CSS, EJS includes JavaScript and ERB includes Ruby. |
-| Syntect | 71 | Loads the two-face syntax collection on first use. Documents over 64 KiB are parsed in the background. Folding uses braces. |
-| Local rules | 30 | Compiles each ruleset on first use and colors requested lines. Nested constructs and multiline strings may be incomplete. |
+| Syntect | 72 | Loads the two-face syntax collection on first use. Documents over 64 KiB are parsed in the background. Folding uses braces. |
+| Local rules | 64 | Compiles each ruleset on first use and colors requested lines. Nested constructs and multiline strings may be incomplete. |
 
 AutoIt, COBOL, VHDL, Inno Setup and Intel HEX use line-based folding and outlines in documents up to 2 MiB. Intel HEX groups data records and lists addresses. A valid Intel HEX opening record can also identify an extensionless file.
 
-The [language registry](../gpui/src/editor/languages.rs) lists all 136 modes and their file extensions. Automatic and Plain Text are separate controls. The 35 Tree-sitter languages include Astro, CMake, Diff, EJS, Elixir, ERB, GraphQL, Kotlin, Lua, Makefile, PHP, Protocol Buffers, Scala and Zig, which previously used local rules. Syntect adds AppleScript, Assembly (x86), Fish, Fortran, F#, Groovy, Julia, MATLAB, Sass, SCSS, Solidity, Vue and more.
+The [language registry](../gpui/src/editor/languages.rs) lists all 171 modes and their file extensions. Automatic and Plain Text are separate controls. The 35 Tree-sitter languages include Astro, CMake, Diff, EJS, Elixir, ERB, GraphQL, Kotlin, Lua, Makefile, PHP, Protocol Buffers, Scala and Zig, which previously used local rules. Syntect adds AppleScript, Assembly (x86), Fish, Fortran, F#, Groovy, Julia, MATLAB, Sass, SCSS, Solidity, Vue and more.
 
 ### Daily editing in 0.7.0
 
@@ -328,15 +330,15 @@ Duplicate, Delete and Move use the current line or complete selected lines. Form
 
 Choose **File → Open with Encoding** to read a file in a specific character set. If you already opened it, use **Encoding → Reopen with Encoding** on a saved tab. A byte order mark (BOM) takes priority. A successful reload clears Undo and updates the recent file entry. A failed decode leaves the open buffer intact. The paged viewer supports UTF-8 and BOM-marked UTF-16. Log monitoring requires UTF-8.
 
-**Encoding → Convert to…** sets the next save format. The selection travels with unsaved drafts. Use **Save a Copy As…** to preserve the original file. A save is blocked if the chosen encoding cannot reproduce your text. **Preferences → New Document** uses the same 49 output choices.
+**Encoding → Convert to…** sets the next save format. The selection travels with unsaved drafts. Use **Save a Copy As…** to preserve the original file. A save is blocked if the chosen encoding cannot reproduce your text. **Preferences → New Document** uses the same 51 output choices.
 
 | Family | Available formats |
 | --- | --- |
 | Unicode | UTF-8 with or without BOM, UTF-16 LE or BE with BOM |
 | Windows | Windows-1250 through Windows-1258, Windows-874 |
-| ISO-8859 | Parts 1 through 9 and 13 through 15, including Turkish ISO-8859-9 |
+| ISO-8859 | Parts 1 through 10 and 13 through 15, including Turkish ISO-8859-9 |
 | DOS | 437, 720, 737, 775, 850, 852, 855, 857, 858, 860–863, 865, 866 and 869 |
-| Other single-byte formats | KOI8-R, Macintosh |
+| Other single-byte formats | KOI8-R, KOI8-U, Macintosh |
 | East Asian | Shift_JIS, EUC-JP, EUC-KR, Big5, GB18030 |
 
 The active tab checks disk metadata every two seconds. A banner warns about changes or a missing file. Reload replaces a clean buffer and clears undo history. If you edited the tab, save a copy under a new name or deliberately discard the edits before reopening. The original revision check still runs on save.
@@ -459,8 +461,11 @@ Each line gets one bookmark, even if it matches several times. Run another searc
 | Invert Bookmarks | Swap marked and unmarked lines. |
 | Copy Bookmarked Lines | Copy marked lines in document order. |
 | Cut Bookmarked Lines | Copy marked lines and remove them from the tab. |
+| Paste to (Replace) Bookmarked Lines | Replace each marked line’s contents with the full clipboard text. Keep its original line ending and bookmark the start of the replacement. |
 | Remove Bookmarked Lines | Delete marked lines without changing the clipboard. |
 | Remove Unmarked Lines | Keep only marked lines. Those lines stay bookmarked. |
+
+Paste accepts nonempty text without NUL characters. A multiline replacement repeats in full at each bookmark. The combined replacement text is limited to 16 MiB.
 
 Copy and edit commands use complete lines, even when the search covered only a selection. They preserve each line’s LF or CRLF and leave an unterminated last line as it is. A trailing newline adds no extra line to these commands. With no bookmarked lines, the commands leave both text and clipboard alone. Use one cursor for edits. One **⌘Z** restores the text. Bookmarks have no separate undo history.
 

@@ -51,7 +51,77 @@ macro_rules! definitions {
     }
 }
 
+// Dialects supply their own string/comment syntax before the shared words.
+// Keep identifiers case-sensitive for languages that distinguish them.
+fn dialect(id: &str, block: Option<Block>, extra: &[(Class, &str)]) -> Rules {
+    let list = super::super::languages::keywords::words(id)
+        .split_ascii_whitespace()
+        .map(regex::escape)
+        .collect::<Vec<_>>()
+        .join("|");
+    assert!(!list.is_empty(), "missing keywords for {id}");
+    let flags = if matches!(
+        id,
+        "asn1" | "postscript" | "raku" | "scheme" | "smalltalk" | "csound"
+    ) {
+        ""
+    } else {
+        "i"
+    };
+    let keys = format!(r"(?{flags}:\b(?:{list})\b)");
+    let mut patterns = extra.to_vec();
+    patterns.extend([("keyword", keys.as_str()), NUMBER, OP]);
+    Rules::new(block, &patterns)
+}
+
+const DOUBLE: (Class, &str) = ("string", r#""(?:[^"\\]|\\.|"")*(?:"|$)"#);
+const SEMI: (Class, &str) = ("comment", r";.*");
+const PERCENT: (Class, &str) = ("comment", r"%.*");
+const BASIC_HEX: (Class, &str) = ("number", r"(?i:&h[0-9a-f]+|\$[0-9a-f]+)");
+
 definitions! {
+    "asn1" => dialect("asn1", C, &[("comment",r"--.*"), DOUBLE, ("number",r"'[\dA-Fa-f ]+'[BH]"), ("operator",r"::=|\.\."), ("type",r"\b[A-Z][\w-]*\s+::=")]),
+    "avs" => dialect("avs", C, &[HASH,STRING,BOOL,("color",r"\$[a-fA-F0-9]{6,8}")]),
+    "baanc" => dialect("baanc",None,&[("comment",r"\|.*"),DOUBLE,("preproc",r"^\s*#\w+"),("label",r"^\s*[\w.]+:")]),
+    "blitzbasic" => dialect("blitzbasic",None,&[SEMI,DOUBLE,BASIC_HEX,("label",r"^\s*\.\w+"),("variable",r"\b\w+[$%#]")]),
+    "csound" => dialect("csound",C,&[SEMI,SLASH,DOUBLE,TAG,("preproc",r"#\w+"),("variable",r"\b(?:p\d+|g?[aikS][A-Z_0-9]\w*)\b")]),
+    "errorlist" => Rules::new(None,&[
+        ("keyword",r"(?i:\b(?:fatal error|error|warning|note|hint|panic|failed|exception)\b)"),
+        ("number",r":\d+(?::\d+)?|\(\d+(?:,\d+)?\)"),
+        ("constant",r"\b[A-Z]\d{3,5}\b"),("property",r"[\w./\\-]+\.\w+"),DOUBLE]),
+    "escseq" => Rules::new(None,&[
+        ("keyword",r"(?:\x1b\[|\u{9b})[0-?]*[ -/]*[@-~]"),
+        ("string",r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"),
+        ("constant",r"\x1b[ -/]*[0-~]|[\x00-\x08\x0b\x0c\x0e-\x1f]")]),
+    "escript" => dialect("escript",C,&[SLASH,STRING,("operator",r":=|::|\.\."),BOOL]),
+    "forth" => dialect("forth",Some(("(",")")),&[("comment",r"\\(?:\s.*|$)"),("string",r#"(?i:[.sc]")\s[^"]*"?"#),("keyword",r":\s+\S+|;|\+LOOP\b"),("number",r"[$%#][[:xdigit:]]+")]),
+    "freebasic" => dialect("freebasic",Some(("/'","'/")),&[("comment",r"(?i:'.*|^\s*rem\b.*)"),("preproc",r"#\w+"),DOUBLE,BASIC_HEX,BOOL]),
+    "gui4cli" => dialect("gui4cli",None,&[SLASH,STRING,VAR,("preproc",r"#(?:##|\w+)")]),
+    "hollywood" => dialect("hollywood",C,&[SEMI,STRING,("preproc",r"@\w+"),("constant",r"#\w+|\$[\da-fA-F]+"),BOOL]),
+    "kix" => dialect("kix",None,&[SEMI,STRING,VAR,("constant",r"@\w+|%\w+%"),("label",r"^\s*:\w+")]),
+    "mssql" => dialect("mssql",C,&[("comment",r"--.*"),("string",r#"(?i:N)?'(?:[^']|'')*'?"#), DOUBLE,("property",r"\[(?:[^\]]|\]\])*\]"),("variable",r"@@?[\w$#]+|##?[\w$#]+")]),
+    "mmixal" => dialect("mmixal",None,&[PERCENT,("comment",r"^\*.*"),STRING,("variable",r"\$\d+"),("number",r"#[\da-fA-F]+"),("label",r"\b\d[HFB]\b")]),
+    "nfo" => Rules::new(None,&[("keyword",r"[─-╿]+"),("constant",r"[▀-▟]+"),("string",r"https?://[^\s]+"),("label",r"(?i:\b(?:title|author|date|version|release|group)\s*:)"),("number",r"\b\d+(?:\.\d+)+\b")]),
+    "nncrontab" => dialect("nncrontab",None,&[("comment",r"\\\s.*"),("keyword",r"#\(|\)#"),("attribute",r"(?i:\b(?:time|action|rule|task|days|months|watchdir|watchfile|startin):)"),DOUBLE,("variable",r"%[^%]+%")]),
+    "oscript" => dialect("oscript",C,&[SLASH,STRING,("variable",r"[$.]\w+"),BOOL]),
+    "postscript" => dialect("postscript",None,&[PERCENT,("string",r"\((?:[^()\\]|\\.)*\)|<[a-fA-F0-9\s]+>"),("variable",r"/{1,2}[\w.-]+"),("operator",r"<<|>>|[{}\[\]]")]),
+    "purebasic" => dialect("purebasic",None,&[SEMI,DOUBLE,BASIC_HEX,("constant",r"#\w+"),("variable",r"\*\w+"),("type",r"\.\w+")]),
+    "raku" => dialect("raku",Some(("#\x60{","}")),&[HASH,STRING,("variable",r"[$@%&][!.*?^:=~+]?[a-zA-Z_][\w'-]*|\$[0-9]+"),("operator",r"~~|=>|->|::|\.\.")]),
+    "rebol" => dialect("rebol",None,&[SEMI,DOUBLE,("string",r"\{[^}]*\}|%[^\s]+"),("type",r"\b[\w-]+!"),("variable",r"[\w-]+:|[':][\w-]+"),("number",r"\b\d+x\d+\b")]),
+    "registry" => Rules::new(None,&[
+        ("comment",r"^\s*[;#].*"),("keyword",r"(?i:^Windows Registry Editor Version [0-9.]+|^REGEDIT4|dword:|hex(?:\([\da-f]+\))?:)"),
+        ("label",r"^\s*\[-?HKEY_[^\]]+\]"),DOUBLE,("property",r"@"),("number",r"(?i:\b[0-9a-f]{2,8}\b)"),OP]),
+    "rc" => dialect("rc",C,&[SLASH,("preproc",r"^\s*#\s*\w+"),DOUBLE,("constant",r"\b(?:ID[A-Z]*|WS|DS|BS|ES|LBS|SS)_[\w]+\b")]),
+    "sas" => dialect("sas",C,&[("comment",r"^\s*%?\*[^;]*;"),QUOTED,("preproc",r"%\w+"),("variable",r"&+\w+\.?"),("type",r"\$\w*\d+\.")]),
+    "scheme" => dialect("scheme",Some(("#|","|#")),&[SEMI,DOUBLE,("boolean",r"#[tf]\b"),("constant",r"#\\\S+|'\w[\w-]*"),("keyword",r"\b(?:set!|let\*|call/cc)|#(?:lang|include)\b"),("number",r"#[boxd][\da-fA-F]+")]),
+    "smalltalk" => dialect("smalltalk",Some(("\"","\"")),&[("string",r"'(?:[^']|'')*'|\$."),("constant",r"#[\w:]+"),("function",r"\b\w+:"),("operator",r":=|\^"),TYPE]),
+    "spice" => dialect("spice",None,&[("comment",r"^\s*\*.*|[;$].*"),("keyword",r"^\s*\.[a-zA-Z]\w*"),("label",r"(?i:^\s*[rclvdiqmxefghbjtuks]\w*)"),("number",r"(?i:\b\d+(?:\.\d+)?(?:e[+-]?\d+)?(?:meg|mil|[tgkmunpf])?\b)"),DOUBLE]),
+    "stx" => dialect("stx",Some(("(*","*)")),&[SLASH,QUOTED,("operator",r":=|=>|<>|\.\."),("variable",r"%[IQM][XBWDL]?\d+(?:\.\d+)*"),("number",r"(?i:(?:t|time|date|dt|tod|2|8|16)#[\w.:+-]+)")]),
+    "srec" => Rules::new(None,&[("keyword",r"^S[0-35-9]"),("number",r"[A-Fa-f0-9]{2}")]),
+    "tehex" => Rules::new(None,&[("keyword",r"^%[\da-fA-F]{2}[368]"),("number",r"[A-Fa-f0-9]+")]),
+    "tex" => Rules::new(None,&[("keyword",r"\\(?:[a-zA-Z@]+|.)"),PERCENT,("variable",r"#[1-9]"),("operator",r"\$\$?|[{}&_^~]"),NUMBER]),
+    "txt2tags" => Rules::new(None,&[("preproc",r"(?i:^%!(?:encoding|target|options|include|style|toc|preproc|postproc):)"),PERCENT,("keyword",r"^\s*[=+]{1,5}.*[=+]\s*$"),("string",r"\*\*[^*]+\*\*|//[^/]+//|__[^_]+__|\[[^\]]+\]"),("operator",r"^\s*[-+:|]\s")]),
+    "visualprolog" => dialect("visualprolog",C,&[PERCENT,STRING,("variable",r"\b[A-Z_]\w*"),("operator",r":-|->|::")]),
     "autoit" => Rules::new(None, &[
         ("comment", r";.*"), QUOTED, VAR, ("constant", r"@[A-Za-z_]\w*"),
         ("preproc", r"^\s*#[\w-]+"),

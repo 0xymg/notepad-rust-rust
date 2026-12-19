@@ -28,14 +28,20 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Start a text file | Double-click empty space in the tab bar or press **⌘N**. Close the last tab to see recent files on the welcome screen. |
 | Find a string across unsaved tabs, a folder or a large file | **⌘F** opens Find. Use **⌥⌘F** for Replace or select the Find in Files tab. |
 | Compare two documents | **⌥⌘2** splits the view. **⌥⌘D** opens a unified or side-by-side diff. |
-| Change syntax highlighting | **⌥⌘L** searches 136 built-in modes by name, extension or filename. |
+| Change syntax highlighting | **⌥⌘L** searches 171 built-in modes by name, extension or filename. |
 | Clean up a list | **Lines** sorts text or numbers and removes duplicates or blank lines. |
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## Languages and bookmarked lines in 0.9.24
+
+- Use **⌥⌘L** to try Scheme, Raku, Structured Text, Transact-SQL and 30 other new rule-based modes. Fortran has separate fixed-form and free-form modes. [See how language detection works](docs/guide.md#syntax-highlighting).
+- Copy text, bookmark the lines you want to change and choose **Search → Bookmark → Paste to (Replace) Bookmarked Lines**. Each marked line gets the full clipboard text and keeps its original line ending.
+- Open and save Ukrainian KOI8-U and Nordic ISO-8859-10 text. The editor checks that the selected encoding can preserve your characters before saving.
+
 ## Release preparation in 0.9.23
 
-The [compatibility checklist](docs/parity.md#second-review-before-100-rc1) lists remaining differences from Notepad++, including language modes and editing commands. Regular builds check for stable updates. Release candidates can also find later candidates for the same version. The [release guide](docs/guide.md#notarizing-a-release) covers packaging and distribution.
+The [compatibility checklist](docs/parity.md#second-review-before-100-rc1) lists remaining differences from Notepad++, including editing commands and view controls. Regular builds check for stable updates. Release candidates can also find later candidates for the same version. The [release guide](docs/guide.md#notarizing-a-release) covers packaging and distribution.
 
 ## Checksums and external commands in 0.9.22
 
@@ -92,7 +98,7 @@ To turn *Ada Lovelace* into *LOVELACE, Ada*, open Replace (⌥⌘F), choose **Re
 
 For edits you prefer to record, choose **Macro → Run a Macro Multiple Times…**. Enter a count or run to the end of the file. One Undo reverses the batch.
 
-**File → Open with Encoding** reads legacy text. Choose **Encoding → Convert to UTF-8** and use **Save a Copy As…** to keep a Unicode copy. The editor offers 49 output options including Windows-1254, Shift_JIS and GB18030. [Encoding details](docs/guide.md#character-encoding).
+**File → Open with Encoding** reads legacy text. Choose **Encoding → Convert to UTF-8** and use **Save a Copy As…** to keep a Unicode copy. The editor offers 51 output options including Windows-1254, Shift_JIS and GB18030. [Encoding details](docs/guide.md#character-encoding).
 
 ## Follow a log in 0.9.16
 

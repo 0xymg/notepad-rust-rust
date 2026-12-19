@@ -1,6 +1,8 @@
 //! Keep detection independent from grammar initialization and editor creation.
 use std::path::Path;
 
+pub(super) mod keywords;
+
 pub const PLAIN: &str = "text";
 pub const AUTO: &str = "auto";
 pub const HEADER_LIMIT: usize = 256;
@@ -44,14 +46,18 @@ modes! {
     Syntect "htaccess" => "Apache Conf" ["htaccess"],
     Syntect "applescript" => "AppleScript" ["applescript"],
     Syntect "adoc" => "AsciiDoc" ["adoc", "asciidoc"],
+    Lexical "asn1" => "ASN.1" ["asn", "asn1", "mib"],
     Syntect "asp" => "ASP" ["asp", "asa"],
     Syntect "asm" => "Assembly (x86)" ["asm", "nasm", "yasm"],
     Tree "astro" => "Astro" ["astro"],
     Lexical "autoit" => "AutoIt" ["au3"],
+    Lexical "avs" => "AviSynth" ["avs", "avsi"],
     Syntect "awk" => "AWK" ["awk"],
+    Lexical "baanc" => "BaanC" ["bc", "cln"],
     Tree "bash" => "Bash" ["sh", "bash", "bats", "zsh", "ash"],
     Lexical "batch" => "Batch" ["bat", "cmd"],
     Syntect "bibtex" => "BibTeX" ["bib"],
+    Lexical "blitzbasic" => "Blitzbasic" ["bb"],
     Tree "c" => "C" ["c", "h"],
     Tree "csharp" => "C#" ["cs", "csx"],
     Tree "cpp" => "C++" ["cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++", "ipp", "tpp", "inl"],
@@ -63,6 +69,7 @@ modes! {
     Syntect "coffeescript" => "CoffeeScript" ["coffee", "cson"],
     Syntect "crontab" => "Crontab" ["crontab", "cron"],
     Syntect "crystal" => "Crystal" ["cr"],
+    Lexical "csound" => "CSound" ["orc", "sco", "csd"],
     Tree "css" => "CSS" ["css"],
     Lexical "csv" => "CSV" ["csv"],
     Syntect "d" => "D" ["d", "di"],
@@ -76,9 +83,15 @@ modes! {
     Syntect "email" => "Email" ["eml", "mbox"],
     Tree "erb" => "ERB" ["erb"],
     Lexical "erlang" => "Erlang" ["erl", "hrl", "escript"],
+    Lexical "errorlist" => "ErrorList" ["err"],
+    Lexical "escseq" => "Escape Sequence (ANSI)" ["ans", "ansi"],
+    Lexical "escript" => "ESCRIPT" ["src", "em"],
     Syntect "f#" => "F#" ["fs", "fsx", "fsi"],
     Syntect "fish" => "Fish" ["fish"],
-    Syntect "f90" => "Fortran" ["f90", "f95", "f03", "f08", "f", "for", "f77"],
+    Lexical "forth" => "Forth" ["forth", "fth", "frt"],
+    Syntect "f77" => "Fortran (fixed form)" ["f", "for", "f77", "fpp"],
+    Syntect "f90" => "Fortran (free form)" ["f90", "f95", "f03", "f08", "f2k", "f23"],
+    Lexical "freebasic" => "Freebasic" ["bi"],
     Lexical "gdscript" => "GDScript" ["gd"],
     Syntect "gitattributes" => "Git Attributes" ["gitattributes"],
     Syntect "gitconfig" => "Git Config" ["gitconfig", "gitmodules"],
@@ -89,8 +102,10 @@ modes! {
     Tree "graphql" => "GraphQL" ["graphql", "gql", "graphqls"],
     Syntect "dot" => "Graphviz" ["dot", "gv"],
     Syntect "groovy" => "Groovy" ["groovy", "gradle", "gvy"],
+    Lexical "gui4cli" => "Gui4Cli" ["gui"],
     Syntect "haml" => "Haml" ["haml"],
     Lexical "haskell" => "Haskell" ["hs"],
+    Lexical "hollywood" => "Hollywood" ["hws"],
     Tree "html" => "HTML" ["htm", "html"],
     Syntect "http" => "HTTP" ["http", "restclient"],
     Lexical "ini" => "INI" ["ini", "cfg", "conf", "inf", "desktop"],
@@ -105,11 +120,12 @@ modes! {
     Syntect "jsonnet" => "Jsonnet" ["jsonnet", "libsonnet", "libjsonnet"],
     Syntect "jsp" => "JSP" ["jsp", "jspf"],
     Syntect "julia" => "Julia" ["jl"],
+    Lexical "kix" => "KIXtart" ["kix"],
     Tree "kotlin" => "Kotlin" ["kt", "kts", "ktm"],
     Lexical "latex" => "LaTeX" ["tex", "sty", "cls", "ltx"],
     Syntect "lean" => "Lean" ["lean"],
     Syntect "less" => "Less" ["less"],
-    Syntect "lisp" => "Lisp" ["lisp", "cl", "el", "lsp", "clisp", "scm"],
+    Syntect "lisp" => "Lisp" ["lisp", "cl", "el", "lsp", "clisp"],
     Syntect "livescript" => "LiveScript" ["ls"],
     Syntect "llvm" => "LLVM IR" ["ll"],
     Tree "lua" => "Lua" ["lua"],
@@ -117,58 +133,79 @@ modes! {
     Tree "markdown" => "Markdown" ["md", "markdown", "mdown", "mkd", "mkdn"],
     Syntect "matlab" => "MATLAB" ["matlab"],
     Syntect "mediawiki" => "MediaWiki" ["mediawiki", "wiki"],
+    Lexical "mssql" => "Microsoft Transact-SQL" ["tsql"],
+    Lexical "mmixal" => "MMIXAL" ["mms"],
+    Lexical "nfo" => "MS-DOS Style" ["nfo"],
     Lexical "nginx" => "Nginx" ["nginx"],
     Syntect "nim" => "Nim" ["nim", "nims", "nimble"],
     Syntect "ninja" => "Ninja" ["ninja"],
     Syntect "nix" => "Nix" ["nix"],
+    Lexical "nncrontab" => "Nncrontab" ["tab", "spf"],
     Syntect "nsis" => "NSIS" ["nsi", "nsh"],
     Lexical "objc" => "Objective-C" ["m", "mm"],
     Syntect "ocaml" => "OCaml" ["ml", "mli"],
     Syntect "orgmode" => "Org Mode" ["org"],
+    Lexical "oscript" => "OScript" ["osx"],
     Lexical "pascal" => "Pascal" ["pas", "pp", "dpr"],
     Lexical "perl" => "Perl" ["pl", "pm", "t"],
     Tree "php" => "PHP" ["php", "phtml", "php3", "php4", "php5", "phps", "php7", "phpt"],
+    Lexical "postscript" => "PostScript" ["ps", "eps", "epsf"],
     Lexical "powershell" => "PowerShell" ["ps1", "psm1", "psd1"],
     Lexical "prisma" => "Prisma" ["prisma"],
     Lexical "properties" => "Properties" ["properties"],
     Syntect "textproto" => "Protobuf Text" ["textproto", "pbtxt", "prototxt", "textpb"],
     Tree "proto" => "Protocol Buffers" ["proto", "protobuf", "protodevel"],
     Syntect "puppet" => "Puppet" ["epp"],
+    Lexical "purebasic" => "Purebasic" ["pb", "pbi"],
     Syntect "purescript" => "PureScript" ["purs"],
     Tree "python" => "Python" ["py", "pyi", "pyw", "py3", "pyx", "pxd", "pxi"],
     Syntect "qml" => "QML" ["qml", "qmlproject"],
     Lexical "r" => "R" ["r", "rscript"],
     Syntect "racket" => "Racket" ["rkt"],
+    Lexical "raku" => "Raku" ["raku", "rakumod", "rakudoc", "rakutest", "p6", "pm6", "pod6", "t6"],
+    Lexical "rebol" => "REBOL" ["r2", "r3", "reb"],
+    Lexical "registry" => "Registry" ["reg"],
     Syntect "rego" => "Rego" ["rego"],
     Syntect "re" => "Regular Expression" ["re", "regex"],
     Syntect "pip" => "Requirements.txt" ["pip"],
+    Lexical "rc" => "Resource file" ["rc", "rc2"],
     Syntect "rst" => "reStructuredText" ["rst", "rest"],
     Syntect "robot" => "Robot Framework" ["robot", "resource"],
     Tree "ruby" => "Ruby" ["rb", "rake", "gemspec", "ru"],
     Tree "rust" => "Rust" ["rs"],
+    Lexical "srec" => "S-Record" ["mot", "srec", "s19", "s28", "s37"],
+    Lexical "sas" => "SAS" ["sas"],
     Syntect "sass" => "Sass" ["sass"],
     Tree "scala" => "Scala" ["scala", "sc", "sbt"],
+    Lexical "scheme" => "Scheme" ["scm", "smd", "ss", "sld"],
     Syntect "scss" => "SCSS" ["scss"],
     Syntect "slim" => "Slim" ["slim", "skim"],
+    Lexical "smalltalk" => "Smalltalk" ["st"],
     Syntect "solidity" => "Solidity" ["sol"],
+    Lexical "spice" => "Spice" ["spice", "cir", "sp", "scp"],
     Tree "sql" => "SQL" ["sql", "ddl", "dml"],
     Syntect "sml" => "Standard ML" ["sml", "sig"],
+    Lexical "stx" => "Structured Text" ["stx"],
     Syntect "stylus" => "Stylus" ["styl", "stylus"],
     Tree "svelte" => "Svelte" ["svelte"],
     Tree "swift" => "Swift" ["swift"],
     Syntect "systemverilog" => "SystemVerilog" ["sv", "svh"],
     Syntect "tcl" => "Tcl" ["tcl", "tk"],
+    Lexical "tehex" => "Tektronix extended HEX" ["tek", "tehex"],
     Lexical "hcl" => "Terraform / HCL" ["hcl", "tf", "tfvars"],
+    Lexical "tex" => "TeX" ["plaintex"],
     Syntect "textile" => "Textile" ["textile"],
     Tree "toml" => "TOML" ["toml"],
     Lexical "tsv" => "TSV" ["tsv"],
     Tree "tsx" => "TSX" ["tsx"],
     Syntect "twig" => "Twig" ["twig"],
+    Lexical "txt2tags" => "txt2tags" ["t2t"],
     Tree "typescript" => "TypeScript" ["ts", "cts", "mts"],
     Syntect "verilog" => "Verilog" ["v", "vh"],
     Lexical "vhdl" => "VHDL" ["vhd", "vhdl", "vho", "vht"],
     Syntect "viml" => "Vim Script" ["vim", "vimrc", "gvimrc"],
     Lexical "vb" => "Visual Basic" ["vb", "vbs", "bas"],
+    Lexical "visualprolog" => "Visual Prolog" ["pro", "i", "pack", "ph"],
     Syntect "vue" => "Vue" ["vue"],
     Syntect "vyper" => "Vyper" ["vy"],
     Syntect "wgsl" => "WGSL" ["wgsl"],
@@ -185,17 +222,21 @@ pub fn mode(id: &str) -> Option<&'static Mode> {
 pub fn groups() -> impl Iterator<Item = (&'static str, &'static [Mode])> {
     fn group(m: &Mode) -> &'static str {
         match m.label.as_bytes()[0].to_ascii_uppercase() {
-            b'A'..=b'B' => "A – B",
+            b'A' => "A",
+            b'B' => "B",
             b'C' => "C",
-            b'D'..=b'F' => "D – F",
+            b'D'..=b'E' => "D – E",
+            b'F' => "F",
             b'G' => "G",
             b'H' => "H",
             b'I'..=b'J' => "I – J",
             b'K'..=b'L' => "K – L",
-            b'M'..=b'O' => "M – O",
+            b'M' => "M",
+            b'N'..=b'O' => "N – O",
             b'P' => "P",
             b'Q'..=b'R' => "Q – R",
-            b'S' => "S",
+            b'S' if m.label.as_bytes()[1].to_ascii_lowercase() < b'p' => "S – So",
+            b'S' => "Sp – Sz",
             b'T' => "T",
             _ => "U – Z",
         }
@@ -211,14 +252,18 @@ pub fn choices(query: &str) -> Vec<&'static Mode> {
     let file = (detected != PLAIN).then_some(detected);
     let mut ranked = Vec::new();
     for m in MODES {
-        let rank = if q.is_empty() || m.id == q || m.label.eq_ignore_ascii_case(&q) {
+        let rank = if q.is_empty()
+            || (query.trim().starts_with('.') && m.extensions.contains(&q.as_str()))
+        {
             0
-        } else if file == Some(m.id) || m.extensions.contains(&q.as_str()) {
+        } else if m.id == q || m.label.eq_ignore_ascii_case(&q) {
             1
-        } else if m.label.to_ascii_lowercase().starts_with(&q) || m.id.starts_with(&q) {
+        } else if file == Some(m.id) || m.extensions.contains(&q.as_str()) {
             2
-        } else if m.label.to_ascii_lowercase().contains(&q) || m.id.contains(&q) {
+        } else if m.label.to_ascii_lowercase().starts_with(&q) || m.id.starts_with(&q) {
             3
+        } else if m.label.to_ascii_lowercase().contains(&q) || m.id.contains(&q) {
+            4
         } else {
             continue;
         };
@@ -255,6 +300,9 @@ fn script(header: &str) -> Option<&'static str> {
         "groovy" => "groovy",
         "coffee" => "coffeescript",
         "racket" => "racket",
+        "raku" | "perl6" => "raku",
+        "guile" | "scheme" | "gosh" | "csi" => "scheme",
+        "gforth" => "forth",
         "osascript" => "applescript",
         "jq" => "jq",
         "python" | "python2" | "python3" => "python",
@@ -346,6 +394,57 @@ pub fn detect(path: Option<&Path>, header: &str) -> &'static str {
             .unwrap_or_default();
         // Preserve the established defaults for ambiguous suffixes unless
         // the first line or containing directory provides a stronger signal.
+        let suffix = ext.to_ascii_lowercase();
+        if matches!(suffix.as_str(), "tex" | "bas" | "cl" | "st" | "sql") {
+            let prefix = header[..header.floor_char_boundary(HEADER_LIMIT)]
+                .trim_start_matches('\u{feff}')
+                .to_ascii_lowercase();
+            for line in prefix.lines().map(str::trim_start) {
+                let first = line.split_ascii_whitespace().next().unwrap_or("");
+                match suffix.as_str() {
+                    "tex"
+                        if line.starts_with(r"\documentclass")
+                            || line.starts_with(r"\documentstyle") =>
+                    {
+                        return "latex";
+                    }
+                    "tex"
+                        if [r"\input plain", r"\magnification", r"\bye", r"\proclaim"]
+                            .iter()
+                            .any(|k| line.starts_with(k)) =>
+                    {
+                        return "tex";
+                    }
+                    "bas"
+                        if line.starts_with("#lang")
+                            || line.starts_with("#include once")
+                            || line.starts_with("dim as ")
+                            || line.starts_with("scope ") =>
+                    {
+                        return "freebasic";
+                    }
+                    "cl" if matches!(first, "implement" | "domains" | "clauses" | "predicates") => {
+                        return "visualprolog";
+                    }
+                    "st" if matches!(
+                        first,
+                        "program" | "function_block" | "end_program" | "end_var" | "var_input"
+                    ) =>
+                    {
+                        return "stx";
+                    }
+                    "sql"
+                        if line.starts_with("set ansi_nulls ")
+                            || line.starts_with("set quoted_identifier ")
+                            || line.starts_with("use [")
+                            || line.starts_with("declare @") =>
+                    {
+                        return "mssql";
+                    }
+                    _ => {}
+                }
+            }
+        }
         if ext == "m" || ext.eq_ignore_ascii_case("pp") {
             let start = header[..header.floor_char_boundary(HEADER_LIMIT)]
                 .trim_start_matches('\u{feff}')
@@ -380,6 +479,17 @@ pub fn detect(path: Option<&Path>, header: &str) -> &'static str {
         .trim_start();
     if start.starts_with("<?xml ") || start.starts_with("<svg ") || start.starts_with("<svg>") {
         return "xml";
+    }
+    if start.starts_with("%!PS-Adobe-") {
+        return "postscript";
+    }
+    if start.starts_with("Windows Registry Editor Version ")
+        || start.lines().next() == Some("REGEDIT4")
+    {
+        return "registry";
+    }
+    if start.starts_with("\x1b[") {
+        return "escseq";
     }
     if start.starts_with("<?php") {
         return "php";
@@ -426,6 +536,36 @@ mod tests {
     }
 
     #[test]
+    fn dialects_use_bounded_header_hints_and_keep_extension_defaults() {
+        for (file, default, header, specific) in [
+            ("report.tex", "latex", r"\input plain", "tex"),
+            ("demo.BAS", "vb", "#lang \"fb\"", "freebasic"),
+            ("demo.cl", "lisp", "domains", "visualprolog"),
+            ("demo.st", "smalltalk", "PROGRAM Main", "stx"),
+            ("demo.sql", "sql", "\u{feff}SET ANSI_NULLS ON", "mssql"),
+        ] {
+            let path = Some(Path::new(file));
+            assert_eq!(detect(path, ""), default);
+            assert_eq!(detect(path, header), specific);
+            assert_eq!(
+                detect(path, &format!("{}\n{header}", " ".repeat(HEADER_LIMIT))),
+                default
+            );
+        }
+        for (suffix, id) in [
+            (".tex", "latex"),
+            (".escript", "erlang"),
+            (".scm", "scheme"),
+            (".f77", "f77"),
+            (".f90", "f90"),
+        ] {
+            assert_eq!(choices(suffix)[0].id, id);
+        }
+        assert_eq!(choices("TeX")[0].id, "tex");
+        assert_eq!(choices("ESCRIPT")[0].id, "escript");
+    }
+
+    #[test]
     fn unambiguous_modes() {
         let mut ids = std::collections::HashSet::new();
         let mut suffixes = std::collections::HashSet::new();
@@ -456,14 +596,14 @@ mod tests {
             for m in items {
                 let initial = m.label.as_bytes()[0].to_ascii_uppercase();
                 assert!(
-                    (heading.as_bytes()[0]..=*heading.as_bytes().last().unwrap())
+                    (heading.as_bytes()[0]..=heading.rsplit(" – ").next().unwrap().as_bytes()[0])
                         .contains(&initial),
                     "{}",
                     m.label
                 );
             }
         }
-        assert_eq!(headings.len(), 13);
+        assert_eq!(headings.len(), 17);
     }
     #[test]
     fn filenames_and_precedence() {

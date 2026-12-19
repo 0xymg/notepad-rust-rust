@@ -14,6 +14,7 @@ pub(super) fn menu() -> Menu {
         MenuItem::Separator,
         MenuItem::action("Copy Bookmarked Lines", CopyMarked),
         MenuItem::action("Cut Bookmarked Lines", CutMarked),
+        MenuItem::action("Paste to (Replace) Bookmarked Lines", PasteMarked),
         MenuItem::action("Remove Bookmarked Lines", RemoveMarked),
         MenuItem::action("Remove Unmarked Lines", KeepMarked),
     ])
@@ -23,6 +24,7 @@ pub(super) fn menu() -> Menu {
 pub(super) enum Operation {
     Copy,
     Cut,
+    Paste,
     Remove,
     Keep,
 }
@@ -60,17 +62,34 @@ pub(super) fn merged(
     Ok(rows)
 }
 
-// Delete only the gaps between retained lines. Replacing the whole buffer would
-// stretch gutter decorations across the entire document on undo.
+fn paste_text(value: Option<String>, count: usize) -> Result<String, &'static str> {
+    let Some(value) = value.filter(|v| !v.is_empty() && !v.contains('\0')) else {
+        return Err("Copy some text before replacing bookmarked lines");
+    };
+    if value.len().saturating_mul(count) > 16 * 1024 * 1024 {
+        return Err("Replacement exceeds 16 MiB. Copy less text or use fewer bookmarks.");
+    }
+    Ok(value)
+}
+
+fn shifted_rows(rows: &[usize], value: &str) -> Vec<usize> {
+    let added = value.bytes().filter(|&b| b == b'\n').count();
+    rows.iter()
+        .enumerate()
+        .map(|(i, row)| row + i * added)
+        .collect()
+}
+
+// Edit only affected ranges to preserve gutter decorations on undo.
 struct Plan {
     clipboard: Option<String>,
-    deletions: Vec<Range<usize>>,
+    ranges: Vec<Range<usize>>,
     count: usize,
 }
 
 fn plan(text: &str, rows: &[usize], op: Operation) -> Result<Plan, &'static str> {
     let mut clipboard = matches!(op, Copy | Cut).then(String::new);
-    let mut deletions: Vec<Range<usize>> = Vec::new();
+    let mut ranges: Vec<Range<usize>> = Vec::new();
     let mut next = rows.iter().copied().peekable();
     let (mut marked, mut removed, mut offset) = (0, 0, 0);
     for (row, line) in text.split_inclusive('\n').enumerate() {
@@ -82,11 +101,19 @@ fn plan(text: &str, rows: &[usize], op: Operation) -> Result<Plan, &'static str>
             }
         }
         let end = offset + line.len();
-        if op != Copy && selected != (op == Keep) {
-            if let Some(last) = deletions.last_mut().filter(|r| r.end == offset) {
+        if op == Paste {
+            if selected {
+                let body = line
+                    .strip_suffix("\r\n")
+                    .or_else(|| line.strip_suffix('\n'))
+                    .unwrap_or(line);
+                ranges.push(offset..offset + body.len());
+            }
+        } else if op != Copy && selected != (op == Keep) {
+            if let Some(last) = ranges.last_mut().filter(|r| r.end == offset) {
                 last.end = end;
             } else {
-                deletions.push(offset..end);
+                ranges.push(offset..end);
             }
             removed += 1;
         }
@@ -100,7 +127,7 @@ fn plan(text: &str, rows: &[usize], op: Operation) -> Result<Plan, &'static str>
     }
     Ok(Plan {
         clipboard,
-        deletions,
+        ranges,
         count: if op == Keep { removed } else { marked },
     })
 }
@@ -145,6 +172,21 @@ impl Pad {
         let editor = tab.editor.clone();
         let revision = tab.revision;
         let text = state.text().clone();
+        let replacement = if op == Paste {
+            match paste_text(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                rows.len(),
+            ) {
+                Ok(value) => value,
+                Err(message) => {
+                    self.status = message.into();
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            String::new()
+        };
         let job = cx.background_spawn(async move {
             let result = plan(&text.to_string(), &rows, op);
             (rows, result)
@@ -176,18 +218,21 @@ impl Pad {
                 if let Some(copy) = plan.clipboard {
                     cx.write_to_clipboard(ClipboardItem::new_string(copy));
                 }
-                if let Some(first) = plan.deletions.first() {
+                if let Some(first) = plan.ranges.first() {
                     let caret = first.start;
+                    let new_marks = (op == Paste).then(|| shifted_rows(&rows, &replacement));
                     editor.update(cx, |state, cx| {
                         state.set_selections(
-                            plan.deletions.into_iter().map(|r| (r, false)).collect(),
+                            plan.ranges.into_iter().map(|r| (r, false)).collect(),
                             cx,
                         );
-                        state.replace("", w, cx);
+                        state.replace(replacement, w, cx);
                         state.set_selected_range(caret..caret, cx);
                         state.focus(w, cx);
                     });
-                    if op == Keep {
+                    if let Some(marks) = new_marks {
+                        t.set_marks(&marks, cx);
+                    } else if op == Keep {
                         let count = physical_lines(editor.read(cx).text());
                         t.set_marks(&(0..count).collect::<Vec<_>>(), cx);
                     } else {
@@ -198,6 +243,7 @@ impl Pad {
                 let verb = match op {
                     Copy => "Copied",
                     Cut => "Cut",
+                    Paste => "Replaced",
                     Remove | Keep => "Removed",
                 };
                 pad.status = format!(
@@ -217,7 +263,7 @@ mod tests {
 
     fn applied(text: &str, edit: &super::Plan) -> String {
         let mut out = text.to_owned();
-        for range in edit.deletions.iter().rev() {
+        for range in edit.ranges.iter().rev() {
             out.replace_range(range.clone(), "");
         }
         out
@@ -256,7 +302,7 @@ mod tests {
         assert_eq!(Some(applied(text, &keep)), cut.clipboard);
         assert!(keep.clipboard.is_none());
         assert_eq!(keep.count, 1);
-        assert_eq!(keep.deletions[0].start, "🦀\r\n\n".len());
+        assert_eq!(keep.ranges[0].start, "🦀\r\n\n".len());
     }
 
     #[test]
@@ -274,15 +320,40 @@ mod tests {
     }
 
     #[test]
+    fn paste_replaces_each_body_and_keeps_mixed_line_endings() {
+        let mut text = "🦀\r\n\nkeep\r\nİstanbul".to_string();
+        let rows = [0, 1, 3];
+        let value = "yeni\nλ";
+        let edit = plan(&text, &rows, Paste).unwrap();
+        assert_eq!(edit.count, 3);
+        assert!(edit.clipboard.is_none());
+        for range in edit.ranges.into_iter().rev() {
+            text.replace_range(range, value);
+        }
+        assert_eq!(text, "yeni\nλ\r\nyeni\nλ\nkeep\r\nyeni\nλ");
+        assert_eq!(super::shifted_rows(&rows, value), [0, 2, 5]);
+        assert!(plan("hello\n", &[1], Paste).is_err());
+    }
+
+    #[test]
+    fn paste_requires_nonempty_text_and_limits_total_replacement() {
+        for input in [None, Some(""), Some("a\0b")] {
+            assert!(super::paste_text(input.map(str::to_owned), 1).is_err());
+        }
+        assert!(super::paste_text(Some("x".repeat(2048)), LIMIT).is_err());
+        assert_eq!(super::paste_text(Some(" ".into()), LIMIT).unwrap(), " ");
+    }
+
+    #[test]
     fn copy_only_and_remove_only() {
         let text = "one\r\ntwo🐈\nthree";
         let copied = plan(text, &[1], Copy).unwrap();
-        assert!(copied.deletions.is_empty());
+        assert!(copied.ranges.is_empty());
         assert_eq!(copied.clipboard.as_deref(), Some("two🐈\n"));
         let deleted = plan(text, &[1], Remove).unwrap();
         assert!(deleted.clipboard.is_none());
         assert_eq!(applied(text, &deleted), "one\r\nthree");
-        assert_eq!(deleted.deletions[0].start, 5);
+        assert_eq!(deleted.ranges[0].start, 5);
     }
 
     #[test]

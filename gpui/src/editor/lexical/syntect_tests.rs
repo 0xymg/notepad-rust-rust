@@ -24,6 +24,10 @@ const SAMPLES: &[(&str, &str)] = &[
     ("elm", "module Main exposing (main)\nmain = 42\n"),
     ("email", "Subject: Hello\nFrom: name@example.org\n\nBody\n"),
     ("f#", "let answer = 42\n"),
+    (
+        "f77",
+        "C Fixed form\n      PROGRAM HELLO\n      PRINT *, 42\n      END\n",
+    ),
     ("fish", "set city \"İzmir\"\n"),
     (
         "f90",

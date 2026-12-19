@@ -57,7 +57,7 @@ fn keywords(id: &str) -> &'static str {
             "background border color display flex font gap grid height margin padding position width absolute relative"
         }
         "json" | "json5" | "yaml" | "toml" => "true false null",
-        _ => "",
+        _ => languages::keywords::words(id),
     }
 }
 

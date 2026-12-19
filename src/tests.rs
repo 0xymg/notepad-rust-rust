@@ -178,11 +178,28 @@ fn turkish_iso_and_dos_are_distinct_exact_code_pages() {
 }
 
 #[test]
-fn iso_and_dos_choices_round_trip_all_assigned_non_nul_bytes() {
+fn nordic_and_ukrainian_encodings_preserve_distinct_letters() {
+    for (name, letters, bytes) in [
+        ("ISO-8859-10", "ĀŋĐŠ", &[0xc0, 0xbf, 0xa9, 0xaa][..]),
+        (
+            "KOI8-U",
+            "ҐґЄєІіЇї",
+            &[0xbd, 0xad, 0xb4, 0xa4, 0xb6, 0xa6, 0xb7, 0xa7][..],
+        ),
+    ] {
+        assert_eq!(decode(bytes, name).unwrap(), (letters.into(), name.into()));
+        assert_eq!(encode(letters, name).unwrap(), bytes);
+        assert!(encode("🌍", name).is_err());
+    }
+}
+
+#[test]
+fn single_byte_choices_round_trip_all_assigned_non_nul_bytes() {
     use crate::encoding::Encoding;
     for codec in Encoding::ALL {
         let name = codec.label();
-        if !name.starts_with("ISO-8859-") && !name.starts_with("DOS-") {
+        if !name.starts_with("ISO-8859-") && !name.starts_with("DOS-") && !name.starts_with("KOI8-")
+        {
             continue;
         }
         let expected_holes = match name {

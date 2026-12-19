@@ -48,7 +48,16 @@ pub(super) fn resolve(
     languages::detect(path, header).into()
 }
 
-pub(super) fn validate_all(mut defs: Vec<UserLanguage>) -> Result<Vec<UserLanguage>, String> {
+// A new built-in may have the same name as a previously saved udl: mode.
+// Continue to validate stored data and reject new name collisions on edit.
+pub(super) fn restore_all(defs: Vec<UserLanguage>) -> Result<Vec<UserLanguage>, String> {
+    validate_all(defs, None)
+}
+
+fn validate_all(
+    mut defs: Vec<UserLanguage>,
+    previous: Option<&[UserLanguage]>,
+) -> Result<Vec<UserLanguage>, String> {
     let mut names = HashSet::new();
     let mut extensions = HashSet::new();
     for d in &mut defs {
@@ -58,9 +67,10 @@ pub(super) fn validate_all(mut defs: Vec<UserLanguage>) -> Result<Vec<UserLangua
             return Err("Use a language name of 1–48 characters.".into());
         }
         if !names.insert(d.name.to_lowercase())
-            || languages::MODES.iter().any(|m| {
-                m.label.eq_ignore_ascii_case(&d.name) || m.id.eq_ignore_ascii_case(&d.name)
-            })
+            || previous.is_some_and(|saved| !saved.iter().any(|old| old.name == d.name))
+                && languages::MODES.iter().any(|m| {
+                    m.label.eq_ignore_ascii_case(&d.name) || m.id.eq_ignore_ascii_case(&d.name)
+                })
         {
             return Err(format!("{} is already in use.", d.name));
         }
@@ -370,7 +380,7 @@ impl Pad {
         if !delete {
             next.push(def.clone())
         }
-        let result = validate_all(next).and_then(|next| {
+        let result = validate_all(next, Some(&self.definitions)).and_then(|next| {
             if let Some(error) = &self.language_error {
                 return Err(format!("Existing language file unreadable · {error}"));
             }
@@ -632,7 +642,42 @@ impl Pad {
 mod tests {
     #[cfg(feature = "syntax")]
     use super::{Path, resolve};
-    use super::{UserLanguage, from_xml, validate_all};
+    use super::{UserLanguage, from_xml};
+    fn validate_all(defs: Vec<UserLanguage>) -> Result<Vec<UserLanguage>, String> {
+        super::validate_all(defs, Some(&[]))
+    }
+
+    #[cfg(feature = "syntax")]
+    #[test]
+    fn new_builtin_preserves_existing_custom_modes() {
+        let saved = vec![
+            UserLanguage {
+                name: "Scheme".into(),
+                extensions: "scm".into(),
+                ..Default::default()
+            },
+            UserLanguage {
+                name: "Local".into(),
+                extensions: "local".into(),
+                ..Default::default()
+            },
+        ];
+        assert!(validate_all(saved.clone()).is_err());
+        let defs = super::restore_all(saved).unwrap();
+        assert_eq!(defs.len(), 2);
+        let path = Some(std::path::Path::new("source.scm"));
+        assert_eq!(
+            super::resolve(&defs, path, "", None, false).as_ref(),
+            "udl:Scheme"
+        );
+        assert_eq!(
+            super::resolve(&defs, path, "", Some("scheme"), false).as_ref(),
+            "scheme"
+        );
+        assert!(super::validate_all(defs.clone(), Some(&defs)).is_ok());
+        assert!(super::restore_all(vec![defs[0].clone(), defs[0].clone()]).is_err());
+    }
+
     #[test]
     fn xml_conversion_and_conflicts() {
         let xml = r#"<NotepadPlus><UserLang name="TestLang" ext=".demo *.other"><Settings><Global caseIgnored="yes"/></Settings><KeywordLists><Keywords name="Comments">00// 01 02 03/* 04*/</Keywords><Keywords name="Keywords1">begin end</Keywords><Keywords name="Keywords2">true</Keywords></KeywordLists></UserLang></NotepadPlus>"#;
