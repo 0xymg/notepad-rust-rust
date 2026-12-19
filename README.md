@@ -33,6 +33,10 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
 
+## Save, rename and print in 0.9.14
+
+Press **⌥⌘S** to save changes across editable tabs. Use **File → Save a Copy As…** to keep working on the original, or **Rename…** to change its name on disk. **⌘P** opens the macOS print panel. **File → Export as PDF…** creates a searchable PDF of your current text, including unsaved edits. See [file actions](docs/guide.md#saving-renaming-and-printing) for details.
+
 ## Choose default apps by extension in 0.9.13
 
 On the first launch of the installed app after this update, NotepadRR asks macOS to make it the default for `.txt`. macOS may ask you to confirm. NotepadRR remembers the attempt and respects later changes.

@@ -12,6 +12,24 @@ Close the last tab with **⌘W** or its close button to return to the welcome sc
 
 Double-click the empty part of the tab bar, including on the welcome screen, to create a plain text tab. **New File**, **⌘N** and **+** do the same thing. The suggested name is `Untitled 1.txt`, then `Untitled 2.txt` and so on. Choose a location and name when you save. The double-click preference for closing a document applies only to the tab itself.
 
+## Saving, renaming and printing
+
+| File menu command | What happens |
+| --- | --- |
+| **Save** (⌘S) | Writes the current tab using its chosen encoding. A new tab prompts for a filename. |
+| **Save As…** (⇧⌘S) | Saves to an unused filename and switches the tab to that file. |
+| **Save a Copy As…** | Writes the current text and encoding to an unused filename. The original tab keeps its path and unsaved changes. |
+| **Save All** (⌥⌘S) | Saves modified, editable tabs in tab order. Untitled drafts prompt for a location. Both split panes stay in place. |
+| **Rename…** | Renames the file in its current directory. Any unsaved changes remain in the editor. An untitled tab opens Save As instead. |
+| **Export as PDF…** | Writes a new PDF with selectable text and page numbers. |
+| **Print…** (⌘P) | Opens the system print panel for the same document layout. |
+
+Save All skips untouched blank tabs and read-only pages. Cancelling a dialog, a failed write or a revision conflict stops the remaining saves. Files already saved stay on disk. Project workspace XML has its own Save command.
+
+Rename checks for external edits and refuses linked or protected files and existing destinations. It updates recent files and references in open project panels. Save the affected project workspace to persist its new path. Both Rename and Save a Copy As are also in the Document List context menu.
+
+Printing and PDF export use the full editable buffer at the moment you invoke the command, including unsaved text. Pages use A4 paper, 10-point Menlo and wrapped lines. The print panel can scale the output for your printer. These actions are unavailable for paged files to avoid exporting only the visible page.
+
 ## Updates
 
 After the first frame of each launch, NotepadRR checks the latest public release on GitHub over HTTPS. The request contains no document text, file paths or account credentials. Editing and session recovery continue while the request runs. Automatic checks stay quiet unless a newer stable release is available.

@@ -12,7 +12,9 @@ fn main() {
     println!("cargo:rerun-if-changed=../mac/Finder/Selection.h");
     println!("cargo:rerun-if-changed=../mac/Finder/Selection.m");
     println!("cargo:rerun-if-changed=../mac/Updates.m");
+    println!("cargo:rerun-if-changed=../mac/DocumentActions.m");
     cc::Build::new()
+        .file("../mac/DocumentActions.m")
         .file("../mac/Updates.m")
         .file("../mac/Finder/Selection.m")
         .file("../mac/Finder/WelcomePanel.m")
@@ -21,7 +23,14 @@ fn main() {
         .flag("-fobjc-arc")
         .flag("-fblocks")
         .compile("finder_preferences");
-    for framework in ["AppKit", "FinderSync", "UniformTypeIdentifiers"] {
+    for framework in [
+        "AppKit",
+        "FinderSync",
+        "UniformTypeIdentifiers",
+        "PDFKit",
+        "CoreText",
+        "CoreGraphics",
+    ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

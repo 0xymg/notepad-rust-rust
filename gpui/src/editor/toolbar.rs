@@ -11,6 +11,8 @@ assets::icon_assets!(
         FilePlus,
         Save,
         SavePen,
+        SaveAll,
+        Printer,
         FileX,
         Scissors,
         ClipboardPaste,
@@ -148,6 +150,8 @@ impl State {
                 Tool::new("Open  ⌘O", I::FolderOpen, Open),
                 Tool::new("Save  ⌘S", I::Save, Save).enabled(save),
                 Tool::new("Save as  ⇧⌘S", I::SavePen, SaveAs).enabled(save),
+                Tool::new("Save all  ⌥⌘S", I::SaveAll, SaveAll).enabled(normal && !self.busy),
+                Tool::new("Print  ⌘P", I::Printer, PrintDocument).enabled(save),
                 Tool::new("Close tab  ⌘W", I::FileX, CloseTab).enabled(!self.busy && normal),
             ],
             vec![
@@ -353,6 +357,7 @@ mod tests {
         for icon in [
             I::Save,
             I::SavePen,
+            I::Printer,
             I::Scissors,
             I::ClipboardPaste,
             I::Replace,

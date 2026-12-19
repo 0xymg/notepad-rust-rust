@@ -441,7 +441,7 @@ impl Pad {
                     .cursor_pointer()
                     .hover(|s| s.underline())
                     .child("Save As…")
-                    .on_click(cx.listener(|p, _, w, cx| p.save(true, w, cx))),
+                    .on_click(cx.listener(|p, _, w, cx| p.save(SaveMode::As, w, cx))),
             );
         }
         Some(bar)

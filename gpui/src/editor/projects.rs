@@ -142,6 +142,23 @@ impl Pad {
         cx.notify();
     }
 
+    pub(super) fn relink_renamed_file(
+        &mut self,
+        old: &std::path::Path,
+        file: &Source,
+        cx: &mut Context<Self>,
+    ) {
+        for index in 0..self.projects.slots.len() {
+            let workspace = &mut self.projects.slots[index].workspace;
+            if workspace.source.as_ref().is_some_and(|s| s.path() == old) {
+                workspace.source = Some(file.clone());
+            }
+            if tree::relink(&mut workspace.items, old, file.path()) {
+                self.project_changed(index, cx);
+            }
+        }
+    }
+
     fn project_changed(&mut self, index: usize, cx: &mut Context<Self>) {
         let slot = &mut self.projects.slots[index];
         slot.workspace.dirty = true;

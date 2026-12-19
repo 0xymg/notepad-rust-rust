@@ -66,9 +66,22 @@ impl Manager {
 pub(super) struct Batch {
     pending: std::collections::VecDeque<(EntityId, u64)>,
     pub close: bool,
+    all: bool,
 }
 
 impl Batch {
+    fn save_all(tabs: impl Iterator<Item = (EntityId, u64, bool, bool)>) -> Self {
+        Self {
+            pending: tabs
+                .filter_map(|(id, revision, dirty, paged)| {
+                    (dirty && !paged).then_some((id, revision))
+                })
+                .collect(),
+            all: true,
+            close: false,
+        }
+    }
+
     pub fn closing() -> Self {
         Self {
             close: true,
@@ -270,7 +283,37 @@ impl Pad {
             })
             .collect();
         self.close_tools(w, cx);
-        self.run_batch(Batch { pending, close }, w, cx);
+        self.run_batch(
+            Batch {
+                pending,
+                close,
+                all: false,
+            },
+            w,
+            cx,
+        );
+    }
+
+    pub(super) fn save_all(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.loading() || self.writing_files || self.tabs.iter().any(|t| t.saving || t.reading) {
+            self.status = "Wait for file operations to finish".into();
+            cx.notify();
+            return;
+        }
+        let batch = Batch::save_all(self.tabs.iter().map(|t| {
+            (
+                t.editor.entity_id(),
+                t.revision,
+                t.dirty(),
+                t.file.as_ref().and_then(Source::page).is_some(),
+            )
+        }));
+        if batch.pending.is_empty() {
+            self.status = "No changes to save".into();
+            cx.notify();
+            return;
+        }
+        self.run_batch(batch, w, cx);
     }
 
     pub(super) fn run_batch(&mut self, mut batch: Batch, w: &mut Window, cx: &mut Context<Self>) {
@@ -288,13 +331,24 @@ impl Pad {
                 self.remove(i, w, cx);
                 continue;
             }
-            self.select(i, w, cx);
+            // Save All must not replace either split pane or move focus.
+            if !batch.all {
+                self.select(i, w, cx);
+            }
             if batch.close {
                 self.close_then(batch, w, cx);
             } else {
-                self.save_then(false, Some(batch), w, cx);
+                self.save_then(i, SaveMode::Save, Some(batch), w, cx);
             }
             return;
+        }
+        if batch.all {
+            self.status = if self.tabs.iter().any(Tab::dirty) {
+                "Save All finished. New changes remain unsaved".into()
+            } else {
+                "All changes saved".into()
+            };
+            cx.notify();
         }
     }
 
@@ -524,6 +578,22 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{Column::*, Row, Sort, compare, display_time};
+    #[test]
+    fn save_all_keeps_tab_order_and_expected_revisions() {
+        let [a, b, c, d] = [1u64, 2, 3, 4].map(super::EntityId::from);
+        let batch = super::Batch::save_all(
+            [
+                (a, 4, true, false),
+                (b, 0, false, false),
+                (c, 2, true, true),
+                (d, 6, true, false),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(batch.pending, [(a, 4), (d, 6)]);
+        assert!(batch.all && !batch.close);
+    }
+
     #[test]
     fn range_follows_display_order_and_command_toggles() {
         let [a, b, c, d] = [1u64, 2, 3, 4].map(super::EntityId::from);

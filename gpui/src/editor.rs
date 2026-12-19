@@ -1,4 +1,6 @@
+mod file_actions;
 mod frame;
+use file_actions::{SaveMode, SaveResult};
 mod shortcuts;
 mod toolbar;
 mod updates;
@@ -100,6 +102,11 @@ actions!(
         Open,
         Save,
         SaveAs,
+        SaveAll,
+        SaveCopy,
+        RenameFile,
+        PrintDocument,
+        ExportPdf,
         CloseTab,
         NextTab,
         PreviousTab,
@@ -185,6 +192,8 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("cmd-o", Open, None),
         KeyBinding::new("cmd-s", Save, None),
         KeyBinding::new("cmd-shift-s", SaveAs, None),
+        KeyBinding::new("cmd-alt-s", SaveAll, None),
+        KeyBinding::new("cmd-p", PrintDocument, None),
         KeyBinding::new("cmd-w", CloseTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
@@ -241,6 +250,13 @@ fn file_menu(has_document: bool) -> Menu {
             MenuItem::Separator,
             MenuItem::action("Save", Save),
             MenuItem::action("Save As…", SaveAs),
+            MenuItem::action("Save a Copy As…", SaveCopy),
+            MenuItem::action("Save All", SaveAll),
+            MenuItem::action("Rename…", RenameFile),
+            MenuItem::Separator,
+            MenuItem::action("Export as PDF…", ExportPdf),
+            MenuItem::action("Print…", PrintDocument),
+            MenuItem::Separator,
             MenuItem::action("Close Tab", CloseTab),
             MenuItem::Separator,
             MenuItem::action("Toggle Local Recovery…", ToggleRecovery),
@@ -786,19 +802,20 @@ impl Pad {
         })
     }
 
-    fn save(&mut self, copy: bool, w: &mut Window, cx: &mut Context<Self>) {
-        self.save_then(copy, None, w, cx);
+    fn save(&mut self, mode: SaveMode, w: &mut Window, cx: &mut Context<Self>) {
+        self.save_then(self.active, mode, None, w, cx);
     }
 
     fn save_then(
         &mut self,
-        copy: bool,
+        index: usize,
+        mode: SaveMode,
         batch: Option<windows::Batch>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let t = &mut self.tabs[self.active];
-        if t.saving || t.reading {
+        let t = &mut self.tabs[index];
+        if self.writing_files || t.saving || t.reading {
             return;
         }
         if t.file.as_ref().and_then(Source::page).is_some() {
@@ -810,31 +827,28 @@ impl Pad {
         let buffer = t.editor.clone();
         let revision = t.revision;
         let snapshot = buffer.read(cx).text().clone();
-        let existing = if copy { None } else { t.file.clone() };
+        let existing = t.file.clone().filter(|_| mode == SaveMode::Save);
         let dialog = existing.is_none().then(|| {
-            let home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            cx.prompt_for_new_path(&home, Some(&t.title))
+            let name = mode.suggestion(&t.title);
+            cx.prompt_for_new_path(&t.output_folder(), Some(&name))
         });
         t.saving = true;
         cx.notify();
         cx.spawn_in(w, async move |view, cx| {
-            let target = match dialog {
-                Some(dialog) => match dialog.await {
-                    Ok(Ok(Some(path))) => Some(Source::new_utf8(&path)),
-                    Ok(Ok(None)) => None,
-                    _ => Some(Err("Save dialog unavailable".to_owned())),
-                },
-                None => existing.map(Ok),
+            let destination = match dialog {
+                Some(dialog) => Some(dialog.await),
+                None => None,
             };
             let result = cx
                 .background_spawn(async move {
+                    let target = match destination {
+                        Some(Ok(Ok(Some(path)))) => Some(Source::new_utf8(&path)),
+                        Some(Ok(Ok(None))) => None,
+                        Some(_) => Some(Err("Save dialog unavailable".to_owned())),
+                        None => existing.map(Ok),
+                    };
                     target.map(|file| {
-                        file.and_then(|mut source| {
-                            source.save_as_encoding(&snapshot.to_string(), &encoding)?;
-                            Ok(source)
-                        })
+                        file.and_then(|source| mode.write(source, &snapshot.to_string(), &encoding))
                     })
                 })
                 .await;
@@ -845,7 +859,10 @@ impl Pad {
                 let tab = &mut p.tabs[i];
                 tab.saving = false;
                 match result {
-                    Some(Ok(source)) => {
+                    Some(Ok(SaveResult::Copy(path))) => {
+                        p.status = format!("Copy saved to {}", path.display());
+                    }
+                    Some(Ok(SaveResult::Document(source))) => {
                         tab.saved = revision;
                         tab.external = None;
                         tab.output_encoding = None;
@@ -860,8 +877,11 @@ impl Pad {
                         tab.file = Some(source);
                         tab.refresh_language(&p.definitions, p.settings.prefs, false, cx);
                         p.remember(recent, cx);
+                        p.frame.dirty = true;
                         if i == p.active {
-                            p.select(i, w, cx)
+                            let tab = &p.tabs[i];
+                            w.set_window_title(&format!("{} — {}", tab.title, PRODUCT.trim()));
+                            w.set_document_path(tab.file.as_ref().map(Source::path));
                         }
                         p.write_later(true, cx);
                         if let Some(batch) = batch {
@@ -877,10 +897,11 @@ impl Pad {
                         }
                     }
                     Some(Err(e)) => {
+                        let message = format!("Could not save {}", tab.title);
                         let _reply =
-                            w.prompt(PromptLevel::Warning, "Save failed", Some(&e), &["OK"], cx);
+                            w.prompt(PromptLevel::Warning, &message, Some(&e), &["OK"], cx);
                     }
-                    None => {}
+                    None => p.status = "Save cancelled".into(),
                 }
                 cx.notify();
             });
@@ -943,7 +964,7 @@ impl Pad {
                     }) {
                         if choice == 0 {
                             p.select(i, w, cx);
-                            p.save_then(false, Some(batch), w, cx);
+                            p.save_then(i, SaveMode::Save, Some(batch), w, cx);
                         } else {
                             p.remove(i, w, cx);
                             p.run_batch(batch, w, cx);
@@ -1275,8 +1296,17 @@ impl Render for Pad {
                     .on_action(
                         cx.listener(|p, _: &LastPage, w, cx| p.navigate(Direction::Last, w, cx)),
                     )
-                    .on_action(cx.listener(|p, _: &Save, w, cx| p.save(false, w, cx)))
-                    .on_action(cx.listener(|p, _: &SaveAs, w, cx| p.save(true, w, cx)))
+                    .on_action(cx.listener(|p, _: &Save, w, cx| p.save(SaveMode::Save, w, cx)))
+                    .on_action(cx.listener(|p, _: &SaveAs, w, cx| p.save(SaveMode::As, w, cx)))
+                    .on_action(cx.listener(|p, _: &SaveCopy, w, cx| p.save(SaveMode::Copy, w, cx)))
+                    .on_action(cx.listener(|p, _: &SaveAll, w, cx| p.save_all(w, cx)))
+                    .on_action(cx.listener(|p, _: &RenameFile, w, cx| p.rename_file(w, cx)))
+                    .on_action(
+                        cx.listener(|p, _: &PrintDocument, w, cx| p.output_document(false, w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &ExportPdf, w, cx| p.output_document(true, w, cx)),
+                    )
                     .on_action(cx.listener(|p, _: &Fold, _, cx| {
                         p.tabs[p.active].editor.update(cx, |e, cx| e.fold_all(cx))
                     }))

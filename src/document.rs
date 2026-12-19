@@ -225,6 +225,58 @@ impl Source {
         Ok((source, text))
     }
 
+    /// Move only the saved file. The editor keeps its own unsaved buffer.
+    #[cfg(target_os = "macos")]
+    pub fn rename(&mut self, name: &str) -> Result<(), String> {
+        use std::{ffi::CString, fs, os::unix::ffi::OsStrExt};
+        if name.trim().is_empty() || name.contains(['/', ':', '\0']) || matches!(name, "." | "..") {
+            return Err("Enter a filename without a path.".into());
+        }
+        let target = self.path.with_file_name(name);
+        if target == self.path {
+            return Ok(());
+        }
+        let cpath = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string());
+        let from = cpath(&self.path)?;
+        let to = cpath(&target)?;
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = fs::File::options()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(&self.path)
+            .map_err(|e| e.to_string())?;
+        let meta = fs::symlink_metadata(&self.path).map_err(|e| e.to_string())?;
+        if !files::safe(&meta)
+            || files::version(&meta) != self.stamp
+            || files::version(&file.metadata().map_err(|e| e.to_string())?) != self.stamp
+        {
+            return Err("The file is protected, linked or changed on disk.".into());
+        }
+        // SAFETY: both paths are live C strings. RENAME_EXCL atomically refuses
+        // a competing destination even if it appeared after the dialog closed.
+        if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } != 0 {
+            let error = std::io::Error::last_os_error();
+            return Err(if error.kind() == std::io::ErrorKind::AlreadyExists {
+                "That filename is already in use.".into()
+            } else {
+                error.to_string()
+            });
+        }
+        self.path = target;
+        // A rename changes ctime. Only adopt the stamp of the original inode,
+        // and never mark intervening edits as the version we loaded.
+        if let Ok(after) = file.metadata() {
+            use std::os::unix::fs::MetadataExt;
+            if meta.len() == after.len()
+                && meta.mtime() == after.mtime()
+                && meta.mtime_nsec() == after.mtime_nsec()
+            {
+                self.stamp = files::version(&after);
+            }
+        }
+        Ok(())
+    }
+
     pub fn save(&mut self, text: &str) -> Result<(), String> {
         self.save_as_encoding(text, &self.encoding.clone())
     }
@@ -241,10 +293,63 @@ impl Source {
     }
 }
 
+/// Publish a completed export without replacing an existing file.
+pub fn write_new_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    files::save(path, "", bytes)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn exports_cannot_replace_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.pdf");
+        write_new_export(&path, b"first").unwrap();
+        assert!(write_new_export(&path, b"second").is_err());
+        assert_eq!(fs::read(path).unwrap(), b"first");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn rename_keeps_saved_content_and_revision_and_rejects_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        let taken = dir.path().join("taken.txt");
+        fs::write(&path, b"saved\r\n").unwrap();
+        fs::write(&taken, b"other").unwrap();
+        let (mut doc, _) = Source::open(&path).unwrap();
+        for name in ["", "..", ".", "../escape", "/tmp/file", "a\0b", "taken.txt"] {
+            assert!(doc.rename(name).is_err());
+            assert_eq!(doc.path(), path);
+        }
+        assert_eq!(fs::read(taken).unwrap(), b"other");
+        doc.rename("İzmir.md").unwrap();
+        assert!(!path.exists());
+        assert_eq!(fs::read(doc.path()).unwrap(), b"saved\r\n");
+        assert!(!doc.changed().unwrap());
+        doc.save("after rename").unwrap();
+        fs::write(doc.path(), "other process").unwrap();
+        assert!(doc.rename("stale.txt").is_err());
+        assert!(!dir.path().join("stale.txt").exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn rename_leaves_links_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        let link = dir.path().join("link");
+        fs::write(&path, "text").unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let (mut source, _) = Source::open(&link).unwrap();
+        assert!(source.rename("moved").is_err());
+        assert!(link.is_symlink() && path.exists());
+    }
 
     #[test]
     fn new_documents_never_overwrite_another_writer() {

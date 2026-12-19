@@ -33,7 +33,7 @@ impl Pad {
             Direction::Next => (page.index + 1).min(page.count - 1),
             Direction::Last => page.count - 1,
         };
-        if (hit.is_none() && index == page.index && !page.extended) || tab.reading {
+        if (hit.is_none() && index == page.index && !page.extended) || tab.reading || tab.saving {
             return;
         }
         tab.reading = true;

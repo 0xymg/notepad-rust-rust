@@ -81,6 +81,21 @@ pub(super) fn count(items: &[Item]) -> usize {
             .sum::<usize>()
 }
 
+pub(super) fn relink(items: &mut [Item], old: &Path, new: &Path) -> bool {
+    let mut changed = false;
+    for item in items {
+        match item {
+            Item::Group { items, .. } => changed |= relink(items, old, new),
+            Item::File(path) if path == old => {
+                *path = new.to_owned();
+                changed = true;
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
 pub(super) fn collect(items: &[Item], files: &mut Vec<PathBuf>, dirs: &mut Vec<PathBuf>) {
     for item in items {
         match item {
@@ -257,6 +272,25 @@ pub(super) fn relocate(
 #[cfg(test)]
 mod drag_tests {
     use super::*;
+    #[test]
+    fn relink_updates_file_references_without_renaming_groups() {
+        let old = Path::new("/src/lib.rs");
+        let new = Path::new("/src/main.rs");
+        let mut items = vec![group(
+            "lib.rs",
+            vec![Item::File(old.into()), Item::File("/other/lib.rs".into())],
+        )];
+        assert!(relink(&mut items, old, new));
+        assert_eq!(
+            items,
+            vec![group(
+                "lib.rs",
+                vec![Item::File(new.into()), Item::File("/other/lib.rs".into())]
+            )]
+        );
+        assert!(!relink(&mut items, old, new));
+    }
+
     #[test]
     fn move_to_later_sibling_and_between_projects() {
         let file = Item::File("/src/app.rs".into());

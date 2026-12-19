@@ -148,9 +148,17 @@ impl Pad {
                                     p.select(i, w, cx);
                                     p.close(w, cx);
                                 }
+                                "Rename…" => {
+                                    p.select(i, w, cx);
+                                    p.rename_file(w, cx);
+                                }
+                                "Save a Copy As…" => {
+                                    p.select(i, w, cx);
+                                    p.save(super::SaveMode::Copy, w, cx);
+                                }
                                 "Save" => {
                                     p.select(i, w, cx);
-                                    p.save(false, w, cx);
+                                    p.save(super::SaveMode::Save, w, cx);
                                 }
                                 _ => {
                                     if let Some(source) = &p.tabs[i].file {
@@ -168,9 +176,11 @@ impl Pad {
                     })
                 };
                 menu.item(item("Save"))
+                    .item(item("Save a Copy As…"))
                     .item(item("Close"))
                     .when(saved, |m| {
                         m.separator()
+                            .item(item("Rename…"))
                             .item(item("Copy Full File Path"))
                             .item(item("Reveal in Finder"))
                     })

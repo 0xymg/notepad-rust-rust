@@ -11,6 +11,7 @@ scripts/gpui.sh test --locked
 scripts/gpui.sh clippy --locked --all-targets -- -D warnings
 scripts/gpui.sh check --locked --no-default-features
 scripts/gpui.sh test --locked --no-default-features --features editor
+scripts/test-document-actions.sh
 ```
 
 ## Adding a language
