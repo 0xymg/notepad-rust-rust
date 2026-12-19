@@ -113,7 +113,7 @@ impl Pad {
     pub(in crate::editor) fn toggle_results(&mut self, cx: &mut Context<Self>) {
         self.results.visible = !self.results.visible;
         if !self.results.visible && self.find.as_ref().is_some_and(|p| p.collapsed) {
-            self.find = None;
+            self.close_search(cx);
         }
         cx.notify();
     }
@@ -305,6 +305,7 @@ mod tests {
                 line: 1,
                 preview: "x".into(),
                 stamp: None,
+                disk_offsets: false,
             },
         }
     }

@@ -2,6 +2,7 @@ pub mod cli;
 pub mod document;
 pub mod encoding;
 mod files;
+pub mod page_lines;
 pub mod recovery;
 pub mod search;
 use serde_json::{Value, json};

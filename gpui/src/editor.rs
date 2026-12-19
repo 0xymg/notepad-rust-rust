@@ -1,6 +1,8 @@
+mod column;
 mod desktop;
 mod file_actions;
 mod frame;
+mod history;
 pub(crate) use desktop::route_files;
 use file_actions::{SaveMode, SaveResult};
 mod shortcuts;
@@ -34,6 +36,7 @@ mod library;
 mod lines;
 mod macros;
 mod monitor;
+mod page_status;
 mod paging;
 mod panes;
 mod projects;
@@ -51,6 +54,10 @@ actions!(
     rspad,
     [
         ShowSettings,
+        MoveToTrash,
+        ToggleReadOnly,
+        EditLargeFile,
+        ColumnEditor,
         CheckUpdates,
         ShowWindows,
         FirstTab,
@@ -196,6 +203,27 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("shift-f4", PreviousResult, None),
         KeyBinding::new("shift-f2", PreviousMark, None),
         KeyBinding::new("cmd-alt-c", ColumnCursors, None),
+        KeyBinding::new("cmd-shift-c", ColumnEditor, None),
+        KeyBinding::new(
+            "cmd-/",
+            transform::Edit(transform::Op::ToggleLineComment),
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
+            "cmd-j",
+            transform::Edit(transform::Op::JoinLines),
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new(
+            "cmd-d",
+            transform::Edit(transform::Op::Occurrence {
+                all: false,
+                case: true,
+                whole: false,
+            }),
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new("cmd-shift-i", find::IncrementalSearch, None),
         KeyBinding::new("cmd-alt-n", NumberColumn, None),
         KeyBinding::new("cmd-alt-2", SplitView, None),
         KeyBinding::new("cmd-alt-o", SwitchPane, None),
@@ -309,7 +337,7 @@ fn encoding_menu(tab: Option<&Tab>) -> Menu {
     ])
 }
 
-fn file_menu(has_document: bool) -> Menu {
+fn file_menu(has_document: bool, paged: bool) -> Menu {
     let mut items = vec![
         MenuItem::action("New Tab", NewTab),
         MenuItem::action("New Window", NewWindow),
@@ -326,8 +354,11 @@ fn file_menu(has_document: bool) -> Menu {
         MenuItem::action("Load Session…", LoadSession),
     ];
     if has_document {
+        items.push(MenuItem::action("Reload from Disk", ReloadFile));
+        if paged {
+            items.push(MenuItem::action("Edit Large File", EditLargeFile));
+        }
         items.extend([
-            MenuItem::action("Reload from Disk", ReloadFile),
             MenuItem::Separator,
             MenuItem::action("Save", Save),
             MenuItem::action("Save As…", SaveAs),
@@ -335,6 +366,7 @@ fn file_menu(has_document: bool) -> Menu {
             MenuItem::action("Save All", SaveAll),
             MenuItem::action("Save Session…", SaveSession),
             MenuItem::action("Rename…", RenameFile),
+            MenuItem::action("Move to Trash…", MoveToTrash),
             MenuItem::Separator,
             MenuItem::action("Export as PDF…", ExportPdf),
             MenuItem::action("Print…", PrintDocument),
@@ -357,33 +389,54 @@ fn document_menus(
     checks: ViewChecks,
 ) -> Vec<Menu> {
     vec![
-        file_menu(true),
-        Menu::new("Edit").items([
-            MenuItem::action("Undo", input::Undo),
-            MenuItem::action("Redo", input::Redo),
-            MenuItem::Separator,
-            MenuItem::action("Cut", input::Cut),
-            MenuItem::action("Copy", input::Copy),
-            MenuItem::action("Paste", input::Paste),
-            MenuItem::action("Select All", input::SelectAll),
-            MenuItem::Separator,
-            MenuItem::action("Complete Word", CompleteWord),
-        ]),
-        Menu::new("Search").items([
-            MenuItem::action("Go to Line…", GoLine),
-            MenuItem::action("Find", input::Search),
-            MenuItem::action("Replace", input::Replace),
-            MenuItem::action("Advanced Find…", AdvancedFind),
-            MenuItem::action("Find in Files…", FindInFiles),
-            MenuItem::action("Find in Projects…", FindInProjects),
-            MenuItem::action("Mark…", MarkDialog),
-            MenuItem::Separator,
-            MenuItem::action("Search Results Window", ToggleResults),
-            MenuItem::action("Next Search Result", NextResult),
-            MenuItem::action("Previous Search Result", PreviousResult),
-            MenuItem::Separator,
-            MenuItem::submenu(bookmarks::menu()),
-        ]),
+        file_menu(
+            true,
+            tabs.get(active).is_some_and(|t| {
+                t.monitor.is_none() && t.file.as_ref().and_then(Source::page).is_some()
+            }),
+        ),
+        Menu::new("Edit").items(
+            [
+                MenuItem::action("Undo", input::Undo),
+                MenuItem::action("Redo", input::Redo),
+                MenuItem::Separator,
+                MenuItem::action("Cut", input::Cut),
+                MenuItem::action("Copy", input::Copy),
+                MenuItem::action("Paste", input::Paste),
+                MenuItem::action("Select All", input::SelectAll),
+                MenuItem::Separator,
+                MenuItem::action("Complete Word", CompleteWord),
+                MenuItem::action("Column Editor…", ColumnEditor),
+                MenuItem::action("Read Only", ToggleReadOnly)
+                    .checked(tabs.get(active).is_some_and(|t| t.read_only)),
+                MenuItem::Separator,
+            ]
+            .into_iter()
+            .chain(transform::editing_items()),
+        ),
+        Menu::new("Search").items(
+            [
+                MenuItem::action("Go to Line…", GoLine),
+                MenuItem::action("Find", input::Search),
+                MenuItem::action("Replace", input::Replace),
+                MenuItem::action("Advanced Find…", AdvancedFind),
+                MenuItem::action("Incremental Search", find::IncrementalSearch),
+                MenuItem::action("Find Characters in Range…", find::CharacterRange),
+                MenuItem::action("Find in Files…", FindInFiles),
+                MenuItem::action("Find in Projects…", FindInProjects),
+                MenuItem::action("Mark…", MarkDialog),
+                MenuItem::Separator,
+                MenuItem::action("Search Results Window", ToggleResults),
+                MenuItem::action("Next Search Result", NextResult),
+                MenuItem::action("Previous Search Result", PreviousResult),
+                MenuItem::Separator,
+                MenuItem::submenu(bookmarks::menu()),
+                MenuItem::submenu(history::menu()),
+            ]
+            .into_iter()
+            .chain(transform::selection_items())
+            .chain(find::search_mark_menus()),
+        ),
         Menu::new("View").items([
             MenuItem::action("Increase Font Size", ZoomIn),
             MenuItem::action("Decrease Font Size", ZoomOut),
@@ -441,41 +494,45 @@ fn document_menus(
         ]),
         encoding_menu(tabs.get(active)),
         syntax::language_menu(selected, defs),
-        Menu::new("Lines").items([
-            MenuItem::action("Duplicate Lines", LineDuplicate),
-            MenuItem::action("Delete Lines", LineDelete),
-            MenuItem::action("Move Lines Up", LineUp),
-            MenuItem::action("Move Lines Down", LineDown),
-            MenuItem::Separator,
-            MenuItem::action("Sort A to Z", LineAsc),
-            MenuItem::action("Sort Z to A", LineDesc),
-            MenuItem::action("Sort Numbers Ascending", LineNumeric),
-            MenuItem::action("Sort Numbers Descending", LineNumericDesc),
-            MenuItem::submenu(transform::sort_menu()),
-            MenuItem::action(
-                "Reverse Line Order",
-                transform::Edit(transform::Op::Reverse),
-            ),
-            MenuItem::action("Remove Duplicate Lines", LineUnique),
-            MenuItem::action(
-                "Remove Consecutive Duplicate Lines",
-                transform::Edit(transform::Op::DedupAdjacent),
-            ),
-            MenuItem::action(
-                "Remove Empty Lines",
-                transform::Edit(transform::Op::Nonempty),
-            ),
-            MenuItem::action("Remove Blank Lines", LineNonblank),
-            MenuItem::submenu(transform::trim_menu()),
-            MenuItem::Separator,
-            MenuItem::action("Toggle Bookmark", ToggleMark),
-            MenuItem::action("Next Bookmark", NextMark),
-            MenuItem::action("Previous Bookmark", PreviousMark),
-            MenuItem::action("Clear Bookmarks", ClearMarks),
-            MenuItem::Separator,
-            MenuItem::action("Add Column Cursors", ColumnCursors),
-            MenuItem::action("Insert Column Numbers", NumberColumn),
-        ]),
+        Menu::new("Lines").items(
+            [
+                MenuItem::action("Duplicate Lines", LineDuplicate),
+                MenuItem::action("Delete Lines", LineDelete),
+                MenuItem::action("Move Lines Up", LineUp),
+                MenuItem::action("Move Lines Down", LineDown),
+                MenuItem::Separator,
+                MenuItem::action("Sort A to Z", LineAsc),
+                MenuItem::action("Sort Z to A", LineDesc),
+                MenuItem::action("Sort Numbers Ascending", LineNumeric),
+                MenuItem::action("Sort Numbers Descending", LineNumericDesc),
+                MenuItem::submenu(transform::sort_menu()),
+                MenuItem::action(
+                    "Reverse Line Order",
+                    transform::Edit(transform::Op::Reverse),
+                ),
+                MenuItem::action("Remove Duplicate Lines", LineUnique),
+                MenuItem::action(
+                    "Remove Consecutive Duplicate Lines",
+                    transform::Edit(transform::Op::DedupAdjacent),
+                ),
+                MenuItem::action(
+                    "Remove Empty Lines",
+                    transform::Edit(transform::Op::Nonempty),
+                ),
+                MenuItem::action("Remove Blank Lines", LineNonblank),
+                MenuItem::submenu(transform::trim_menu()),
+                MenuItem::Separator,
+                MenuItem::action("Toggle Bookmark", ToggleMark),
+                MenuItem::action("Next Bookmark", NextMark),
+                MenuItem::action("Previous Bookmark", PreviousMark),
+                MenuItem::action("Clear Bookmarks", ClearMarks),
+                MenuItem::Separator,
+                MenuItem::action("Add Column Cursors", ColumnCursors),
+                MenuItem::action("Insert Column Numbers", NumberColumn),
+            ]
+            .into_iter()
+            .chain(transform::line_items()),
+        ),
         Menu::new("Macro").items([
             MenuItem::action("Start or Stop Recording", RecordMacro),
             MenuItem::action("Play Last Macro", PlayMacro),
@@ -500,6 +557,10 @@ struct Tab {
     file: Option<Source>,
     title: String,
     pinned: bool,
+    read_only: bool,
+    history: history::History,
+    occurrence_session: Option<transform::OccurrenceSession>,
+    highlights: find::Highlights,
     revision: u64,
     saved: u64,
     output_encoding: Option<String>,
@@ -522,6 +583,7 @@ pub struct Pad {
     handle: AnyWindowHandle,
     tabs: Vec<Tab>,
     follow: Option<Task<()>>,
+    page_status: page_status::Status,
     active: usize,
     counter: u32,
     status: String,
@@ -548,6 +610,7 @@ pub struct Pad {
     command_scroll: ScrollHandle,
     frame: frame::Frame,
     manager: Option<windows::Manager>,
+    column: Option<column::Panel>,
     shortcuts: shortcuts::Mapper,
     welcome_focus: FocusHandle,
     dialog_focus: FocusHandle,
@@ -576,6 +639,7 @@ impl Pad {
             handle: window.window_handle(),
             tabs: vec![],
             follow: None,
+            page_status: Default::default(),
             active: 0,
             counter: 0,
             status: String::new(),
@@ -602,6 +666,7 @@ impl Pad {
             command_scroll: ScrollHandle::new(),
             frame,
             manager: None,
+            column: None,
             shortcuts: shortcuts::Mapper::default(),
             welcome_focus: cx.focus_handle(),
             dialog_focus: cx.focus_handle(),
@@ -618,6 +683,7 @@ impl Pad {
             pad.workspace.recent = from.workspace.recent.clone();
             pad.counter = from.counter;
             pad.restore_settings(Ok(prefs), window, cx);
+            pad.load_macro_library(cx);
         } else {
             pad.restore(window, cx);
 
@@ -728,6 +794,7 @@ impl Pad {
         let marks = editor.update(cx, |state, cx| {
             state.create_gutter_decorations_collection(vec![], cx)
         });
+        let highlights = editor.update(cx, find::Highlights::new);
         let (edits, changes, cursor) = Self::subscriptions(&editor, window, cx);
         self.tabs.push(Tab {
             monitor: None,
@@ -737,6 +804,10 @@ impl Pad {
             file,
             title,
             pinned: false,
+            read_only: false,
+            history: Default::default(),
+            occurrence_session: None,
+            highlights,
             revision: 0,
             saved: 0,
             output_encoding: None,
@@ -760,6 +831,17 @@ impl Pad {
             editor,
             window,
             |pad, buffer, event: &input::InputEditsEvent, w, cx| {
+                if let Some(t) = pad.tabs.iter_mut().find(|t| t.editor == *buffer)
+                    && t.file.as_ref().and_then(Source::page).is_none()
+                {
+                    for (edit, _) in event.edits() {
+                        t.history.edit(
+                            edit.start_position.row,
+                            edit.old_end_position.row,
+                            edit.new_end_position.row,
+                        );
+                    }
+                }
                 pad.mirror_edits(buffer.entity_id(), event, w, cx);
                 pad.capture_edits(buffer.entity_id(), event, cx);
             },
@@ -828,6 +910,7 @@ impl Pad {
             .get(self.active)
             .map_or(next, |t| t.editor.entity_id());
         if old != next {
+            self.close_incremental_search(cx);
             self.stop_recording();
         }
         self.dismiss_tools();
@@ -1022,6 +1105,11 @@ impl Pad {
         if t.saving || t.reading {
             return;
         }
+        if t.read_only && mode != SaveMode::Copy {
+            self.status = "Unlock this tab before saving, or use Save a Copy As".into();
+            cx.notify();
+            return;
+        }
         if t.file.as_ref().and_then(Source::page).is_some() {
             self.status = "Paged files are read-only".into();
             cx.notify();
@@ -1032,6 +1120,10 @@ impl Pad {
         let revision = t.revision;
         let snapshot = buffer.read(cx).text().clone();
         let existing = t.file.clone().filter(|_| mode == SaveMode::Save);
+        let backup = self.settings.prefs.backup_on_save
+            && existing.as_ref().is_some_and(|s| !s.stamp().is_empty());
+        let store = self.recovery.store.clone();
+        let history_snapshot = t.history.generation();
         let dialog = existing.is_none().then(|| {
             let name = mode.suggestion(&t.title);
             cx.prompt_for_new_path(&t.output_folder(), Some(&name))
@@ -1052,7 +1144,16 @@ impl Pad {
                         None => existing.map(Ok),
                     };
                     target.map(|file| {
-                        file.and_then(|source| mode.write(source, &snapshot.to_string(), &encoding))
+                        file.and_then(|source| {
+                            if backup {
+                                store
+                                    .as_ref()
+                                    .ok_or("Backup folder unavailable")?
+                                    .backup_before_save(&source)
+                                    .map_err(|e| format!("Backup failed · {e}"))?;
+                            }
+                            mode.write(source, &snapshot.to_string(), &encoding)
+                        })
                     })
                 })
                 .await;
@@ -1068,6 +1169,7 @@ impl Pad {
                     }
                     Some(Ok(SaveResult::Document(source))) => {
                         tab.saved = revision;
+                        tab.history.saved_through(history_snapshot);
                         tab.external = None;
                         tab.output_encoding = None;
                         tab.title = source
@@ -1214,6 +1316,7 @@ impl Pad {
 
 impl Render for Pad {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_page_line(cx);
         self.sync_clone(cx);
         self.update_menus(w, cx);
         let colors = chrome::Colors::current(cx);
@@ -1255,6 +1358,7 @@ impl Render for Pad {
                 if p.library.visible() {
                     p.toggle_library(w, cx);
                 } else if p.settings.visible
+                    || p.column.is_some()
                     || p.manager.is_some()
                     || p.designer.is_some()
                     || p.workspace.visible()
@@ -1359,6 +1463,7 @@ impl Render for Pad {
                     || p.library.visible()
                     || p.designer.is_some()
                     || p.picker.is_some()
+                    || p.column.is_some()
                     || p.manager.is_some()
                     || p.settings.visible
                 {
@@ -1525,6 +1630,26 @@ impl Render for Pad {
                     .on_action(cx.listener(|p, _: &SaveCopy, w, cx| p.save(SaveMode::Copy, w, cx)))
                     .on_action(cx.listener(|p, _: &SaveAll, w, cx| p.save_all(w, cx)))
                     .on_action(cx.listener(|p, _: &RenameFile, w, cx| p.rename_file(w, cx)))
+                    .on_action(cx.listener(|p, _: &MoveToTrash, w, cx| p.trash_file(w, cx)))
+                    .on_action(cx.listener(|p, _: &ToggleReadOnly, _, cx| p.toggle_read_only(cx)))
+                    .on_action(cx.listener(|p, _: &EditLargeFile, w, cx| p.edit_large_file(w, cx)))
+                    .on_action(cx.listener(|p, _: &ColumnEditor, w, cx| p.show_column(w, cx)))
+                    .on_action(
+                        cx.listener(|p, jump: &history::Jump, w, cx| p.history_jump(*jump, w, cx)),
+                    )
+                    .on_action(cx.listener(|p, a: &find::StyleAll, w, cx| p.style_all(*a, w, cx)))
+                    .on_action(cx.listener(|p, a: &find::StyleOne, _, cx| p.style_one(*a, cx)))
+                    .on_action(cx.listener(|p, a: &find::ClearStyle, _, cx| p.clear_style(*a, cx)))
+                    .on_action(
+                        cx.listener(|p, a: &find::JumpToStyle, w, cx| p.jump_to_style(*a, w, cx)),
+                    )
+                    .on_action(cx.listener(|p, a: &find::CopyStyle, _, cx| p.copy_style(*a, cx)))
+                    .on_action(cx.listener(|p, _: &find::IncrementalSearch, w, cx| {
+                        p.incremental_search(w, cx)
+                    }))
+                    .on_action(
+                        cx.listener(|p, _: &find::CharacterRange, w, cx| p.character_range(w, cx)),
+                    )
                     .on_action(
                         cx.listener(|p, _: &PrintDocument, w, cx| p.output_document(false, w, cx)),
                     )
@@ -1545,7 +1670,8 @@ impl Render for Pad {
                 } else if p.panes.comparing() {
                     p.exit_review(w, cx);
                     cx.stop_propagation();
-                } else if p.manager.is_some()
+                } else if p.column.is_some()
+                    || p.manager.is_some()
                     || p.settings.visible
                     || p.designer.is_some()
                     || p.picker.is_some()
@@ -1612,6 +1738,26 @@ impl Render for Pad {
                                 )
                             }),
                     )
+                    .when(
+                        current.monitor.is_none()
+                            && page.size <= rspad::document::LARGE_EDIT_LIMIT
+                            && !current.reading,
+                        |row| {
+                            row.child(
+                                div()
+                                    .id("edit-large-file")
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .role(Role::Button)
+                                    .aria_label("Edit large file")
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(rgb(line)))
+                                    .child("Edit")
+                                    .on_click(cx.listener(|p, _, w, cx| p.edit_large_file(w, cx))),
+                            )
+                        },
+                    )
                     .child(
                         div().flex().items_center().gap_1().children(
                             [
@@ -1667,6 +1813,7 @@ impl Render for Pad {
             .children(self.settings_panel(colors, cx))
             .children(self.windows_panel(colors, cx))
             .children(self.designer_panel(colors, cx))
+            .children(self.column_dialog(w, cx))
             .into_any_element()
     }
 }

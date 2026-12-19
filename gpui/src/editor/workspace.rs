@@ -95,7 +95,11 @@ fn move_tab<T>(tabs: &mut [T], active: usize, from: usize, to: usize) -> usize {
 impl Pad {
     pub(super) fn set_encoding(&mut self, encoding: &str, cx: &mut Context<Self>) {
         let tab = &mut self.tabs[self.active];
-        if tab.file.as_ref().and_then(Source::page).is_some() || tab.saving || tab.reading {
+        if tab.read_only
+            || tab.file.as_ref().and_then(Source::page).is_some()
+            || tab.saving
+            || tab.reading
+        {
             self.status = "Use an editable document after file operations finish".into();
         } else if tab.encoding() != encoding {
             self.frame.dirty = true;
@@ -148,6 +152,7 @@ impl Pad {
     pub(super) fn dismiss_tools(&mut self) {
         self.shortcuts.cancel();
         self.manager = None;
+        self.column = None;
         self.settings.visible = false;
         self.picker = None;
         self.designer = None;
@@ -167,7 +172,7 @@ impl Pad {
         if self.workspace.history {
             return self.close_tools(w, cx);
         }
-        self.find = None;
+        self.close_search(cx);
         self.library.close();
         self.close_tools(w, cx);
         self.workspace.history = true;
@@ -191,7 +196,7 @@ impl Pad {
     }
     pub(super) fn go_line(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.pause_monitor(cx);
-        self.find = None;
+        self.close_search(cx);
         self.library.close();
         self.dismiss_tools();
         let field = cx.new(|cx| InputState::new(w, cx).placeholder("Number"));
@@ -418,7 +423,7 @@ impl Pad {
         let hint = encoding
             .map(Encoding::label)
             .unwrap_or_else(|| file.legacy_hint());
-        let task = cx.background_spawn(async move { Source::open_with_hint(file.path(), hint) });
+        let task = cx.background_spawn(async move { file.reload(hint) });
         cx.spawn_in(w, async move |view, cx| {
             let result = task.await;
             let _ = view.update_in(cx, |p, w, cx| {
@@ -447,9 +452,10 @@ impl Pad {
                         p.frame.dirty = true;
                         tab.wrap = wrap;
                         tab.wrap &= !paged;
+                        tab.highlights.clear_for_buffer_replacement(cx);
                         editor.update(cx, |state, cx| {
                             state.set_value(text, w, cx);
-                            state.set_readonly(paged, cx);
+                            state.set_readonly(paged || tab.read_only, cx);
                             state.set_scroll_beyond_last_line(None, w, cx);
                             state.set_soft_wrap(tab.wrap, w, cx);
 
@@ -468,6 +474,7 @@ impl Pad {
                         });
                         tab.set_marks(if paged { &[] } else { &marks }, cx);
                         let recent = Recent::from(&source);
+                        tab.history = Default::default();
                         tab.output_encoding = None;
                         tab.file = Some(source);
                         tab.refresh_language(&p.definitions, p.settings.prefs, true, cx);

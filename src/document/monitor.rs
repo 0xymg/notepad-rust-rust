@@ -148,6 +148,8 @@ impl Tail {
                 stamp,
                 encoding: if bom { "UTF-8 BOM" } else { "UTF-8" }.into(),
                 page: Some(page),
+                bom: Some(if bom { 3 } else { 0 }),
+                large_edit: false,
             },
             text: text.to_owned(),
         })

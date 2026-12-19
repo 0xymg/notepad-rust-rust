@@ -10,7 +10,7 @@ impl Pad {
         self.active = 0;
         self.frame.dirty = true;
         self.status.clear();
-        self.find = None;
+        self.close_search(cx);
         self.results = Default::default();
         self.library.close();
         self.outline = None;

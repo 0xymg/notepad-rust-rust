@@ -13,6 +13,78 @@ pub(super) enum Direction {
 }
 
 impl Pad {
+    pub(super) fn edit_large_file(&mut self, w: &Window, cx: &mut Context<Self>) {
+        let tab = &self.tabs[self.active];
+        let Some(source) = tab.file.clone().filter(|s| s.page().is_some()) else {
+            return;
+        };
+        if tab.monitor.is_some() || tab.read_only || tab.reading || tab.saving || self.replacing(cx)
+        {
+            self.status = "Stop monitoring and finish file operations before changing modes".into();
+            cx.notify();
+            return;
+        }
+        if source.page().unwrap().size > rspad::document::LARGE_EDIT_LIMIT {
+            self.status = "Editable mode is limited to 32 MiB on disk".into();
+            cx.notify();
+            return;
+        }
+        let editor = tab.editor.clone();
+        let revision = tab.revision;
+        self.tabs[self.active].reading = true;
+        self.dismiss_tools();
+        self.close_search(cx);
+        self.status = "Opening editable buffer…".into();
+        cx.notify();
+        let task = cx.background_spawn(async move { source.edit_large_file() });
+        cx.spawn_in(w, async move |view, cx| {
+            let result = task.await;
+            let _ = view.update_in(cx, |pad, w, cx| {
+                let Some(i) = pad.tabs.iter().position(|t| t.editor == editor) else {
+                    return;
+                };
+                let tab = &mut pad.tabs[i];
+                tab.reading = false;
+                cx.notify();
+                if pad.active != i
+                    || tab.revision != revision
+                    || tab.read_only
+                    || pad.panes.comparing()
+                {
+                    if i == pad.active {
+                        pad.status = "The tab changed while opening the editable buffer".into();
+                    }
+                    return;
+                }
+                match result {
+                    Ok((source, text, base)) => {
+                        let selection = editor.read(cx).selected_range();
+                        tab.history = Default::default();
+                        tab.highlights.clear_for_buffer_replacement(cx);
+                        tab.file = Some(source);
+                        tab.external = None;
+                        tab.revision += 1;
+                        tab.saved = tab.revision;
+                        editor.update(cx, |state, cx| {
+                            state.set_value(text, w, cx);
+                            state.set_readonly(false, cx);
+                            let range = base + selection.start..base + selection.end;
+                            let position = state.text().offset_to_position(range.start);
+                            state.set_cursor_position(position, w, cx);
+                            state.set_selected_range(range, cx);
+                        });
+                        tab.refresh_language(&pad.definitions, pad.settings.prefs, true, cx);
+                        pad.frame.dirty = true;
+                        pad.status = "Large-file editing is enabled".into();
+                        pad.schedule(cx);
+                    }
+                    Err(error) => pad.status = error,
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn navigate(&mut self, direction: Direction, w: &Window, cx: &mut Context<Self>) {
         self.load_page(Some(direction), None, w, cx);
     }
@@ -103,6 +175,7 @@ impl Pad {
                             tab.revision += 1;
                             tab.saved = tab.revision;
                         }
+                        tab.highlights.clear_for_buffer_replacement(cx);
                         tab.file = Some(source);
                         editor.update(cx, |state, cx| {
                             state.set_value(text, w, cx);

@@ -1,9 +1,11 @@
+mod engine;
 mod paged;
 mod syntax;
 use super::*;
+use engine::Engine;
 use globset::Glob;
-use regex::{Regex, RegexBuilder};
 use std::io::Read;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use syntax::Template;
 static CURRENT: AtomicU64 = AtomicU64::new(0);
@@ -13,25 +15,36 @@ fn escaped(s: &str) -> String {
         .replace("\\r", "\r")
         .replace("\\t", "\t")
 }
-fn pattern(q: &Value) -> Result<Regex> {
-    let s = q["query"].as_str().ok_or("Missing query")?;
-    if s.is_empty() || s.len() > 8192 {
+fn pattern(
+    needle: &str,
+    mode: Mode,
+    case: bool,
+    word: bool,
+) -> std::result::Result<Engine, String> {
+    if needle.is_empty() || needle.len() > 8192 {
         return Err("Enter a pattern of 1–8192 bytes".into());
     }
-    let mut pat = match q["mode"].as_str() {
-        Some("Regex") => syntax::pattern(s),
-        Some("Escaped") => regex::escape(&escaped(s)),
-        _ => regex::escape(s),
+    let mut pat = match mode {
+        Mode::Regex => syntax::pattern(needle),
+        Mode::Escaped => regex::escape(&escaped(needle)),
+        Mode::Literal => regex::escape(needle),
     };
-    if q["word"] == true {
+    if word {
         pat = format!(r"\b(?:{pat})\b")
     }
-    Ok(RegexBuilder::new(&pat)
-        .multi_line(true)
-        .crlf(q["mode"] == "Regex")
-        .case_insensitive(q["case"] != true)
-        .size_limit(4_000_000)
-        .build()?)
+    Engine::new(&pat, case, mode == Mode::Regex)
+}
+
+fn checked<T>(
+    mut matches: impl Iterator<Item = std::result::Result<T, String>>,
+    cancelled: impl Fn() -> bool,
+) -> impl Iterator<Item = std::result::Result<T, String>> {
+    std::iter::from_fn(move || {
+        if cancelled() {
+            return Some(Err("Cancelled".into()));
+        }
+        matches.next()
+    })
 }
 fn stream(p: &Path, needle: &[u8], start: u64, id: u64) -> Result<Value> {
     use std::io::{Seek, SeekFrom};
@@ -87,10 +100,22 @@ fn folder(
         recursive,
         hidden: false,
     }
-    .search(pat, cancelled)
+    .search(pat, batch::DEFAULT_ROWS, cancelled)
 }
 pub fn run(q: &Value, p: &Path) -> Result<Value> {
     let id = q["id"].as_u64().unwrap_or_default();
+    let query = || {
+        Query::new(
+            q["query"].as_str().ok_or("Missing query")?,
+            match q["mode"].as_str() {
+                Some("Regex") => Mode::Regex,
+                Some("Escaped") => Mode::Escaped,
+                _ => Mode::Literal,
+            },
+            q["case"] == true,
+            q["word"] == true,
+        )
+    };
     match q["op"].as_str() {
         Some("cancel") => {
             CURRENT.store(id, Ordering::Relaxed);
@@ -103,15 +128,7 @@ pub fn run(q: &Value, p: &Path) -> Result<Value> {
             id,
         ),
         Some("folder") => {
-            let query = Query {
-                regex: pattern(q)?,
-                case: q["case"] == true,
-                mode: if q["mode"] == "Regex" {
-                    Mode::Regex
-                } else {
-                    Mode::Literal
-                },
-            };
+            let query = query()?;
             let data = folder(p, &query, "", true, || {
                 CURRENT.load(Ordering::Relaxed) != id
             })?;
@@ -127,7 +144,8 @@ pub fn run(q: &Value, p: &Path) -> Result<Value> {
             Ok(json!({"results":results,"limited":data.limited,"skipped":data.skipped}))
         }
         _ => {
-            let pat = pattern(q)?;
+            let query = query()?;
+            let pat = &query.regex;
             let text = q["text"].as_str().ok_or("Missing input")?;
             let mut matches = Vec::new();
             let mut expansion = 0usize;
@@ -137,7 +155,7 @@ pub fn run(q: &Value, p: &Path) -> Result<Value> {
             let template = q["replacement"]
                 .as_str()
                 .map(|s| match q["mode"].as_str() {
-                    Some("Regex") => Template::parse(&pat, s, false),
+                    Some("Regex") => Template::parse(pat, s, false),
                     Some("Escaped") => Ok(Template::literal(escaped(s))),
                     _ => Ok(Template::literal(s.to_owned())),
                 })
@@ -148,9 +166,10 @@ pub fn run(q: &Value, p: &Path) -> Result<Value> {
                 if matches.len() >= 50000 {
                     return Err("Over 50,000 matches. Narrow your search.".into());
                 }
-                let m = cap.get(0).unwrap();
-                pos += text[last..m.start()].encode_utf16().count();
-                let len = m.as_str().encode_utf16().count();
+                let cap = cap?;
+                let m = cap.range();
+                pos += text[last..m.start].encode_utf16().count();
+                let len = text[m.clone()].encode_utf16().count();
                 let mut replacement = String::new();
                 if let Some(template) = &template {
                     template.expand(&cap, &mut replacement)?;
@@ -161,7 +180,7 @@ pub fn run(q: &Value, p: &Path) -> Result<Value> {
                 }
                 matches.push(json!([pos, len, replacement]));
                 pos += len;
-                last = m.end();
+                last = m.end;
             }
             Ok(json!({"matches":matches}))
         }
@@ -179,7 +198,7 @@ pub enum Mode {
 
 pub struct Query {
     case: bool,
-    regex: Regex,
+    regex: Engine,
     mode: Mode,
 }
 
@@ -189,6 +208,7 @@ pub struct Hit {
     pub line: usize,
     pub preview: String,
     pub stamp: Option<String>,
+    pub disk_offsets: bool,
 }
 
 impl Query {
@@ -198,13 +218,7 @@ impl Query {
         case: bool,
         word: bool,
     ) -> std::result::Result<Self, String> {
-        let name = match mode {
-            Mode::Literal => "Literal",
-            Mode::Escaped => "Escaped",
-            Mode::Regex => "Regex",
-        };
-        let regex = pattern(&json!({"query":needle, "mode":name, "case":case, "word":word}))
-            .map_err(|e| e.to_string())?;
+        let regex = pattern(needle, mode, case, word)?;
         Ok(Self { regex, mode, case })
     }
 
@@ -229,18 +243,27 @@ impl Query {
         folder(root, self, filters, recursive, cancelled).map_err(|e| e.to_string())
     }
 
-    pub fn hits(&self, text: &str, scope: std::ops::Range<usize>, limit: usize) -> Vec<Hit> {
-        let Some(part) = text.get(scope.clone()) else {
-            return vec![];
-        };
+    pub fn hits(&self, text: &str, scope: Range<usize>, limit: usize) -> Vec<Hit> {
+        self.try_hits(text, scope, limit, || false)
+            .unwrap_or_default()
+    }
+
+    pub fn try_hits(
+        &self,
+        text: &str,
+        scope: Range<usize>,
+        limit: usize,
+        cancelled: impl Fn() -> bool,
+    ) -> std::result::Result<Vec<Hit>, String> {
+        let part = text.get(scope.clone()).ok_or("Invalid selection")?;
         let mut line = 1;
         let mut previous = 0;
-        self.regex
-            .find_iter(part)
+        checked(self.regex.find_iter(part), cancelled)
             .take(limit)
             .map(|m| {
-                let start = m.start() + scope.start;
-                let end = m.end() + scope.start;
+                let m = m?;
+                let start = m.start + scope.start;
+                let end = m.end + scope.start;
                 line += memchr::memchr_iter(b'\n', &text.as_bytes()[previous..start]).count();
                 previous = start;
                 let left = text[..start]
@@ -255,14 +278,37 @@ impl Query {
                     .take(140)
                     .take_while(|&c| c != '\n')
                     .collect::<String>();
-                Hit {
+                Ok(Hit {
                     range: start..end,
                     line,
                     preview: preview.trim().to_owned(),
                     stamp: None,
-                }
+                    disk_offsets: false,
+                })
             })
             .collect()
+    }
+
+    pub fn matching_ranges(
+        &self,
+        text: &str,
+        scope: Range<usize>,
+        limit: usize,
+        cancelled: impl Fn() -> bool,
+    ) -> std::result::Result<Vec<Range<usize>>, String> {
+        let part = text.get(scope.clone()).ok_or("Invalid selection")?;
+        let mut ranges = Vec::new();
+        for m in checked(self.regex.find_iter(part), cancelled) {
+            let m = m?;
+            if m.is_empty() {
+                continue;
+            }
+            if ranges.len() >= limit {
+                return Err(format!("Over {limit} matches. Narrow your search."));
+            }
+            ranges.push(scope.start + m.start..scope.start + m.end);
+        }
+        Ok(ranges)
     }
 
     pub fn count_matches(
@@ -271,10 +317,8 @@ impl Query {
         cancelled: impl Fn() -> bool,
     ) -> std::result::Result<usize, String> {
         let mut count = 0;
-        for _ in self.regex.find_iter(text) {
-            if cancelled() {
-                return Err("Cancelled".into());
-            }
+        for m in checked(self.regex.find_iter(text), cancelled) {
+            m?;
             count += 1;
         }
         Ok(count)
@@ -292,26 +336,24 @@ impl Query {
     ) -> std::result::Result<Option<std::ops::Range<usize>>, String> {
         let mut candidate = None;
         let mut fallback = None;
-        for m in self.regex.find_iter(text) {
-            if cancelled() {
-                return Err("Cancelled".into());
-            }
-            if skip_empty && m.is_empty() && m.range() == selection {
+        for m in checked(self.regex.find_iter(text), cancelled) {
+            let m = m?;
+            if skip_empty && m.is_empty() && m == selection {
                 continue;
             }
             if backward {
-                if m.end() <= selection.start {
-                    candidate = Some(m.range());
+                if m.end <= selection.start {
+                    candidate = Some(m.clone());
                 } else if candidate.is_some() || !wrap {
                     break;
                 }
-                fallback = Some(m.range());
+                fallback = Some(m);
             } else {
-                if m.start() >= selection.end {
-                    return Ok(Some(m.range()));
+                if m.start >= selection.end {
+                    return Ok(Some(m));
                 }
                 if fallback.is_none() {
-                    fallback = Some(m.range());
+                    fallback = Some(m);
                 }
             }
         }
@@ -329,10 +371,10 @@ impl Query {
         if text.get(range.clone()).is_none() {
             return Err("Invalid selection".into());
         }
-        let Some(cap) = self.regex.captures_at(text, range.start) else {
+        let Some(cap) = self.regex.captures_at(text, range.start)? else {
             return Ok(None);
         };
-        if cap.get(0).unwrap().range() != range {
+        if cap.range() != range {
             return Ok(None);
         }
         if replacement.len() > 65536 {
@@ -356,17 +398,15 @@ impl Query {
         let mut rows = Vec::new();
         let mut line = 0;
         let mut previous = 0;
-        for m in self.regex.find_iter(part) {
-            if cancelled() {
-                return Err("Cancelled".into());
-            }
-            let start = scope.start + m.start();
-            if m.is_empty() && m.start() == part.len() && (part.is_empty() || part.ends_with('\n'))
-            {
+        for m in checked(self.regex.find_iter(part), cancelled) {
+            let m = m?;
+            let start = scope.start + m.start;
+            if m.is_empty() && m.start == part.len() && (part.is_empty() || part.ends_with('\n')) {
                 break;
             }
             line += memchr::memchr_iter(b'\n', &text.as_bytes()[previous..start]).count();
-            let body = m.as_str();
+            let previous_end = m.end;
+            let body = &part[m];
             let breaks = memchr::memchr_iter(b'\n', body.as_bytes()).count();
             // The newline belongs to the line it ends.
             let end = line + breaks - usize::from(body.ends_with('\n'));
@@ -378,7 +418,7 @@ impl Query {
                 rows.extend(first..=end);
             }
             line += breaks;
-            previous = scope.start + m.end();
+            previous = scope.start + previous_end;
         }
         Ok(rows)
     }
@@ -396,6 +436,15 @@ impl Query {
         text: &str,
         replacement: &str,
     ) -> std::result::Result<(String, usize), String> {
+        self.replace_cancelled(text, replacement, || false)
+    }
+
+    pub fn replace_cancelled(
+        &self,
+        text: &str,
+        replacement: &str,
+        cancelled: impl Fn() -> bool,
+    ) -> std::result::Result<(String, usize), String> {
         if replacement.len() > 65536 {
             return Err("Replacement too long".into());
         }
@@ -403,15 +452,16 @@ impl Query {
         let mut previous = 0;
         let mut count = 0;
         let template = self.template(replacement)?;
-        for cap in self.regex.captures_iter(text) {
-            let m = cap.get(0).unwrap();
+        for cap in checked(self.regex.captures_iter(text), cancelled) {
+            let cap = cap?;
+            let m = cap.range();
             count += 1;
             if count > 50000 {
                 return Err("Over 50,000 matches. Narrow your search.".into());
             }
-            out.push_str(&text[previous..m.start()]);
+            out.push_str(&text[previous..m.start]);
             template.expand(&cap, &mut out)?;
-            previous = m.end();
+            previous = m.end;
         }
         out.push_str(&text[previous..]);
         Ok((out, count))
@@ -470,6 +520,118 @@ mod native_tests {
         assert_eq!(q.replacement_at("abc\né", 1..3, "z").unwrap(), None);
         let q = Query::new("x", Mode::Escaped, true, false).unwrap();
         assert_eq!(q.replacement_at("x", 0..1, r"\t").unwrap().unwrap(), "\t");
+    }
+
+    #[test]
+    fn lookaround_preserves_crlf_anchors_and_exact_match_context() {
+        let text = "🦀 key=one\r\nkey=skip\rkey=two!\nkey=three\r\n";
+        let q = Query::new(r"(?<=key=)(?!skip).+(?=$)", Mode::Regex, true, false).unwrap();
+        let ranges = q.matching_ranges(text, 0..text.len(), 3, || false).unwrap();
+        assert_eq!(
+            ranges
+                .iter()
+                .map(|range| &text[range.clone()])
+                .collect::<Vec<_>>(),
+            ["one", "two!", "three"]
+        );
+        assert_eq!(
+            q.step(text, ranges[0].clone(), false, false, false, || false)
+                .unwrap(),
+            Some(ranges[1].clone())
+        );
+        assert_eq!(
+            q.replacement_at(text, ranges[0].clone(), "$&!").unwrap(),
+            Some("one!".into())
+        );
+        assert_eq!(q.replacement_at("one", 0..3, "$&!").unwrap(), None);
+        assert!(q.matching_ranges(text, 0..text.len(), 2, || false).is_err());
+        assert_eq!(
+            Query::new(r"(?<!-)key(?==)", Mode::Regex, true, false)
+                .unwrap()
+                .count_matches("🦀 key= -key= key!", || false)
+                .unwrap(),
+            1
+        );
+        let dot_all = Query::new(r"(?s:(?<=start).+(?=end))", Mode::Regex, true, false).unwrap();
+        assert_eq!(
+            dot_all.replace("start\r\nend", "|$0|").unwrap(),
+            ("start|\r\n|end".into(), 1)
+        );
+        assert!(Query::new(r"(?<=a+)b", Mode::Regex, true, false).is_err());
+    }
+
+    #[test]
+    fn numbered_and_named_pattern_backreferences_have_independent_replacements() {
+        let text = "🦀 Ada ada\r\nLovelace lovelace\r\nGrace gina";
+        let numbered = Query::new(r"(\w+)\h+\1", Mode::Regex, false, true).unwrap();
+        assert_eq!(
+            numbered.replace(text, r"\U$1\E").unwrap(),
+            ("🦀 ADA\r\nLOVELACE\r\nGrace gina".into(), 2)
+        );
+        let named = Query::new(r"^(?<name>\w+)\h+\k<name>$", Mode::Regex, false, false).unwrap();
+        assert_eq!(
+            named.replace(text, r"\u${name}").unwrap(),
+            ("🦀 Ada ada\r\nLovelace\r\nGrace gina".into(), 1)
+        );
+        assert!(named.replace(text, "$missing").is_err());
+        assert!(
+            Query::new(r"(\w+)\h+\1", Mode::Regex, true, true)
+                .unwrap()
+                .try_hits(text, 0..text.len(), 50, || false)
+                .unwrap()
+                .is_empty()
+        );
+        let native = run(
+            &json!({
+                "op": "find", "mode": "Regex", "case": false,
+                "query": r"(\w+)\h+\1", "text": "🦀 Ada ada", "replacement": r"\U\1"
+            }),
+            Path::new(""),
+        )
+        .unwrap();
+        assert_eq!(native["matches"], json!([[3, 7, "ADA"]]));
+    }
+
+    #[test]
+    fn zero_width_captures_expansion_and_cancellation() {
+        let q = Query::new(r"(?=(é))", Mode::Regex, true, false).unwrap();
+        let text = "éé";
+        assert_eq!(q.count_matches(text, || false).unwrap(), 2);
+        assert_eq!(q.replace(text, "$1-").unwrap(), ("é-éé-é".into(), 2));
+        assert_eq!(
+            q.replacement_at(text, 2..2, "$1-").unwrap(),
+            Some("é-".into())
+        );
+        assert_eq!(
+            q.step(text, 0..0, false, true, true, || false).unwrap(),
+            Some(2..2)
+        );
+        assert!(
+            q.matching_ranges(text, 0..text.len(), 0, || false)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            q.try_hits(text, 0..text.len(), 10, || true).unwrap_err(),
+            "Cancelled"
+        );
+        assert_eq!(
+            q.replace_cancelled(text, "$1", || true).unwrap_err(),
+            "Cancelled"
+        );
+    }
+
+    #[test]
+    fn backtracking_limit_is_a_search_error() {
+        let q = Query::new(r"^((a|aa)+)\1$", Mode::Regex, true, false).unwrap();
+        let text = format!("{}x", "a".repeat(80));
+        for error in [
+            q.try_hits(&text, 0..text.len(), 10, || false).unwrap_err(),
+            q.count_matches(&text, || false).unwrap_err(),
+            q.replace(&text, "$1").unwrap_err(),
+        ] {
+            assert!(error.to_lowercase().contains("backtrack"), "{error}");
+        }
     }
 
     #[test]

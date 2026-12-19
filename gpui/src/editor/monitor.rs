@@ -1,5 +1,4 @@
-//! Only the selected tab in each window polls. The tab keeps its last
-//! snapshot while inactive and catches up on activation or after a move.
+//! One background poller follows the live tabs in each window.
 use super::*;
 use rspad::document::monitor::{Change, Tail};
 use std::time::Duration;
@@ -94,7 +93,7 @@ impl Pad {
         self.stop_recording();
         self.panes.end_clone();
         self.dismiss_tools();
-        self.find = None;
+        self.close_search(cx);
         self.status.clear();
         let t = &mut self.tabs[self.active];
         t.monitor = Some(Monitor {
@@ -106,6 +105,7 @@ impl Pad {
         t.set_marks(&[], cx);
         t.wrap = false;
         t.external = None;
+        t.history = Default::default();
         t.editor.update(cx, |s, cx| {
             s.set_soft_wrap(false, w, cx);
             s.set_scroll_beyond_last_line(Some(0), w, cx);
@@ -134,7 +134,6 @@ impl Pad {
                 m.retrying = false;
                 m.notice.clear();
             }
-            self.follow = None;
             cx.notify();
         }
     }
@@ -156,84 +155,92 @@ impl Pad {
     }
 
     pub(super) fn follow_active(&mut self, w: &Window, cx: &mut Context<Self>) {
-        self.follow = None;
-        let t = &self.tabs[self.active];
-        if !t.monitor.as_ref().is_some_and(Monitor::live) {
+        if self.follow.is_some() || !self.tabs.iter().any(Tab::following) {
             return;
         }
-        let id = t.editor.entity_id();
         self.follow = Some(cx.spawn_in(w, async move |view, cx| {
             loop {
-                let Ok(Some((file, force))) = view.read_with(cx, |p, _| {
-                    let tab = p.tabs.get(p.active)?;
-                    let monitor = tab.monitor.as_ref()?;
-                    if tab.editor.entity_id() != id
-                        || !monitor.live()
-                        || tab.reading
-                        || tab.saving
-                        || tab.dirty()
+                let Ok(files) = view.read_with(cx, |p, _| {
+                    p.tabs
+                        .iter()
+                        .filter_map(|tab| {
+                            let monitor = tab.monitor.as_ref()?;
+                            if !monitor.live() || tab.reading || tab.saving || tab.dirty() {
+                                return None;
+                            }
+                            Some((
+                                tab.editor.entity_id(),
+                                tab.revision,
+                                tab.file.clone()?,
+                                !monitor.at_tail,
+                            ))
+                        })
+                        .collect::<Vec<_>>()
+                }) else {
+                    break;
+                };
+                let idle = files.is_empty();
+                for (id, revision, file, force) in files {
+                    let result = cx
+                        .background_spawn(async move {
+                            if force {
+                                Tail::open(file.path()).map(Some)
+                            } else {
+                                Tail::poll(&file)
+                            }
+                        })
+                        .await;
+                    if view
+                        .update_in(cx, |p, w, cx| {
+                            let Some(t) = p.tabs.iter_mut().find(|t| t.editor.entity_id() == id)
+                            else {
+                                return;
+                            };
+                            if t.revision != revision || t.reading || t.saving || t.dirty() {
+                                return;
+                            }
+                            let Some(m) = t
+                                .monitor
+                                .as_mut()
+                                .filter(|m| m.live() && m.at_tail != force)
+                            else {
+                                return;
+                            };
+                            match result {
+                                Ok(Some(frame)) => {
+                                    if !t.editor.read(cx).selected_range().is_empty() && m.at_tail {
+                                        m.paused = true;
+                                        m.notice = "Selection preserved".into();
+                                    } else {
+                                        t.apply_tail(frame, w, cx);
+                                    }
+                                    cx.notify();
+                                }
+                                Ok(None) => {
+                                    if m.retrying {
+                                        m.retrying = false;
+                                        m.notice.clear();
+                                        cx.notify();
+                                    }
+                                }
+                                Err(error) => {
+                                    m.retrying = true;
+                                    let notice = format!("Retrying · {error}");
+                                    if m.notice != notice {
+                                        m.notice = notice;
+                                        cx.notify();
+                                    }
+                                }
+                            }
+                        })
+                        .is_err()
                     {
-                        return None;
+                        return;
                     }
-                    Some((tab.file.clone()?, !monitor.at_tail))
-                }) else {
-                    break;
-                };
-                let result = cx
-                    .background_spawn(async move {
-                        if force {
-                            Tail::open(file.path()).map(Some)
-                        } else {
-                            Tail::poll(&file)
-                        }
-                    })
-                    .await;
-                let Ok(keep) = view.update_in(cx, |p, w, cx| {
-                    let Some(t) = p.tabs.get_mut(p.active) else {
-                        return false;
-                    };
-                    if t.editor.entity_id() != id || t.reading || t.saving || t.dirty() {
-                        return false;
-                    }
-                    let Some(m) = t.monitor.as_mut().filter(|m| m.live()) else {
-                        return false;
-                    };
-                    match result {
-                        Ok(Some(frame)) => {
-                            if !t.editor.read(cx).selected_range().is_empty() && m.at_tail {
-                                m.paused = true;
-                                m.notice = "Selection preserved".into();
-                                cx.notify();
-                                return false;
-                            }
-                            t.apply_tail(frame, w, cx);
-                            cx.notify();
-                        }
-                        Ok(None) => {
-                            if m.retrying {
-                                m.retrying = false;
-                                m.notice.clear();
-                                cx.notify();
-                            }
-                        }
-                        Err(error) => {
-                            m.retrying = true;
-                            let notice = format!("Retrying · {error}");
-                            if m.notice != notice {
-                                m.notice = notice;
-                                cx.notify();
-                            }
-                        }
-                    }
-                    true
-                }) else {
-                    break;
-                };
-                if !keep {
-                    break;
                 }
+                let delay = if idle { 1000 } else { 500 };
                 cx.background_executor()
-                    .timer(Duration::from_millis(500))
+                    .timer(Duration::from_millis(delay))
                     .await;
             }
         }));
@@ -321,6 +328,7 @@ impl Tab {
         self.file = Some(tail.source);
         self.revision += 1;
         self.saved = self.revision;
+        self.highlights.clear_for_buffer_replacement(cx);
         self.editor.update(cx, |s, cx| {
             s.set_value(tail.text, w, cx);
             reveal_tail(s, cx);

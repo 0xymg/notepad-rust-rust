@@ -33,6 +33,14 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## Search, edit and protect files in 0.9.20
+
+- Press **⇧⌘I** to search as you type. In **Search**, highlight text in five colors, jump between matches or copy just one color. **Mark** can add bookmarks independently.
+- Find repeated words with `(\w+)\h+\1` and replace them with `$1`. Record searches and editing commands in a macro and assign a shortcut in **⇧⌘M**.
+- Press **⇧⌘C** to insert a column of text or numbers. Use **⌘D** to select another occurrence, **⌘/** to toggle line comments and **⌘J** to join lines.
+- Use **Edit → Read Only** to lock a tab. Enable **Preferences → Backup → Keep a copy of the previous version** before editing important files. **Search → Change History** jumps between changed lines.
+- Search large UTF-8 and BOM-marked UTF-16 files in pages. Choose **File → Edit Large File** to load an eligible file for editing. Multiple UTF-8 logs can follow changes in the background.
+
 ## Search large folders and clean up text in 0.9.19
 
 **Find in Files** and **Find in Projects** can now search past the old 4 MiB cutoff. For a large UTF-8 log, try a literal like `ERROR` or a bounded expression like `ERROR.{0,80}`. Open a result to jump to the matching page. The search summary reports skipped files. Disk replacement still leaves files over 4 MiB untouched.
@@ -132,7 +140,7 @@ For unsaved work, use **⌥⌘F → Replace All in All Opened Documents**. Undo 
 
 ## Pull errors out of a log in 0.9.5
 
-1. Open an editable log in a fresh tab. Press **⌘F**, choose **Mark**, type `ERROR` and click **Bookmark All**.
+1. Open an editable log in a fresh tab. Press **⌘F**, choose **Mark**, type `ERROR`, check **Bookmark line** and click **Mark All**.
 2. Press **F2** to step through the marked lines. Use **Search → Bookmark → Copy Bookmarked Lines** to paste them into a scratch tab.
 3. To filter the original tab in place, choose **Remove Unmarked Lines** from the same menu. **⌘Z** restores the text.
 
@@ -176,7 +184,7 @@ The first build prepares local copies of five pinned GPUI crates under `target/g
 ## Before editing important files
 
 - **Session recovery is on by default.** Unsaved text lives in plain text under `~/Library/Application Support/me.ymg.notepadrr`. Turn it off under **File → Toggle Local Recovery**. Saved macros have their own storage and may contain text you typed.
-- **Large files open read-only.** For UTF-8 files of 10 MiB or more, or lines reaching 256 KiB, the editor loads 64 KiB pages. Use **⌘[** and **⌘]** to move between pages, or **Find → Find All in All Pages** to search the file.
+- **Large files open read-only.** The viewer loads 64 KiB pages for UTF-8 and BOM-marked UTF-16 files of 10 MiB or more or with lines reaching 256 KiB. Editing requires at most 32 MiB on disk and 48 MiB of decoded UTF-8 text. Use **⌘[** and **⌘]** to move between pages, or **Find → Find All in All Pages** to search the file.
 - **Save checks for external changes.** If the file changed on disk, save your work to a new path before reloading.
 
 ## Inside the project

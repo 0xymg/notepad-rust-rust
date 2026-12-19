@@ -210,7 +210,7 @@ impl Pad {
         }
         self.dismiss_tools();
         self.library.close();
-        self.find = None;
+        self.close_search(cx);
         let field =
             cx.new(|cx| InputState::new(w, cx).placeholder("Language, extension or file name"));
         let sub = cx.subscribe_in(&field, w, |p, f, event: &InputEvent, w, cx| match event {

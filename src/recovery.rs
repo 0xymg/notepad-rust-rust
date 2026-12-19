@@ -1,4 +1,5 @@
 //! Private, atomic checkpoints shared by native Rust editor views.
+mod backup;
 pub mod macros;
 pub mod portable;
 pub mod preferences;
@@ -25,6 +26,8 @@ pub struct Record<T> {
     pub title: String,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scroll_y: Option<f64>,
     pub wrap: bool,
@@ -210,6 +213,7 @@ impl Store {
                         manual_language: t.manual_language,
                         title: t.title,
                         pinned: t.pinned,
+                        read_only: t.read_only,
                         scroll_y: t.scroll_y,
                         wrap: t.wrap,
                         bookmarks: t.bookmarks,
@@ -283,6 +287,7 @@ mod tests {
                     manual_language: None,
                     title: "Untitled 1".into(),
                     pinned: false,
+                    read_only: false,
                     scroll_y: None,
                     wrap: false,
                     bookmarks: vec![0],
@@ -295,6 +300,7 @@ mod tests {
                     manual_language: None,
                     title: "Untitled 2".into(),
                     pinned: false,
+                    read_only: false,
                     scroll_y: None,
                     wrap: true,
                     bookmarks: vec![0],
@@ -312,6 +318,7 @@ mod tests {
         let store = Store::open(root.clone()).unwrap().store;
         let mut state = sample("primary");
         state.tabs[0].pinned = true;
+        state.tabs[0].read_only = true;
         state.tabs[1].scroll_y = Some(-225.5);
         let split = Layout::Split { left: 1, right: 0 };
         state.layout = Some(split);
@@ -328,6 +335,7 @@ mod tests {
         let state = Store::open(root).unwrap().session;
         assert_eq!(state.layout, Some(split));
         assert!(state.tabs[0].pinned);
+        assert!(state.tabs[0].read_only);
         assert_eq!(state.tabs[1].scroll_y, Some(-225.5));
         assert_eq!(state.windows[0].layout, Some(clone));
         assert_eq!(state.windows[0].tabs.len(), 2);

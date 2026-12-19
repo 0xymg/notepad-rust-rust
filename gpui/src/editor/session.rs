@@ -76,18 +76,16 @@ impl Prepared {
             if tab.draft.is_none()
                 && let Some(source) = &tab.file
             {
-                match Source::open_with_hint(source.path(), source.legacy_hint()).map(
-                    |(file, text)| {
-                        if let Some(position) = source.page()
-                            && position.index != 0
-                            && file.page().is_some()
-                            && let Ok(saved_page) = source.read_page(position.index)
-                        {
-                            return saved_page;
-                        }
-                        (file, text)
-                    },
-                ) {
+                match source.reload(source.legacy_hint()).map(|(file, text)| {
+                    if let Some(position) = source.page()
+                        && position.index != 0
+                        && file.page().is_some()
+                        && let Ok(saved_page) = file.read_page(position.index)
+                    {
+                        return saved_page;
+                    }
+                    (file, text)
+                }) {
                     Ok((source, content)) => {
                         tab.file = Some(source);
                         text = content;
@@ -159,6 +157,7 @@ impl Pad {
                 };
                 pad.recovery.store = Some(Arc::new(restored.store));
                 pad.shortcuts.restore(settings.1, cx);
+                pad.load_macro_library(cx);
                 pad.restore_settings(settings.0, w, cx);
                 match settings
                     .2
@@ -337,6 +336,7 @@ impl Pad {
             restored.resize(index + 1, None);
             restored[index] = Some(last.editor.entity_id());
             last.pinned = tab.pinned;
+            last.read_only = tab.read_only;
             last.output_encoding = tab.output_encoding;
             if dirty {
                 last.revision = 1;
@@ -347,6 +347,9 @@ impl Pad {
                 last.set_marks(&tab.bookmarks, cx);
             }
             last.editor.update(cx, |state, cx| {
+                if last.read_only {
+                    state.set_readonly(true, cx);
+                }
                 if last.wrap {
                     state.set_soft_wrap(true, w, cx);
                 }
@@ -414,6 +417,7 @@ impl Pad {
                         manual_language: tab.manual_language.as_deref().map(str::to_owned),
                         title: tab.title.clone(),
                         pinned: tab.pinned,
+                        read_only: tab.read_only,
                         scroll_y: Some(state.scroll_y_f64()),
                         bookmarks: tab.marked_rows(cx),
                         cursor: (pos.line, pos.character),

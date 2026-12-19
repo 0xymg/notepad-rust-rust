@@ -4,6 +4,11 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ops::Range;
 
+mod comments;
+mod selection;
+mod sorts;
+mod whitespace;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Op {
     Duplicate,
@@ -17,6 +22,9 @@ pub(super) enum Op {
     IgnoreCase(bool),
     ByLength(bool),
     DecimalComma(bool),
+    Integer(bool),
+    Locale(bool),
+    Random,
     Reverse,
     DedupAdjacent,
     Nonempty,
@@ -32,12 +40,90 @@ pub(super) enum Op {
     Lower,
     Lf,
     Crlf,
+    SplitLines,
+    JoinLines,
+    TabsToSpaces,
+    SpacesToTabs(bool),
+    ToggleLineComment,
+    AddLineComment,
+    RemoveLineComment,
+    ToggleBlockComment,
+    AddBlockComment,
+    RemoveBlockComment,
+    MatchBrace(bool),
+    Occurrence { all: bool, case: bool, whole: bool },
+    SkipOccurrence,
+    UndoOccurrence,
 }
 use Op::*;
+use rspad::recovery::macros::{Step, TextCommand};
+
+// Keep the saved format independent of view-only and layout-dependent actions.
+macro_rules! recordable {
+    ($($plain:ident),* ; $($flag:ident),*) => {
+        impl Op {
+            fn command(self) -> Option<TextCommand> {
+                Some(match self {
+                    $(Self::$plain => TextCommand::$plain,)*
+                    $(Self::$flag(v) => TextCommand::$flag(v),)*
+                    _ => return None,
+                })
+            }
+        }
+
+        impl From<TextCommand> for Op {
+            fn from(command: TextCommand) -> Self {
+                match command {
+                    $(TextCommand::$plain => Self::$plain,)*
+                    $(TextCommand::$flag(v) => Self::$flag(v),)*
+                }
+            }
+        }
+    };
+}
+
+recordable! {
+    Duplicate, Delete, Up, Down, Asc, Desc, Numeric,
+    NumericDesc, Reverse, DedupAdjacent, Nonempty, TrimStart, TrimEnd, TrimBoth,
+    Invert, Unique, Nonblank, Upper, Lower, JoinLines, TabsToSpaces;
+    IgnoreCase, ByLength, DecimalComma, Integer, Locale, Proper, Sentence, SpacesToTabs
+}
+
+pub(super) fn replay_command(
+    text: &Rope,
+    selected: Range<usize>,
+    command: TextCommand,
+    tab_width: u8,
+) -> Option<Patch> {
+    transform(
+        text,
+        selected,
+        command.into(),
+        Options {
+            tab_width: tab_width.into(),
+            ..Options::default()
+        },
+    )
+}
+
+impl Op {
+    fn is_block_comment(self) -> bool {
+        matches!(
+            self,
+            ToggleBlockComment | AddBlockComment | RemoveBlockComment
+        )
+    }
+}
 
 #[derive(Action, Clone, Copy, Debug, PartialEq)]
 #[action(namespace=rspad, no_json)]
 pub(super) struct Edit(pub Op);
+
+pub(super) struct OccurrenceSession {
+    revision: u64,
+    ranges: selection::Selections,
+    mode: selection::MatchMode,
+}
 
 pub(super) fn sort_menu() -> Menu {
     Menu::new("More Sort Options").items([
@@ -47,7 +133,73 @@ pub(super) fn sort_menu() -> Menu {
         MenuItem::action("By Length Descending", Edit(ByLength(true))),
         MenuItem::action("Decimals (Comma) Ascending", Edit(DecimalComma(false))),
         MenuItem::action("Decimals (Comma) Descending", Edit(DecimalComma(true))),
+        MenuItem::action("Integers Ascending", Edit(Integer(false))),
+        MenuItem::action("Integers Descending", Edit(Integer(true))),
+        MenuItem::action("Locale Order Ascending", Edit(Locale(false))),
+        MenuItem::action("Locale Order Descending", Edit(Locale(true))),
+        MenuItem::action("Randomize Line Order", Edit(Random)),
     ])
+}
+
+pub(super) fn editing_items() -> Vec<MenuItem> {
+    let occurrences = |all| {
+        MenuItem::submenu(
+            Menu::new(if all {
+                "Select All Occurrences"
+            } else {
+                "Select Next Occurrence"
+            })
+            .items(
+                [
+                    ("Ignore Case and Whole Word", false, false),
+                    ("Match Case", true, false),
+                    ("Match Whole Word", false, true),
+                    ("Match Case and Whole Word", true, true),
+                ]
+                .map(|(name, case, whole)| {
+                    MenuItem::action(name, Edit(Occurrence { all, case, whole }))
+                }),
+            ),
+        )
+    };
+    vec![
+        MenuItem::submenu(Menu::new("Tabs and Spaces").items([
+            MenuItem::action("Convert Tabs to Spaces", Edit(TabsToSpaces)),
+            MenuItem::action(
+                "Convert Spaces to Tabs (Leading Only)",
+                Edit(SpacesToTabs(true)),
+            ),
+            MenuItem::action("Convert Spaces to Tabs (All)", Edit(SpacesToTabs(false))),
+        ])),
+        MenuItem::submenu(Menu::new("Comments").items([
+            MenuItem::action("Toggle Line Comment", Edit(ToggleLineComment)),
+            MenuItem::action("Add Line Comment", Edit(AddLineComment)),
+            MenuItem::action("Remove Line Comment", Edit(RemoveLineComment)),
+            MenuItem::action("Toggle Block Comment", Edit(ToggleBlockComment)),
+            MenuItem::action("Add Block Comment", Edit(AddBlockComment)),
+            MenuItem::action("Remove Block Comment", Edit(RemoveBlockComment)),
+        ])),
+        MenuItem::submenu(Menu::new("Occurrences").items([
+            occurrences(false),
+            occurrences(true),
+            MenuItem::action("Skip to Next Occurrence", Edit(SkipOccurrence)),
+            MenuItem::action("Undo Last Occurrence Selection", Edit(UndoOccurrence)),
+        ])),
+    ]
+}
+
+pub(super) fn line_items() -> Vec<MenuItem> {
+    vec![
+        MenuItem::action("Split Lines", Edit(SplitLines)),
+        MenuItem::action("Join Lines", Edit(JoinLines)),
+    ]
+}
+
+pub(super) fn selection_items() -> Vec<MenuItem> {
+    vec![MenuItem::submenu(Menu::new("Matching Braces").items([
+        MenuItem::action("Go to Matching Brace", Edit(MatchBrace(false))),
+        MenuItem::action("Select Inside Matching Braces", Edit(MatchBrace(true))),
+    ]))]
 }
 
 pub(super) fn trim_menu() -> Menu {
@@ -91,10 +243,10 @@ fn change_case(body: &str, op: Op) -> String {
     result
 }
 
-struct Patch {
-    range: Range<usize>,
-    replacement: String,
-    selection: Range<usize>,
+pub(super) struct Patch {
+    pub range: Range<usize>,
+    pub replacement: String,
+    pub selection: Range<usize>,
 }
 
 fn number(line: &str, comma: bool) -> Option<f64> {
@@ -125,19 +277,37 @@ fn numeric(a: Option<f64>, b: Option<f64>, descending: bool) -> Ordering {
 }
 
 fn separator(text: &Rope, at: usize) -> &'static str {
-    if at >= 2 && text.char_at(at - 2) == Some('\r') {
+    if at >= 2 && text.byte(at - 1) == b'\n' && text.byte(at - 2) == b'\r' {
         "\r\n"
     } else {
         "\n"
     }
 }
 
-fn transform(text: &Rope, selected: Range<usize>, op: Op) -> Option<Patch> {
+#[derive(Default)]
+struct Options {
+    tab_width: usize,
+    comments: comments::Markers,
+    split_offsets: Vec<usize>,
+}
+
+fn transform(text: &Rope, selected: Range<usize>, op: Op, options: Options) -> Option<Patch> {
     let len = text.len();
     let single = selected.is_empty();
     let case = matches!(op, Upper | Lower | Invert | Proper(_) | Sentence(_));
-    let whole = matches!(op, Lf | Crlf)
-        || (single && !case && !matches!(op, Duplicate | Delete | Up | Down));
+    let line_scoped = matches!(
+        op,
+        Duplicate
+            | Delete
+            | Up
+            | Down
+            | SplitLines
+            | JoinLines
+            | ToggleLineComment
+            | AddLineComment
+            | RemoveLineComment
+    ) || op.is_block_comment();
+    let whole = matches!(op, Lf | Crlf) || (single && !case && !line_scoped);
     let first = text.offset_to_point(selected.start).row;
     let end = text.offset_to_point(selected.end);
     let last = end.row - usize::from(end.column == 0 && end.row > first);
@@ -152,13 +322,23 @@ fn transform(text: &Rope, selected: Range<usize>, op: Op) -> Option<Patch> {
     let stop = start_of(last + 1);
     let mut range = if whole {
         0..len
-    } else if !single && case {
+    } else if !single && (case || op.is_block_comment()) {
         selected.clone()
     } else {
         start..stop
     };
     let mut cursor = None;
     let mut focus = None;
+    if op == JoinLines && single {
+        range.end = start_of(last + 2);
+    }
+    if single && op.is_block_comment() {
+        let line = text.slice(range.clone()).to_string();
+        let content = line.trim_matches([' ', '\t', '\r', '\n']);
+        let leading = line.len() - line.trim_start_matches([' ', '\t']).len();
+        range.start += leading;
+        range.end = range.start + content.len();
+    }
     let body = text.slice(range.clone()).to_string();
     let replacement = match op {
         Upper => body.to_uppercase(),
@@ -172,6 +352,33 @@ fn transform(text: &Rope, selected: Range<usize>, op: Op) -> Option<Patch> {
                 lf
             }
         }
+        SplitLines => whitespace::split(
+            &body,
+            range.start,
+            &options.split_offsets,
+            separator(text, start_of(1)),
+        ),
+        JoinLines => whitespace::join(&body),
+        TabsToSpaces | SpacesToTabs(_) => {
+            let (new, mapped) = whitespace::tabs(
+                &body,
+                options.tab_width.max(1),
+                op,
+                single.then_some(selected.start - range.start),
+            );
+            cursor = mapped.map(|offset| range.start + offset);
+            new
+        }
+        ToggleLineComment | AddLineComment | RemoveLineComment => {
+            comments::lines(&body, options.comments.line.as_deref()?, op)
+        }
+        ToggleBlockComment | AddBlockComment | RemoveBlockComment => {
+            let (open, close) = options.comments.block.as_ref()?;
+            let (new_range, new_body) = comments::block(text, range, &body, open, close, op)?;
+            range = new_range;
+            new_body
+        }
+        MatchBrace(_) | Occurrence { .. } | SkipOccurrence | UndoOccurrence => return None,
         Duplicate => {
             let sep = if body.ends_with('\n') {
                 ""
@@ -221,7 +428,8 @@ fn transform(text: &Rope, selected: Range<usize>, op: Op) -> Option<Patch> {
             format!("{}{}{}{}", &right[..b], &left[a..], &left[..a], &right[b..])
         }
         Asc | Desc | Numeric | NumericDesc | Unique | Nonblank | IgnoreCase(_) | ByLength(_)
-        | DecimalComma(_) | Reverse | DedupAdjacent | Nonempty | TrimStart | TrimEnd | TrimBoth => {
+        | DecimalComma(_) | Integer(_) | Locale(_) | Random | Reverse | DedupAdjacent
+        | Nonempty | TrimStart | TrimEnd | TrimBoth => {
             let mut rows: Vec<_> = body.lines().collect();
             match op {
                 Asc => rows.sort_unstable(),
@@ -245,6 +453,9 @@ fn transform(text: &Rope, selected: Range<usize>, op: Op) -> Option<Patch> {
                 }
                 ByLength(false) => rows.sort_by_cached_key(|s| s.chars().count()),
                 ByLength(true) => rows.sort_by_cached_key(|s| std::cmp::Reverse(s.chars().count())),
+                Integer(descending) => sorts::integers(&mut rows, descending),
+                Locale(descending) => sorts::locale(&mut rows, descending),
+                Random => sorts::shuffle(&mut rows),
                 Reverse => rows.reverse(),
                 DedupAdjacent => rows.dedup(),
                 Nonempty => rows.retain(|line| !line.is_empty()),
@@ -283,8 +494,12 @@ fn transform(text: &Rope, selected: Range<usize>, op: Op) -> Option<Patch> {
         if let Some(pos) = cursor {
             pos..pos
         } else if single {
-            let offset = replacement
-                .floor_char_boundary((selected.start - range.start).min(replacement.len()));
+            let offset = replacement.floor_char_boundary(
+                selected
+                    .start
+                    .saturating_sub(range.start)
+                    .min(replacement.len()),
+            );
             // The same byte column may now sit between CR and LF.
             let offset = if replacement[..offset].ends_with('\r')
                 && replacement[offset..].starts_with('\n')
@@ -308,19 +523,133 @@ fn transform(text: &Rope, selected: Range<usize>, op: Op) -> Option<Patch> {
 
 impl Pad {
     pub(super) fn transform(&mut self, op: Op, w: &mut Window, cx: &mut Context<Self>) {
-        let t = &self.tabs[self.active];
+        let Some(t) = self.tabs.get(self.active) else {
+            return;
+        };
         let state = t.editor.read(cx);
-        if t.file.as_ref().and_then(Source::page).is_some() || state.selections().len() != 1 {
+        let selections = state.selections();
+        let editor = t.editor.clone();
+        let rev = t.revision;
+        let text = state.text().clone();
+        if matches!(
+            op,
+            MatchBrace(_) | Occurrence { .. } | SkipOccurrence | UndoOccurrence
+        ) {
+            if self.panes.comparing() {
+                return;
+            }
+            let mode = t
+                .occurrence_session
+                .as_ref()
+                .filter(|session| session.revision == rev && session.ranges == selections)
+                .map(|session| session.mode)
+                .unwrap_or_default()
+                .for_action(op);
+            let job = cx.background_spawn(async move {
+                let result = selection::run(&text, selections.clone(), op, mode);
+                (selections, result)
+            });
+            cx.spawn_in(w, async move |view, cx| {
+                let (before, result) = job.await;
+                let _ = view.update_in(cx, |pad, w, cx| {
+                    let Some(tab) = pad.tabs.get_mut(pad.active) else {
+                        return;
+                    };
+                    if tab.editor != editor
+                        || tab.revision != rev
+                        || pad.panes.comparing()
+                        || editor.read(cx).selections() != before
+                    {
+                        return;
+                    }
+                    match result {
+                        Ok(ranges) => {
+                            let ranges = editor.update(cx, |state, cx| {
+                                let position = state.text().offset_to_position(ranges[0].0.start);
+                                state.unfold_at(position, cx);
+                                state.set_selections(ranges, cx);
+                                state.focus(w, cx);
+                                state.selections()
+                            });
+                            tab.occurrence_session =
+                                (!matches!(op, MatchBrace(_))).then_some(OccurrenceSession {
+                                    revision: rev,
+                                    ranges,
+                                    mode,
+                                });
+                        }
+                        Err(message) => pad.status = message.into(),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        if t.read_only || t.file.as_ref().and_then(Source::page).is_some() || selections.len() != 1
+        {
             self.status = "Use one selection in an editable document".into();
             cx.notify();
             return;
         }
-        let editor = t.editor.clone();
-        let rev = t.revision;
         let selection = state.selected_range();
-        let text = state.text().clone();
+        let mut options = Options {
+            tab_width: self.settings.prefs.indent.into(),
+            ..Options::default()
+        };
+        if matches!(op, ToggleLineComment | AddLineComment | RemoveLineComment)
+            || op.is_block_comment()
+        {
+            options.comments = comments::markers(&state.language_name(), &self.definitions);
+            let missing = if op.is_block_comment() {
+                options
+                    .comments
+                    .block
+                    .is_none()
+                    .then_some("This language has no block comment markers")
+            } else {
+                options
+                    .comments
+                    .line
+                    .is_none()
+                    .then_some("This language has no line comment marker")
+            };
+            if let Some(message) = missing {
+                self.status = message.into();
+                cx.notify();
+                return;
+            }
+        }
+        if op == SplitLines {
+            let range = whitespace::split_scope(&text, &selection);
+            let width = state.input_bounds().size.width - state.line_number_width();
+            if width <= px(0.) {
+                return;
+            }
+            let layout = cx.new(|cx| {
+                let mut layout = EditorState::new(w, cx)
+                    .tab_size(self.settings.tab_size())
+                    .soft_wrap(true)
+                    .default_value(text.slice(range.clone()).to_string());
+                let font = font(self.settings.prefs.font.name());
+                let size = px(self.settings.prefs.size.into());
+                layout.prewrap(font, size, width, cx);
+                layout
+            });
+            let map = layout.read(cx).display_map();
+            for row in 0..map.text().lines_len() {
+                if let Some(visual_rows) = map.buffer_line_to_display_row_range(row) {
+                    options
+                        .split_offsets
+                        .extend(visual_rows.skip(1).map(|visual_row| {
+                            range.start + map.display_row_column_to_offset(visual_row, 0)
+                        }));
+                }
+            }
+        }
+        let tab_width = self.settings.prefs.indent;
         let job = cx.background_spawn(async move {
-            transform(&text, selection.clone(), op).map(|p| (p, selection))
+            transform(&text, selection.clone(), op, options).map(|p| (p, selection))
         });
         cx.spawn_in(w, async move |view, cx| {
             let Some((patch, selected)) = job.await else {
@@ -335,6 +664,8 @@ impl Pad {
                     || t.revision != rev
                     || state.selected_range() != selected
                     || state.selections().len() != 1
+                    || t.read_only
+                    || t.file.as_ref().and_then(Source::page).is_some()
                     || pad.panes.comparing()
                 {
                     pad.status = "Selection changed. Try again.".into();
@@ -356,6 +687,18 @@ impl Pad {
                     s.focus(w, cx);
                 });
                 t.set_marks(&marks, cx);
+                if let Some(command) = op.command() {
+                    pad.capture_command(
+                        &editor,
+                        Step::Command {
+                            command,
+                            has_selection: !selected.is_empty(),
+                            tab_width,
+                        },
+                        true,
+                        cx,
+                    );
+                }
                 cx.notify();
             });
         })
@@ -365,10 +708,10 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
-    use super::{Op, Op::*, Range, Rope, transform};
+    use super::{Op, Op::*, Options, Range, Rope, transform};
     fn apply(s: &str, selection: Range<usize>, op: Op) -> String {
         let mut out = s.to_owned();
-        if let Some(p) = transform(&Rope::from(s), selection, op) {
+        if let Some(p) = transform(&Rope::from(s), selection, op, Options::default()) {
             out.replace_range(p.range, &p.replacement);
             assert!(out.get(p.selection).is_some());
         }
@@ -391,7 +734,7 @@ mod tests {
     }
     #[test]
     fn sorted_cursor_never_splits_a_crlf() {
-        let p = transform(&Rope::from("zzz\r\na\r\n"), 2..2, Asc).unwrap();
+        let p = transform(&Rope::from("zzz\r\na\r\n"), 2..2, Asc, Options::default()).unwrap();
         assert_eq!(p.selection, 1..1);
     }
     #[test]
@@ -453,5 +796,28 @@ mod tests {
         assert_eq!(apply("İ\nABC", 0..0, Lower), "i\u{307}\nABC");
         assert_eq!(apply("a\r\nb\rc\n", 1..1, Lf), "a\nb\nc\n");
         assert_eq!(apply("a\nb\r\n", 1..1, Crlf), "a\r\nb\r\n");
+    }
+
+    #[test]
+    fn line_splitting_and_joining_have_bounded_scope() {
+        let body = "first\r\nab🦀cd\nend";
+        let patch = transform(
+            &Rope::from(body),
+            8..8,
+            SplitLines,
+            Options {
+                split_offsets: vec![9, 13],
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(patch.range, 7..16);
+        assert_eq!(patch.replacement, "ab\r\n🦀\r\ncd\n");
+        assert_eq!(apply(body, 7..9, JoinLines), body);
+        assert_eq!(apply(body, 7..7, JoinLines), "first\r\nab🦀cd end");
+        assert_eq!(
+            apply("first\r\na\r\nb\nend", 7..12, JoinLines),
+            "first\r\na b\nend"
+        );
     }
 }

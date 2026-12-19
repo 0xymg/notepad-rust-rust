@@ -43,7 +43,13 @@ Double-click the empty part of the tab bar, including on the welcome screen, to 
 | **Export as PDF…** | Writes a new PDF with selectable text and page numbers. |
 | **Print…** (⌘P) | Opens the system print panel for the same document layout. |
 
-Save All skips untouched blank tabs and read-only pages. Cancelling a dialog, a failed write or a revision conflict stops the remaining saves. Files already saved stay on disk. Project workspace XML has its own Save command.
+Save All skips untouched blank tabs, locked tabs and read-only pages. Cancelling a dialog, a failed write or a revision conflict stops the remaining saves. Files already saved stay on disk. Project workspace XML has its own Save command.
+
+**Edit → Read Only** locks editing in this tab without changing permissions on disk. Unlock it to save changes to the original. **Save a Copy As…** is available for a locked, fully loaded document. **Search → Change History** jumps forward or backward through up to 8,192 changed lines in this tab, grouped by whether a save covered the edit. Reloading resets this list.
+
+Enable **Preferences → Backup → Keep a copy of the previous version** to copy the original bytes before overwriting an existing document. This option starts off. If the copy fails, the save stops. Use **Show Backups in Finder** to inspect or remove these copies. They can contain sensitive data and remain until you delete them, independently of draft recovery.
+
+**File → Move to Trash…** asks for confirmation on a saved, unlocked file. Stop monitoring first. A changed file or an unsafe link cancels the move. Use Finder to recover a file from the Trash.
 
 Rename checks for external edits and refuses linked or protected files and existing destinations. It updates recent files and references in open project panels. Save the affected project workspace to persist its new path. Both Rename and Save a Copy As are also in the Document List context menu.
 
@@ -159,13 +165,15 @@ The first window prepares Metal pipelines in parallel with AppKit startup. If th
 - Local recovery is on by default. Draft text is stored in plain text under `~/Library/Application Support/me.ymg.notepadrr`, with a private directory and owner-only files. Normal checkpoints retain one older generation. File → Toggle Local Recovery removes both checkpoints when turned off. Damaged records moved aside during recovery may remain in the profile.
 - The editor schedules a checkpoint after 750 ms of inactivity or five seconds of continuous edits. Quitting with ⌘Q or closing the last window flushes the current state. Closing a dirty tab and choosing Discard removes that draft. Keep a saved copy of important work. A crash can lose changes since the last completed write.
 - Restoring a draft retains its original encoding and on-disk revision. If another program changed the file, use Save As. Unmodified tabs reopen from disk. A second process cannot write the same recovery profile.
-- UTF-8 files of 10 MiB or more and files with lines reaching 256 KiB use a read-only viewer with 64 KiB pages. Use ⌘[ and ⌘] for previous and next, ⇧⌘B and ⇧⌘E for first and last. The gutter uses the loaded text. Choose Current page only in Find to restrict a search. Use File → Reload from Disk after an external change.
+- UTF-8 and BOM-marked UTF-16 files of 10 MiB or more and files with lines reaching 256 KiB use a read-only viewer with 64 KiB pages. Use ⌘[ and ⌘] for previous and next, ⇧⌘B and ⇧⌘E for first and last. The gutter uses the loaded text. Choose Current page only in Find to restrict a search. Use File → Reload from Disk after an external change.
 
 ### Monitoring and large files
 
+To change a paged document, stop monitoring and choose **File → Edit Large File**. The editor checks the disk revision and loads the full file in the background. The limits are 32 MiB on disk and 48 MiB of decoded UTF-8. Saving in this mode also checks the encoded size. Larger files stay in the viewer.
+
 **File → Open Log…** opens the latest 64 KiB of a UTF-8 log, with or without a byte order mark. **View → Monitoring (tail -f)**, the radio icon on the toolbar and **⇧⌘Y** toggle monitoring for the current file. Save any local edits first. Monitoring uses a read-only snapshot and clears editor undo history.
 
-The selected log in each window checks for changes every half second. It follows the file path through truncation and rotation. If the file temporarily disappears or becomes unreadable, the last good text stays on screen while the editor retries. A partial UTF-8 character at the end appears once its remaining bytes arrive. A busy log can advance by more than one screen between checks. Use the original file to inspect earlier output.
+Every live log in the window checks for changes about every half second, including background tabs. It follows the file path through truncation and rotation. If the file temporarily disappears or becomes unreadable, the last good text stays on screen while the editor retries. A partial UTF-8 character at the end appears once its remaining bytes arrive. A busy log can advance by more than one screen between checks. Use the original file to inspect earlier output.
 
 | Control | Behavior |
 | --- | --- |
@@ -173,7 +181,7 @@ The selected log in each window checks for changes every half second. It follows
 | **Resume** | Return to the latest output. Switching back to a live tab also catches up with the file. |
 | **Stop** | Reload the file using the normal editor size limits. Large files stay in the paged viewer. |
 
-Press **⌘G** in the read-only viewer or click the page indicator. **Page** counts from 1. **Offset** counts bytes from 0, including any UTF-8 BOM. Offsets inside the BOM, a multibyte character or a CRLF pair are rejected. The status bar shows the current absolute byte offset and total file size. **Line** scans for LF boundaries in the background. Press Escape to cancel the scan. A search result belongs to the revision that produced it. Run the search again if the file changed.
+Press **⌘G** in the read-only viewer or click the page indicator. **Page** counts from 1. **Offset** counts bytes from 0, including any BOM. Offsets inside the BOM, a UTF-8 character, a UTF-16 code unit or surrogate pair, or a CRLF pair are rejected. The status bar shows the absolute byte offset and file size. It starts with page-local coordinates and computes the file line number in the background when the page settles. While following a log it keeps page-local coordinates. Columns and gutter numbers are relative to the loaded text. **Line** scans for LF boundaries in the background. Press Escape to cancel the scan. A search result belongs to the revision that produced it. Run the search again if the file changed.
 
 ### Window and document controls in 0.9.1
 
@@ -197,7 +205,7 @@ Settings → Style Configurator… previews the selected theme, font and size. S
 | Document List | Show extension and path columns | Extension only alongside the name |
 | New Document | UTF-8, UTF-8 BOM, UTF-16 LE or BE with BOM, Windows-1252 or Windows-1254, word wrap | UTF-8, wrap off |
 | Recent Files History | 0–30 entries, filename only or full path | 20 entries with paths |
-| Searching | Seed from selection, word at caret or current directory, monospaced fields, keep dialog open after Find All | Fill from selection |
+| Searching | Seed from selection, word at caret or current directory, monospaced fields, keep dialog open after Find All, result limit | Fill from selection, 500 results |
 | Auto-Completion | Language keywords, document words or both, trigger at 1–9 characters | Both after three characters |
 | Status bar | Show or hide | Show |
 | Editor font | Menlo, Monaco, Courier | Menlo |
@@ -303,7 +311,7 @@ Press **⌘F** for Find, **⌥⌘F** for Replace or **⇧⌘F** for Advanced Fin
 | Replace | Enter the replacement text. Replace changes the selected match, or selects the next match if the selection does not match. Replace All changes the active editable document in one undo step. |
 | Find in Files | Type an absolute directory path, use **…** to browse or **≪** to use the current document’s folder. Separate filename patterns with semicolons, for example `*.rs;*.toml`. Clear In all sub-folders to search only that directory. |
 | Find in Projects | Use **+** to add files and folders to a panel. Check one or more panels on the right, then choose **Find All**. |
-| Mark | Bookmark All adds matching lines. Purge for each search replaces existing bookmarks with the new set. |
+| Mark | Mark All colors matching text. Check Bookmark line to also bookmark matching lines. Purge for each search replaces the previous marks and, when selected, the bookmarks. |
 
 Choose Normal for literal text, Extended for escaped line endings and tabs, or Regular expression for Rust regex. Regex replacements accept capture groups such as `$1`. The **. matches newline** option also lets a dot match line breaks. **In selection** limits bulk operations to the current selection. Stop cancels a pending search.
 
@@ -316,7 +324,7 @@ Choose Normal for literal text, Extended for escaped line endings and tabs, or R
 | `\r`, `\n`, `\t`, `\\` in Replace | Insert a carriage return, line feed, tab or literal backslash. |
 | `\U…\E`, `\L…\E` in Replace | Uppercase or lowercase the enclosed text. Use `\u` or `\l` for one character. |
 
-For example, find `^(\w+)\h+(\w+)$` and replace with `\U\2\E, \1` to turn *Ada Lovelace* into *LOVELACE, Ada*. Unknown capture references stop replacement. Lookaround and backreferences inside the search pattern remain unsupported.
+For example, find `^(\w+)\h+(\w+)$` and replace with `\U\2\E, \1` to turn *Ada Lovelace* into *LOVELACE, Ada*. Unknown capture references stop replacement. In loaded text, use positive or negative lookahead, fixed-length lookbehind and numbered or named backreferences. For example, `(?<=user=)\w+` matches the value after `user=`, and `(\w+)\h+\1` finds a repeated word. Patterns that exceed the backtracking limit stop with an error.
 
 **Search results.** Find All groups matches by file in the bottom panel. Click the search heading or a file heading to collapse or expand it. Click a line to jump to the match. **F4** moves to the next hit and **⇧F4** to the previous one, reopening folded groups as needed. Both commands wrap around. **Search → Search Results Window** hides or shows the last result set. It stays in memory until another Find All or the end of the session.
 
@@ -324,7 +332,7 @@ For example, find `^(\w+)\h+(\w+)$` and replace with `\U\2\E, \1` to turn *Ada L
 
 On paged tabs, Find All in All Pages streams the entire file in the background. Current page only and In selection search loaded text. Find All in All Opened Documents includes entire paged files. The results list counts file lines by LF. Clicking a hit loads its page and the next page if needed to select the whole match.
 
-All Pages supports literal and escaped queries, case and word filters, and regular expressions with a finite maximum length of 65,528 UTF-8 bytes. Use a bounded repetition such as `.{0,80}` for a variable-length gap. Page and Selection accept unbounded regex. Find All stops at 500 results. The viewer checks file identity and version before jumping to a result.
+All Pages supports literal and escaped queries, case and word filters, and regular expressions with a finite maximum length of 65,528 UTF-8 bytes. Use a bounded repetition such as `.{0,80}` for a variable-length gap. Page and Selection accept unbounded regex. Streaming excludes lookaround and pattern backreferences. Set the Find All result limit to 100, 500, 1,000 or 5,000 in **Preferences → Searching**. The viewer checks file identity and version before jumping to a result.
 
 ### Folders and Document Map
 
@@ -360,13 +368,13 @@ Folders restored from 0.9.6 carry a **↗** marker. They continue to search the 
 
 **Project panels.** Open [a workspace](#project-panels-and-workspace-xml) or choose **+** on the Find in Projects tab to add files and folders to the first project in a panel. A new panel starts with a project named Project. The checkboxes on the right determine the search scope. Collapsing a folder leaves its files in scope.
 
-**Files on disk.** Find in Files and Find in Projects use the version on disk. **Find All** shows the first match starting on each line, up to 500 rows. **Replace in Files** and **Replace in Projects** count every match, including repeated matches on the same line. Overlapping folders are scanned once. Open files, loaded workspace XML files and protected files are skipped during disk replacement. To change open files, use the Replace tab.
+**Files on disk.** Find in Files and Find in Projects use the version on disk. **Find All** shows the first match starting on each line, up to the configured result limit. **Replace in Files** and **Replace in Projects** count every match, including repeated matches on the same line. Overlapping folders are scanned once. Open files, loaded workspace XML files and protected files are skipped during disk replacement. To change open files, use the Replace tab.
 
 Review the count and sample paths in the confirmation dialog. **Cancel** leaves every file untouched. **Replace** saves directly to disk and cannot be undone in the editor. The app checks all file versions before starting, then checks each again during its individual atomic save. If a later save fails, earlier saves stay in place. The error reports how many files were saved.
 
 Folder scans exclude symlinks, hidden files, common build folders and simple per-directory `.gitignore` matches. **In hidden folders** includes hidden subfolders in Find in Files. Version control folders remain excluded during traversal.
 
-**Find in Files** and **Find in Projects** read UTF-8 and BOM-marked UTF-16 below 10 MiB. At 10 MiB and above, the scanner streams UTF-8 and requires a bounded match width of at most 65,528 bytes. For example, use `ERROR.{0,80}` to limit the match. Results show the first match per line. Click a result to load its page. The status and results header report skipped files, including unsupported data, changed or unreadable files and patterns too wide for streaming. Hover over the summary to read the full text.
+**Find in Files** and **Find in Projects** read UTF-8 and BOM-marked UTF-16 below 10 MiB. At 10 MiB and above, the scanner streams either encoding and requires a bounded match width of at most 65,528 bytes. For example, use `ERROR.{0,80}` to limit the match. Results show the first match per line. Click a result to load its page. The status and results header report skipped files, including unsupported data, changed or unreadable files and patterns too wide for streaming. Hover over the summary to read the full text.
 
 **Replace in Files** and **Replace in Projects** report and skip files over 4 MiB. Replacement preserves encoding and untouched line endings.
 
@@ -381,13 +389,24 @@ Search stops at 50,000 directory entries. Disk replacement refuses an incomplete
 | Place additional cursors | Option-click |
 | Select a rectangular block | Option-Shift-drag |
 
-Column commands take the first selected character's column, clamp to shorter lines and allow up to 5,000 lines. A selection ending at the beginning of a line excludes that line. Bookmarks on editable tabs are stored with local recovery. Lines → Clear Bookmarks clears the active tab.
+The quick column commands (⌥⌘C and ⌥⌘N) take the first selected character's column, clamp to shorter lines and allow up to 5,000 lines. A selection ending at the beginning of a line excludes that line. Bookmarks on editable tabs are stored with local recovery. Lines → Clear Bookmarks clears the active tab.
 
-### Bookmark tools in 0.9.5
+### Column Editor and selection commands
 
-Use **⌘F → Mark → Bookmark All** to mark lines in the active editable tab. Choose **In selection** to restrict matching to one continuous selection. Search Mode, Match case and Match whole word only work as they do in Find All. A multiline match marks every line it touches. A match ending with a newline leaves the following line alone.
+Press **⇧⌘C** with a caret to insert down to the last content line, or select lines to limit the edit. Option-Shift-drag to replace a rectangle. Choose text or a sequence of numbers. Enter the start and increment in the chosen base (decimal, hexadecimal, octal or binary), then set the repeat count and optional leading zeros or spaces. Short lines receive padding. One Undo reverses the column edit. The limit is 5,000 rows.
 
-Each line gets one bookmark, even if it matches several times. Run another search to add its matches, or choose **Search → Bookmark → Clear Bookmarks** first to start fresh. The panel reports matching lines, new bookmarks and the total. With Purge for each search turned off, an empty result leaves existing bookmarks in place.
+Use **Edit → Occurrences** to select the next or all matches, skip a match or undo a selection. Choose case and whole-word matching independently. **Edit → Comments** uses the language’s line or block markers. **Edit → Tabs and Spaces** follows your indentation width. **Lines** can split at the view width, join lines, sort integers, sort by locale or shuffle. **Search → Matching Braces** navigates or selects by delimiter pairs, including delimiters inside comments and strings.
+
+### Highlighting, incremental search and bookmarks
+
+**Search → Incremental Search** (⇧⌘I) updates the selection as you type. **Find Characters in Range…** takes decimal Unicode values. Both operate on the loaded page in a paged tab.
+
+Use **Search → Style One Token** or **Style All Occurrences of Token** on a fully loaded document. Each of five styles supports up to 50,000 ranges. Jump between ranges, copy styled text or clear one style from **Search**. Mark All uses its own color. Highlights follow edits and appear in Clone View. They reset when the buffer is replaced.
+
+
+Use **⌘F → Mark**, select **Bookmark line** and press **Mark All** to mark lines in the active editable tab. Choose **In selection** to restrict matching to one continuous selection. Search Mode, Match case and Match whole word only work as they do in Find All. A multiline match marks every line it touches. A match ending with a newline leaves the following line alone.
+
+Each line gets one bookmark, even if it matches several times. Run another search to add its matches, or choose **Search → Bookmark → Clear Bookmarks** first to start fresh. The panel reports marked matches and the total bookmark count. With Purge for each search turned off, an empty result leaves existing bookmarks in place.
 
 | Search → Bookmark | Effect on the whole active tab |
 | --- | --- |
@@ -399,7 +418,7 @@ Each line gets one bookmark, even if it matches several times. Run another searc
 
 Copy and edit commands use complete lines, even when the search covered only a selection. They preserve each line’s LF or CRLF and leave an unterminated last line as it is. A trailing newline adds no extra line to these commands. With no bookmarked lines, the commands leave both text and clipboard alone. Use one cursor for edits. One **⌘Z** restores the text. Bookmarks have no separate undo history.
 
-Bookmark All and Invert Bookmarks allow up to 10,000 resulting bookmarks. If an operation would exceed that limit it stops without applying a partial result. The 500-result preview limit applies only to Find All. Paged files do not support bookmarks. Use **Settings → Shortcut Mapper…** to assign keys to the bookmark commands.
+Mark All with Bookmark line and Invert Bookmarks allow up to 10,000 resulting bookmarks. If an operation would exceed that limit it stops without applying a partial result. The configured result preview limit applies only to Find All. Paged files do not support bookmarks. Use **Settings → Shortcut Mapper…** to assign keys to the bookmark commands.
 
 ### Multiple windows and Clone View
 
@@ -411,7 +430,7 @@ Bookmark All and Invert Bookmarks allow up to 10,000 resulting bookmarks. If an 
 
 ### Saved sessions
 
-Choose **File → Save Session…** and select an unused filename such as `work.nrrsession`. The file records the current window’s absolute file paths, active document, cursor and scroll positions, page numbers, bookmarks, pins, wrapping, language overrides, decoding hints and pane layout. It omits untitled tabs, unsaved text, file contents, project trees and recent history. Save edits separately if you want to open them later. Anyone who reads this file can see the saved paths.
+Choose **File → Save Session…** and select an unused filename such as `work.nrrsession`. The file records the current window’s absolute file paths, active document, cursor and scroll positions, page numbers, bookmarks, read-only locks, pins, wrapping, language overrides, decoding hints and pane layout. It omits untitled tabs, unsaved text, file contents, project trees and recent history. Save edits separately if you want to open them later. Anyone who reads this file can see the saved paths.
 
 Use **File → Load Session…**, the welcome screen or `nrr --session work.nrrsession` to add the saved files to a window. The editor reads the latest contents from disk. Existing tabs stay open. Already open and unavailable files are skipped, with a count in the status bar. For a separate window use `nrr -n --session work.nrrsession`. A session supports up to 256 files, 4 MiB of metadata and 128 MiB of loaded text. Large files count only their loaded page.
 
@@ -435,13 +454,19 @@ Split pairs the active tab with its previous neighbor, or with the next tab when
 
 Compare reads the current text including unsaved edits. Choose Unified or Side by side and use Previous or Next to move between changes. Done returns to editing. Carriage returns appear as ␍ and a literal marker is escaped with ␛. This is a read-only text comparison, limited to 2 MiB and 50,000 lines per editable tab. Paged files are excluded. Changing either tab invalidates a pending comparison.
 
-Record captures insertions, deletions and distances between edits in one document. Start with one cursor. A tab change stops recording. Playback starts at the beginning of the current selection and uses the original deletion lengths in Unicode scalar values. One Undo reverses a whole playback. Movements outside the target or inside a CRLF cancel the entire operation. The last recording remains in memory until a new recording, Macro → Clear Recording or quit. The limit is 1,024 edits, 1 MiB of inserted text and a 1 MiB replacement span in the original document. Normal document recovery still applies to edited text.
+Record **Find Next**, **Replace** and **Replace All** to replay a search on new text. The macro stores the pattern, mode, options and replacement. Selection-scoped Replace All uses the selection at playback. These steps apply to one document. Searches across tabs and disk writes are excluded. A missing Find Next match cancels playback so the next command cannot edit the wrong text.
+
+Case changes, sorting, trimming, joining, line movement, duplicate removal and tab conversions replay as commands. For example, record Find Next followed by Uppercase. Running it again capitalizes the new match even if it has a different length. A command recorded on a selection requires a selection at that step. Search and text commands share a 64 MiB scan budget per playback. NotepadRR computes the changes in the background and cancels if you edit the document or move the selection in the meantime.
+
+For other edits, Record captures insertions, deletions and distances between edits in one document. Start with one cursor. A tab change stops recording. Playback starts at the beginning of the current selection and uses the original deletion lengths in Unicode scalar values. One Undo reverses a whole playback. Movements outside the target or inside a CRLF cancel the entire operation. The last recording remains in memory until a new recording, Macro → Clear Recording or quit. The limit is 1,024 steps, 1 MiB of inserted text and search strings and a 1 MiB replacement span in the original document. Normal document recovery still applies to edited text.
 
 Choose **Macro → Run a Macro Multiple Times…**. Enter a count from 1 to 10,000, then click **Run last recording** or **Run** next to a saved macro. **Until end of file** requires each pass to reduce the text remaining after the cursor. For insertion-only macros use a count. The editor simulates the entire batch before applying it as one undoable change. If any step fails or the batch exceeds 10,000 runs, 50,000 edits, 1 MiB inserted or a 1 MiB span of original text, the document stays unchanged.
 
 To keep a recording, stop it, open Macros (⇧⌘M), enter a unique name and press Return or Save recording. Run applies a saved macro to the current document without replacing the last temporary recording. Delete asks for confirmation. Up to 64 named macros fit in an 8 MiB library. Names can contain up to 64 characters.
 
-Saved macros include inserted text in plain text. Avoid saving sensitive edits. The editor loads the private `macros-v1.json` file in the GPUI profile only when you open the panel. Turning off session recovery or clearing the temporary recording leaves explicitly saved macros intact. A damaged library is left untouched.
+Choose **Set shortcut** next to a saved macro, then press an unused key combination. The shortcut runs when the editor has focus. Use **Change shortcut** or **Clear shortcut** to revise it.
+
+Saved macros include inserted text and search strings in plain text. Avoid saving sensitive edits. The editor loads the private `macros-v1.json` file in the GPUI profile at startup for keyboard shortcuts. Turning off session recovery or clearing the temporary recording leaves explicitly saved macros intact. A damaged library is left untouched.
 
 ### Verification
 

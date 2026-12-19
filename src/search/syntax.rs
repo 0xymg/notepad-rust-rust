@@ -1,6 +1,6 @@
 //! Translate editor escapes before compilation. Keep the regex engine's
 //! bounded matching and use the same template for one match or many files.
-use regex::{Captures, Regex};
+use super::engine::{Captures, Engine};
 
 pub(super) fn pattern(input: &str) -> String {
     let mut out = String::new();
@@ -34,6 +34,140 @@ pub(super) fn pattern(input: &str) -> String {
     out
 }
 
+#[derive(Clone, Copy)]
+struct Flags {
+    multiline: bool,
+    dot_all: bool,
+    verbose: bool,
+    crlf: bool,
+}
+
+/// Keep the editor's CRLF defaults when compiling lookaround or backreferences.
+/// The backtracking engine does not expose a CRLF setting.
+pub(super) fn backtracking_pattern(mut input: &str) -> Option<String> {
+    let mut flags = Flags {
+        multiline: true,
+        dot_all: false,
+        verbose: false,
+        crlf: true,
+    };
+    let mut groups = Vec::new();
+    let mut classes = 0usize;
+    let mut out = String::new();
+    let mut advanced = false;
+    while let Some(c) = input.chars().next() {
+        if c == '\\' {
+            let mut end = input[1..].chars().next().map_or(1, |next| {
+                if classes == 0 && matches!(next, '1'..='9' | 'k') {
+                    advanced = true;
+                }
+                1 + next.len_utf8()
+            });
+            if matches!(
+                input.as_bytes().get(1),
+                Some(b'p' | b'P' | b'x' | b'u' | b'U')
+            ) && let Some(close) = input[end..].strip_prefix('{').and_then(|s| s.find('}'))
+            {
+                end += close + 2;
+            }
+            out.push_str(&input[..end]);
+            input = &input[end..];
+            continue;
+        }
+        if flags.verbose && c == '#' {
+            let end = input.find('\n').unwrap_or(input.len());
+            out.push_str(&input[..end]);
+            input = &input[end..];
+            continue;
+        }
+        match c {
+            '[' => classes += 1,
+            ']' => classes = classes.saturating_sub(1),
+            '(' if classes == 0 => {
+                if let Some(comment) = input.strip_prefix("(?#")
+                    && let Some(end) = comment.find(')')
+                {
+                    out.push_str(&input[..end + 4]);
+                    input = &input[end + 4..];
+                    continue;
+                }
+                if ["(?=", "(?!", "(?<=", "(?<!", "(?P="]
+                    .iter()
+                    .any(|prefix| input.starts_with(prefix))
+                {
+                    advanced = true;
+                }
+                if let Some(rest) = input.strip_prefix("(?") {
+                    let end = rest
+                        .bytes()
+                        .take_while(|c| {
+                            matches!(c, b'i' | b'm' | b's' | b'U' | b'u' | b'x' | b'R' | b'-')
+                        })
+                        .count();
+                    if end > 0
+                        && let Some(delimiter @ (b':' | b')')) = rest.as_bytes().get(end)
+                    {
+                        if *delimiter == b':' {
+                            groups.push(flags);
+                        }
+                        let (enable, disable) =
+                            rest[..end].split_once('-').unwrap_or((&rest[..end], ""));
+                        for (enabled, change) in [(true, enable), (false, disable)] {
+                            for flag in change.bytes() {
+                                match flag {
+                                    b'm' => flags.multiline = enabled,
+                                    b's' => flags.dot_all = enabled,
+                                    b'x' => flags.verbose = enabled,
+                                    b'R' => flags.crlf = enabled,
+                                    _ => {}
+                                }
+                            }
+                        }
+                        let enable = enable.replace('R', "");
+                        let disable = disable.replace('R', "");
+                        if !(enable.is_empty() && disable.is_empty() && *delimiter == b')') {
+                            out.push_str("(?");
+                            out.push_str(&enable);
+                            if !disable.is_empty() {
+                                out.push('-');
+                                out.push_str(&disable);
+                            }
+                            out.push(char::from(*delimiter));
+                        }
+                        input = &rest[end + 1..];
+                        continue;
+                    }
+                }
+                groups.push(flags);
+            }
+            ')' if classes == 0 => {
+                if let Some(parent) = groups.pop() {
+                    flags = parent;
+                }
+            }
+            '^' if classes == 0 && flags.crlf && flags.multiline => {
+                out.push_str(r"(?:\A|(?<=\n)|(?<=\r)(?!\n))");
+                input = &input[1..];
+                continue;
+            }
+            '$' if classes == 0 && flags.crlf && flags.multiline => {
+                out.push_str(r"(?:\z|(?=\r)|(?<!\r)(?=\n))");
+                input = &input[1..];
+                continue;
+            }
+            '.' if classes == 0 && flags.crlf && !flags.dot_all => {
+                out.push_str(r"[^\r\n]");
+                input = &input[1..];
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+        input = &input[c.len_utf8()..];
+    }
+    advanced.then_some(out)
+}
+
 enum Token {
     Text(String),
     Capture(usize),
@@ -48,7 +182,7 @@ impl Template {
         Self(vec![Token::Text(text)])
     }
 
-    pub fn parse(regex: &Regex, input: &str, strict: bool) -> Result<Self, String> {
+    pub fn parse(regex: &Engine, input: &str, strict: bool) -> Result<Self, String> {
         if input.len() > 65536 {
             return Err("Replacement too long".into());
         }
@@ -118,12 +252,7 @@ impl Template {
                     continue;
                 }
             };
-            let index = name
-                .parse::<usize>()
-                .ok()
-                .or_else(|| regex.capture_names().position(|v| v == Some(&name)))
-                .filter(|&i| i < regex.captures_len());
-            let Some(index) = index else {
+            let Some(index) = regex.capture_index(&name) else {
                 // AppKit sends the old replacement even for find-only requests.
                 if !strict {
                     continue;
@@ -149,7 +278,7 @@ impl Template {
         for token in &self.0 {
             let value = match token {
                 Token::Text(t) => t.as_str(),
-                Token::Capture(i) => cap.get(*i).map_or("", |m| m.as_str()),
+                Token::Capture(i) => cap.group(*i),
                 Token::Case(ch) => {
                     match ch {
                         'u' | 'l' => once = Some(*ch == 'u'),

@@ -2,11 +2,15 @@ use super::*;
 use input::{InputEditsEvent, Rope};
 use std::ops::Range;
 
-use rspad::recovery::macros::{MAX_INSERT as LIMIT, MAX_STEPS, Step};
+use rspad::recovery::macros::{MAX_INSERT as LIMIT, MAX_STEPS, SearchOperation, SearchStep, Step};
+use rspad::search::Query;
+
+const SEARCH_BUDGET: usize = 64 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct Tape {
     source: Option<Recording>,
+    pending: Option<Task<()>>,
     pub(super) steps: Vec<Step>,
 }
 struct Recording {
@@ -14,13 +18,14 @@ struct Recording {
     before: Rope,
     cursor: usize,
     bytes: usize,
+    command_edit: Option<Rope>,
 }
 
 // Moves and deletions count Unicode scalars, never byte offsets from another document.
 struct Patch {
     range: Range<usize>,
     replacement: String,
-    cursor: usize,
+    selection: Range<usize>,
     runs: usize,
 }
 
@@ -43,69 +48,220 @@ impl Repeat {
 
 // Simulate all edits before touching the editor. Track the prefix and suffix
 // that stayed unchanged, then submit one atomic replacement for Undo.
-fn simulate(original: &Rope, origin: usize, steps: &[Step], repeat: Repeat) -> Option<Patch> {
-    if steps.is_empty() || matches!(repeat, Repeat::Count(0 | 10001..)) {
+fn simulate(
+    original: &Rope,
+    selection: Range<usize>,
+    steps: &[Step],
+    repeat: Repeat,
+) -> Option<Patch> {
+    if steps.is_empty()
+        || matches!(repeat, Repeat::Count(0 | 10001..))
+        || !editor_boundary(original, selection.start)
+        || !editor_boundary(original, selection.end)
+    {
         return None;
     }
-    let insert_bytes: usize = steps.iter().map(|s| s.insert.len()).sum();
     let mut runs = 0;
-    let mut work = original.clone();
-    let mut pos = work.byte_to_char_idx(origin);
-    let mut prefix = original.len();
-    let mut suffix = original.len();
+    let mut state = Simulation {
+        work: original.clone(),
+        selection,
+        prefix: original.len(),
+        suffix: original.len(),
+        original_len: original.len(),
+        inserted: 0,
+        scanned: 0,
+        last_empty: None,
+        query: None,
+    };
     loop {
-        let remaining = work.len_chars() - pos;
+        let remaining = state.remaining();
         if repeat == Repeat::UntilEnd && remaining == 0 {
             break;
         }
         runs += 1;
-        if runs > 10000 || runs * steps.len() > 50000 || runs * insert_bytes > LIMIT {
+        if runs > 10000 || runs * steps.len() > 50000 {
             return None;
         }
         for step in steps {
-            let start = pos.checked_add_signed(step.skip)?;
-            let end = start.checked_add(step.remove)?;
-            if end > work.len_chars() {
-                return None;
+            match step {
+                Step::Edit {
+                    skip,
+                    remove,
+                    insert,
+                } => {
+                    let start = state
+                        .work
+                        .byte_to_char_idx(state.selection.start)
+                        .checked_add_signed(*skip)?;
+                    let end = start.checked_add(*remove)?;
+                    if end > state.work.len_chars() {
+                        return None;
+                    }
+                    let range =
+                        state.work.char_to_byte_idx(start)..state.work.char_to_byte_idx(end);
+                    state.replace(range, insert, false)?;
+                }
+                Step::Command {
+                    command,
+                    has_selection,
+                    tab_width,
+                } => {
+                    if *has_selection == state.selection.is_empty() {
+                        return None;
+                    }
+                    state.scanned += state.work.len();
+                    if state.scanned > SEARCH_BUDGET {
+                        return None;
+                    }
+                    state.last_empty = None;
+                    if let Some(patch) = transform::replay_command(
+                        &state.work,
+                        state.selection.clone(),
+                        *command,
+                        *tab_width,
+                    ) {
+                        state.replace(patch.range, &patch.replacement, false)?;
+                        if !editor_boundary(&state.work, patch.selection.start)
+                            || !editor_boundary(&state.work, patch.selection.end)
+                        {
+                            return None;
+                        }
+                        state.selection = patch.selection;
+                    }
+                }
+                Step::Search { search } => state.search(search)?,
             }
-            let a = work.char_to_byte_idx(start);
-            let b = work.char_to_byte_idx(end);
-            // An LF-recorded move can land between the halves of a CRLF.
-            if [a, b]
-                .into_iter()
-                .any(|i| i > 0 && work.byte(i - 1) == b'\r' && work.get_byte(i) == Some(b'\n'))
-            {
-                return None;
-            }
-            prefix = prefix.min(a);
-            suffix = suffix.min(work.len() - b);
-            if original.len() - prefix - suffix > LIMIT {
-                return None;
-            }
-            work.remove(a..b);
-            work.insert(a, &step.insert);
-            pos = start + step.insert.chars().count();
         }
         // Pure insertion advances the caret but never consumes the original suffix.
         match repeat {
             Repeat::Count(n) if runs == n => break,
-            Repeat::UntilEnd if work.len_chars() - pos >= remaining => return None,
+            Repeat::UntilEnd if state.remaining() >= remaining => return None,
             _ => {}
         }
     }
-    if runs == 0 {
+    if runs == 0
+        || !editor_boundary(&state.work, state.selection.start)
+        || !editor_boundary(&state.work, state.selection.end)
+    {
         return None;
     }
-    let cursor = work.char_to_byte_idx(pos);
-    if cursor > 0 && work.byte(cursor - 1) == b'\r' && work.get_byte(cursor) == Some(b'\n') {
-        return None;
-    }
+    let (range, replacement) = if state.prefix + state.suffix > original.len() {
+        (0..0, String::new())
+    } else {
+        (
+            state.prefix..original.len() - state.suffix,
+            state
+                .work
+                .slice(state.prefix..state.work.len() - state.suffix)
+                .to_string(),
+        )
+    };
     Some(Patch {
         runs,
-        range: prefix..original.len() - suffix,
-        replacement: work.slice(prefix..work.len() - suffix).to_string(),
-        cursor,
+        range,
+        replacement,
+        selection: state.selection,
     })
+}
+
+fn editor_boundary(text: &Rope, i: usize) -> bool {
+    i <= text.len()
+        && text.is_char_boundary(i)
+        && !(i > 0 && text.byte(i - 1) == b'\r' && text.get_byte(i) == Some(b'\n'))
+}
+
+struct Simulation<'a> {
+    work: Rope,
+    selection: Range<usize>,
+    prefix: usize,
+    suffix: usize,
+    original_len: usize,
+    inserted: usize,
+    scanned: usize,
+    last_empty: Option<&'a SearchStep>,
+    query: Option<(&'a SearchStep, Query)>,
+}
+
+impl<'a> Simulation<'a> {
+    fn remaining(&self) -> usize {
+        self.work.len_chars() - self.work.byte_to_char_idx(self.selection.start)
+    }
+
+    fn replace(&mut self, range: Range<usize>, output: &str, backward: bool) -> Option<()> {
+        if !editor_boundary(&self.work, range.start) || !editor_boundary(&self.work, range.end) {
+            return None;
+        }
+        self.inserted += output.len();
+        self.prefix = self.prefix.min(range.start);
+        self.suffix = self.suffix.min(self.work.len() - range.end);
+        if self.inserted > LIMIT || self.original_len - self.prefix - self.suffix > LIMIT {
+            return None;
+        }
+        self.work.remove(range.clone());
+        self.work.insert(range.start, output);
+        let caret = range.start + if backward { 0 } else { output.len() };
+        self.selection = caret..caret;
+        self.last_empty = None;
+        Some(())
+    }
+
+    fn search(&mut self, search: &'a SearchStep) -> Option<()> {
+        let scope = if search.operation == SearchOperation::ReplaceAll && search.in_selection {
+            if self.selection.is_empty() {
+                return None;
+            }
+            self.selection.clone()
+        } else {
+            0..self.work.len()
+        };
+        self.scanned += scope.len();
+        if self.scanned > SEARCH_BUDGET {
+            return None;
+        }
+        if self
+            .query
+            .as_ref()
+            .is_none_or(|(last, _)| !search.same_query(last))
+        {
+            self.query = Some((search, search.query().ok()?));
+        }
+        let (_, query) = self.query.as_ref()?;
+        let text = self.work.slice(scope.clone()).to_string();
+        let skip_empty = self
+            .last_empty
+            .take()
+            .is_some_and(|last| search.same_query(last));
+        if search.operation == SearchOperation::ReplaceAll {
+            let (output, count) = query.replace(&text, &search.replacement).ok()?;
+            if count > 0 {
+                self.replace(scope, &output, false)?;
+            }
+            return Some(());
+        }
+        if search.operation == SearchOperation::ReplaceOne
+            && (!self.selection.is_empty() || skip_empty)
+            && let Some(output) = query
+                .replacement_at(&text, self.selection.clone(), &search.replacement)
+                .ok()?
+        {
+            return self.replace(self.selection.clone(), &output, search.backward);
+        }
+        let range = query
+            .step(
+                &text,
+                self.selection.clone(),
+                search.backward,
+                search.wrap,
+                skip_empty,
+                || false,
+            )
+            .ok()??;
+        if range.is_empty() {
+            self.last_empty = Some(search);
+        }
+        self.selection = range;
+        Some(())
+    }
 }
 
 impl Tape {
@@ -120,6 +276,7 @@ impl Tape {
 impl Pad {
     pub(super) fn stop_recording(&mut self) {
         self.tape.source = None;
+        self.tape.pending = None;
     }
 
     pub(super) fn clear_macro(&mut self, cx: &mut Context<Self>) {
@@ -138,6 +295,13 @@ impl Pad {
             return;
         };
         for (edit, after) in event.edits() {
+            if source
+                .command_edit
+                .take()
+                .is_some_and(|expected| &expected == after)
+            {
+                continue;
+            }
             let a = edit.start_byte;
             let b = edit.old_end_byte;
             let c = edit.new_end_byte;
@@ -156,7 +320,7 @@ impl Pad {
                 return;
             }
             let start = source.before.byte_to_char_idx(a);
-            self.tape.steps.push(Step {
+            self.tape.steps.push(Step::Edit {
                 skip: start as isize - source.cursor as isize,
                 remove: source.before.byte_to_char_idx(b) - start,
                 insert: after.slice(a..c).to_string(),
@@ -167,27 +331,58 @@ impl Pad {
         }
     }
 
-    fn macro_editor(&mut self, cx: &mut Context<Self>) -> Option<Entity<EditorState>> {
-        let tab = &self.tabs[self.active];
-        if tab.reading
-            || tab.saving
-            || self.panes.comparing()
-            || tab.file.as_ref().and_then(Source::page).is_some()
-            || tab.editor.read(cx).selections().len() != 1
-        {
-            self.status = "Macros require an editable tab and one cursor".into();
+    pub(super) fn capture_command(
+        &mut self,
+        editor: &Entity<EditorState>,
+        step: Step,
+        edited: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = self
+            .tape
+            .source
+            .as_mut()
+            .filter(|s| s.id == editor.entity_id())
+        else {
+            return;
+        };
+        if self.tape.steps.len() >= MAX_STEPS || source.bytes + step.bytes() > LIMIT {
+            self.tape = Tape::default();
+            self.status = "Macro stopped. Recording too large.".into();
             cx.notify();
-            return None;
+            return;
         }
-        Some(tab.editor.clone())
+        let state = editor.read(cx);
+        source.before = state.text().clone();
+        source.cursor = source.before.byte_to_char_idx(state.selected_range().start);
+        source.command_edit = edited.then(|| source.before.clone());
+        source.bytes += step.bytes();
+        self.tape.steps.push(step);
+    }
+
+    fn macro_editor(&mut self, cx: &mut Context<Self>) -> Option<Entity<EditorState>> {
+        if let Some(tab) = self.tabs.get(self.active)
+            && !tab.reading
+            && !tab.saving
+            && !tab.read_only
+            && !self.panes.comparing()
+            && tab.file.as_ref().and_then(Source::page).is_none()
+            && tab.editor.read(cx).selections().len() == 1
+        {
+            return Some(tab.editor.clone());
+        }
+        self.status = "Macros require an editable tab and one cursor".into();
+        cx.notify();
+        None
     }
 
     pub(super) fn record(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.tape.pending = None;
         self.dismiss_tools();
         self.library.close();
         if self.tape.recording() {
             self.stop_recording();
-            self.status = format!("Recorded {} edits", self.tape.steps.len());
+            self.status = format!("Recorded {} steps", self.tape.steps.len());
         } else {
             let Some(editor) = self.macro_editor(cx) else {
                 return;
@@ -201,8 +396,9 @@ impl Pad {
                 cursor,
                 before,
                 bytes: 0,
+                command_edit: None,
             });
-            self.status = "Recording text edits".into();
+            self.status = "Recording editor actions".into();
             editor.focus_handle(cx).focus(w, cx);
         }
         cx.notify();
@@ -228,49 +424,113 @@ impl Pad {
             return;
         };
         let state = editor.read(cx);
-        let Some(patch) = simulate(state.text(), state.selected_range().start, steps, repeat)
-        else {
+        if self.tape.pending.is_some() || self.tape.recording() {
+            return;
+        }
+        let text = state.text().clone();
+        let selection = state.selected_range();
+        let revision = self.tabs[self.active].revision;
+        let library = self.library.visible();
+        let steps = steps.to_vec();
+        self.status = "Running macro…".into();
+        cx.notify();
+        let job = cx.background_spawn(async move {
+            let result = simulate(&text, selection.clone(), &steps, repeat);
+            (selection, result)
+        });
+        self.tape.pending = Some(cx.spawn_in(w, async move |view, cx| {
+            let (selection, result) = job.await;
+            let _ = view.update_in(cx, |pad, w, cx| {
+                pad.tape.pending = None;
+                if pad
+                    .tabs
+                    .get(pad.active)
+                    .is_some_and(|t| t.editor == editor && t.revision == revision)
+                    && pad.library.visible() == library
+                    && editor.read(cx).selected_range() == selection
+                    && pad.macro_editor(cx).is_some()
+                {
+                    pad.apply_playback(editor, result, repeat, w, cx);
+                } else {
+                    pad.status = "Macro cancelled because the document or selection changed".into();
+                }
+                if pad.library.visible() {
+                    pad.library.message = pad.status.clone();
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn apply_playback(
+        &mut self,
+        editor: Entity<EditorState>,
+        result: Option<Patch>,
+        repeat: Repeat,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = editor.read(cx);
+        let Some(patch) = result else {
             self.status = if repeat == Repeat::UntilEnd {
                 "Macro must consume text and fit to the end within limits. No changes made."
             } else {
-                "Macro does not fit here or exceeds playback limits. No changes made."
+                "No match, incompatible selection or playback limit reached. No changes made."
             }
             .into();
             cx.notify();
             return;
         };
-        self.status = format!(
+        let status = format!(
             "Macro completed · {} run{}",
             patch.runs,
             if patch.runs == 1 { "" } else { "s" }
         );
+        let changed = state.text().slice(patch.range.clone()) != patch.replacement.as_str();
+        self.status = status.clone();
         self.library.close();
+        self.close_search(cx);
         editor.update(cx, |state, cx| {
-            state.set_selected_range(patch.range, cx);
-            state.replace(patch.replacement, w, cx);
-            state.set_selected_range(patch.cursor..patch.cursor, cx);
+            if changed {
+                state.set_selected_range(patch.range, cx);
+                state.replace(patch.replacement, w, cx);
+            }
+            state.set_selected_range(patch.selection, cx);
             state.focus(w, cx);
         });
+        if changed {
+            let pad = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = pad.update(cx, |pad, cx| {
+                    pad.status = status;
+                    cx.notify();
+                });
+            });
+        } else {
+            cx.notify();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Patch, Repeat, Rope, Step, simulate};
+    use super::{Patch, Repeat, Rope, SearchOperation, SearchStep, Step, simulate};
+    use rspad::recovery::macros::SearchMode;
+
     fn replay(original: &Rope, origin: usize, steps: &[Step]) -> Option<Patch> {
-        simulate(original, origin, steps, Repeat::Count(1))
+        simulate(original, origin..origin, steps, Repeat::Count(1))
     }
 
     #[test]
     fn repeat_is_one_unicode_patch_or_nothing() {
         let text = Rope::from("a🦀İd");
         let steps = [step(0, 1, "Z")];
-        let patch = simulate(&text, 1, &steps, Repeat::Count(2)).unwrap();
+        let patch = simulate(&text, 1..1, &steps, Repeat::Count(2)).unwrap();
         assert_eq!(
-            (patch.range, patch.replacement, patch.cursor, patch.runs),
-            (1..7, "ZZ".into(), 3, 2)
+            (patch.range, patch.replacement, patch.selection, patch.runs),
+            (1..7, "ZZ".into(), 3..3, 2)
         );
-        assert!(simulate(&text, 1, &steps, Repeat::Count(4)).is_none());
+        assert!(simulate(&text, 1..1, &steps, Repeat::Count(4)).is_none());
         assert_eq!(text.to_string(), "a🦀İd");
     }
 
@@ -278,11 +538,11 @@ mod tests {
     fn until_end_requires_progress_and_respects_crlf() {
         let end = Repeat::UntilEnd;
         let text = Rope::from("a🦀İ");
-        assert!(simulate(&text, 0, &[step(0, 0, "x")], end).is_none());
-        assert!(simulate(&text, 0, &[step(0, 0, "")], end).is_none());
-        let patch = simulate(&text, 1, &[step(0, 1, "")], end).unwrap();
-        assert_eq!((patch.runs, patch.range, patch.cursor), (2, 1..7, 1));
-        assert!(simulate(&Rope::from("ab\r\n"), 0, &[step(0, 1, "!")], end).is_none());
+        assert!(simulate(&text, 0..0, &[step(0, 0, "x")], end).is_none());
+        assert!(simulate(&text, 0..0, &[step(0, 0, "")], end).is_none());
+        let patch = simulate(&text, 1..1, &[step(0, 1, "")], end).unwrap();
+        assert_eq!((patch.runs, patch.range, patch.selection), (2, 1..7, 1..1));
+        assert!(simulate(&Rope::from("ab\r\n"), 0..0, &[step(0, 1, "!")], end).is_none());
     }
 
     #[test]
@@ -294,7 +554,7 @@ mod tests {
         assert!(
             simulate(
                 &Rope::from(""),
-                0,
+                0..0,
                 &[step(0, 0, &"x".repeat(1024))],
                 Repeat::Count(1025)
             )
@@ -303,7 +563,7 @@ mod tests {
         assert!(
             simulate(
                 &Rope::from(""),
-                0,
+                0..0,
                 &vec![step(0, 0, ""); 6],
                 Repeat::Count(10000)
             )
@@ -311,7 +571,7 @@ mod tests {
         );
     }
     fn step(skip: isize, remove: usize, insert: &str) -> Step {
-        Step {
+        Step::Edit {
             skip,
             remove,
             insert: insert.into(),
@@ -323,7 +583,7 @@ mod tests {
         let patch = replay(&text, 1, &[step(1, 1, "İ"), step(-2, 1, "😃")]).unwrap();
         assert_eq!(patch.range, 1..6);
         assert_eq!(patch.replacement, "😃İ");
-        assert_eq!(patch.cursor, 5);
+        assert_eq!(patch.selection, 5..5);
     }
     #[test]
     fn invalid_late_move_rejects_all() {
@@ -345,8 +605,126 @@ mod tests {
     fn replace_inside_insertion() {
         let patch = replay(&Rope::from("ab"), 1, &[step(0, 0, "123"), step(-2, 1, "Z")]).unwrap();
         assert_eq!(
-            (patch.range, patch.replacement, patch.cursor),
-            (1..1, "1Z3".into(), 3)
+            (patch.range, patch.replacement, patch.selection),
+            (1..1, "1Z3".into(), 3..3)
         );
+    }
+
+    fn search(operation: SearchOperation, needle: &str, replacement: &str) -> SearchStep {
+        SearchStep {
+            operation,
+            needle: needle.into(),
+            replacement: replacement.into(),
+            mode: SearchMode::Regex,
+            case: false,
+            word: false,
+            dot_all: false,
+            backward: false,
+            wrap: false,
+            in_selection: false,
+        }
+    }
+
+    #[test]
+    fn recorded_commands_use_current_text_and_never_edit_after_a_failed_find() {
+        use rspad::recovery::macros::TextCommand;
+        let commands = [
+            Step::Search {
+                search: search(SearchOperation::FindNext, r"\w+", ""),
+            },
+            Step::Command {
+                command: TextCommand::Upper,
+                has_selection: true,
+                tab_width: 4,
+            },
+        ];
+        let text = Rope::from("straße  new");
+        let p = simulate(&text, 0..0, &commands, Repeat::Count(2)).unwrap();
+        assert_eq!(p.replacement, "STRASSE  NEW");
+        assert!(simulate(&text, 0..0, &commands, Repeat::Count(3)).is_none());
+        assert!(replay(&text, 0, &commands[1..]).is_none());
+        let join = Step::Command {
+            command: TextCommand::JoinLines,
+            has_selection: false,
+            tab_width: 4,
+        };
+        assert_eq!(
+            replay(&Rope::from("longer\r\n  ç"), 0, &[join])
+                .unwrap()
+                .replacement,
+            "longer ç"
+        );
+    }
+
+    #[test]
+    fn find_and_replace_resolve_new_ranges_on_each_run() {
+        let find = search(SearchOperation::FindNext, "(a+)", "<$1>");
+        let replace = SearchStep {
+            operation: SearchOperation::ReplaceOne,
+            ..find.clone()
+        };
+        let text = Rope::from("a · AAAA");
+        let steps = [
+            Step::Search { search: find },
+            Step::Search { search: replace },
+        ];
+        let patch = simulate(&text, 0..0, &steps, Repeat::Count(2)).unwrap();
+        assert_eq!(patch.range, 0..text.len());
+        assert_eq!(patch.replacement, "<a> · <AAAA>");
+        assert_eq!(patch.selection, 13..13);
+    }
+
+    #[test]
+    fn find_only_changes_selection_and_zero_width_queries_can_advance() {
+        let find = Step::Search {
+            search: search(SearchOperation::FindNext, "^", ""),
+        };
+        let text = Rope::from("first\nsecond");
+        let patch = simulate(&text, 0..0, &[find], Repeat::Count(2)).unwrap();
+        assert!(patch.range.is_empty());
+        assert!(patch.replacement.is_empty());
+        assert_eq!(patch.selection, 6..6);
+    }
+
+    #[test]
+    fn replace_one_reuses_the_zero_width_match_from_find() {
+        let find = search(SearchOperation::FindNext, "^", "");
+        let replace = SearchStep {
+            operation: SearchOperation::ReplaceOne,
+            replacement: ">".into(),
+            ..find.clone()
+        };
+        let text = Rope::from("first\nsecond");
+        let steps = [
+            Step::Search { search: find },
+            Step::Search { search: replace },
+        ];
+        let patch = replay(&text, 1, &steps).unwrap();
+        assert_eq!(
+            (patch.range, patch.replacement, patch.selection),
+            (6..6, ">".into(), 7..7)
+        );
+    }
+
+    #[test]
+    fn replace_all_uses_current_selection_and_keeps_playback_atomic() {
+        let replace = Step::Search {
+            search: SearchStep {
+                in_selection: true,
+                ..search(SearchOperation::ReplaceAll, "a+", "x")
+            },
+        };
+        let text = Rope::from("aaa aa a");
+        let patch = simulate(
+            &text,
+            4..8,
+            std::slice::from_ref(&replace),
+            Repeat::Count(1),
+        )
+        .unwrap();
+        assert_eq!(patch.range, 4..8);
+        assert_eq!(patch.replacement, "x x");
+        assert!(simulate(&text, 4..8, &[replace], Repeat::Count(2)).is_none());
+        assert_eq!(text.to_string(), "aaa aa a");
     }
 }

@@ -16,6 +16,7 @@ struct CloneView {
     active_side: usize,
     _focus: Subscription,
     marks: input::GutterDecorationCollection,
+    highlights: find::Highlights,
 }
 
 #[derive(Default)]
@@ -218,6 +219,7 @@ impl Pad {
         let marks = mirror.update(cx, |e, cx| {
             e.create_gutter_decorations_collection(vec![], cx)
         });
+        let highlights = mirror.update(cx, find::Highlights::new);
         self.panes = Panes {
             cloned: Some(CloneView {
                 source,
@@ -225,6 +227,7 @@ impl Pad {
                 active_side: 0,
                 _focus: focus,
                 marks,
+                highlights,
             }),
             ..Panes::default()
         };
@@ -254,6 +257,7 @@ impl Pad {
                 cx,
             );
         }
+        tab.highlights.sync_to(&view.highlights, cx);
     }
 
     pub(super) fn mirror_edits(
@@ -263,6 +267,13 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A full replacement stretches every intersecting range to the entire new buffer.
+        if event.edits().iter().any(|(edit, after)| {
+            edit.start_byte == 0 && edit.old_end_byte != 0 && edit.new_end_byte == after.len()
+        }) && let Some(tab) = self.tabs.iter().find(|tab| tab.editor.entity_id() == id)
+        {
+            tab.highlights.clear_for_buffer_replacement(cx);
+        }
         if let Some(view) = &self.panes.cloned
             && view.source == id
         {
@@ -357,7 +368,7 @@ impl Pad {
             self.frame.dirty = true;
         }
         self.stop_recording();
-        self.find = None;
+        self.close_search(cx);
         let revisions = pair.map(|i| self.tabs[i].revision);
         let [left, right] = pair.map(|i| self.tabs[i].editor.read(cx).text().clone());
         self.status = "Comparing…".into();
@@ -409,7 +420,9 @@ impl Pad {
             let tab = &self.tabs[i];
             Editor::new(inactive(side).map_or(&tab.editor, |v| &v.mirror))
                 .readonly(
-                    inactive(side).is_some() || tab.file.as_ref().and_then(Source::page).is_some(),
+                    tab.read_only
+                        || inactive(side).is_some()
+                        || tab.file.as_ref().and_then(Source::page).is_some(),
                 )
                 .bordered(false)
                 .aria_label(if i == self.active && inactive(side).is_none() {

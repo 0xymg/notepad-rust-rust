@@ -1,10 +1,72 @@
-//! Streaming search over UTF-8 files. Match ranges are physical file offsets.
+//! Streaming search over UTF-8 and UTF-16 files. Match ranges are physical file offsets.
 use super::{Hit, Query};
 use crate::{
     document::Source,
-    files::{PAGE, version},
+    files::{self, PAGE, Utf16, version},
 };
-use std::{fs, io::Read};
+use std::{borrow::Cow, io::Read};
+
+struct DecodedWindow<'a> {
+    text: Cow<'a, str>,
+    offsets: Vec<(usize, usize)>,
+}
+
+impl<'a> DecodedWindow<'a> {
+    fn new(bytes: &'a [u8], utf16: Option<Utf16>, eof: bool) -> Result<Self, String> {
+        let mut offsets = Vec::new();
+        let text = if let Some(codec) = utf16 {
+            let mut end = bytes.len();
+            if !eof && end >= 2 && (0xd800..=0xdbff).contains(&codec.unit(&bytes[end - 2..])) {
+                end -= 2;
+            }
+            let mut text = String::new();
+            let mut disk = 0;
+            for ch in char::decode_utf16(bytes[..end].chunks_exact(2).map(|p| codec.unit(p))) {
+                let ch = ch.map_err(|_| "Paged search requires valid UTF-16")?;
+                offsets.push((text.len(), disk));
+                disk += ch.len_utf16() * 2;
+                text.push(ch);
+            }
+            offsets.push((text.len(), disk));
+            Cow::Owned(text)
+        } else {
+            let text = match std::str::from_utf8(bytes) {
+                Ok(s) => s,
+                Err(e) if !eof && e.error_len().is_none() => {
+                    std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap()
+                }
+                Err(_) => return Err("Paged search requires valid UTF-8".into()),
+            };
+            Cow::Borrowed(text)
+        };
+        if text.as_bytes().contains(&0) {
+            return Err("Binary data or embedded NUL".into());
+        }
+        Ok(Self { text, offsets })
+    }
+
+    fn disk_offset(&self, offset: usize) -> usize {
+        if self.offsets.is_empty() {
+            return offset;
+        }
+        let index = self
+            .offsets
+            .binary_search_by_key(&offset, |&(text, _)| text)
+            .unwrap();
+        self.offsets[index].1
+    }
+
+    fn text_offset(&self, offset: usize) -> usize {
+        if self.offsets.is_empty() {
+            return offset;
+        }
+        let index = self
+            .offsets
+            .binary_search_by_key(&offset, |&(_, disk)| disk)
+            .unwrap();
+        self.offsets[index].0
+    }
+}
 
 impl Query {
     pub fn paged(
@@ -13,6 +75,11 @@ impl Query {
         limit: usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<Hit>, String> {
+        if self.regex.regular().is_none() {
+            return Err(
+                "Lookaround and backreferences require Page or an editable document".into(),
+            );
+        }
         let width = self
             .paged_width()
             .ok_or("Use a bounded pattern for paged files, e.g. .{0,80} instead of .*")?;
@@ -27,7 +94,7 @@ impl Query {
             .multi_line(true)
             .crlf(self.mode == super::Mode::Regex)
             .build()
-            .parse(self.regex.as_str())
+            .parse(self.regex.regular()?.as_str())
             .ok()?
             .properties()
             .maximum_len()
@@ -42,8 +109,17 @@ impl Query {
         one_per_line: bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<Hit>, String> {
+        let regex = self.regex.regular().ok_or("Expected a bounded pattern")?;
         let page = source.page().ok_or("Expected a paged file")?;
-        let mut file = fs::File::open(source.path()).map_err(|e| e.to_string())?;
+        let utf16 = Utf16::for_encoding(source.encoding());
+        let factor = if utf16.is_some() { 2 } else { 1 };
+        if width * factor > PAGE - 8 {
+            return Err("Use a shorter bounded pattern for UTF-16 paging".into());
+        }
+        if utf16.is_some() && !page.size.is_multiple_of(2) {
+            return Err("Odd UTF-16 length".into());
+        }
+        let mut file = files::open_regular(source.path()).map_err(|e| e.to_string())?;
         let changed = "File changed on disk. Close and reopen it.";
         let metadata = file.metadata().map_err(|e| e.to_string())?;
         if !metadata.is_file()
@@ -53,7 +129,7 @@ impl Query {
             return Err(changed.into());
         }
         let mut hits = vec![];
-        let mut buf = vec![0; PAGE + width + 16];
+        let mut buf = vec![0; (PAGE + width + 16) * factor];
         let (mut base, mut filled, mut cursor, mut line) = (0usize, 0usize, 0usize, 1usize);
         let size = usize::try_from(page.size).map_err(|_| "File too large")?;
         let mut last_end = None;
@@ -65,38 +141,26 @@ impl Query {
             file.read_exact(&mut buf[filled..n])
                 .map_err(|e| e.to_string())?;
             let eof = base + n == size;
-            let skip = if base == 0 && buf[..n].starts_with(b"\xef\xbb\xbf") {
-                3
-            } else {
-                0
-            };
-            let text = match std::str::from_utf8(&buf[skip..n]) {
-                Ok(s) => s,
-                Err(e) if !eof && e.error_len().is_none() => {
-                    std::str::from_utf8(&buf[skip..skip + e.valid_up_to()]).unwrap()
-                }
-                Err(_) => return Err("Paged search requires valid UTF-8".into()),
-            };
-            if text.as_bytes().contains(&0) {
-                return Err("Binary data or embedded NUL".into());
-            }
+            let skip = if base == 0 { source.content_start() } else { 0 };
+            let window = DecodedWindow::new(&buf[skip..n], utf16, eof)?;
+            let text = &*window.text;
             let origin = base + skip;
             let cut = if eof {
                 text.len()
             } else {
                 text.floor_char_boundary(PAGE)
             };
-            let mut scanned = cursor.saturating_sub(origin);
+            let mut scanned = window.text_offset(cursor.saturating_sub(origin));
             let mut next = scanned;
             while next <= text.len() && hits.len() < limit {
-                let Some(m) = self.regex.find_at(text, next) else {
+                let Some(m) = regex.find_at(text, next) else {
                     break;
                 };
                 if !eof && m.start() >= cut {
                     break;
                 }
-                let start = origin + m.start();
-                let end = origin + m.end();
+                let start = origin + window.disk_offset(m.start());
+                let end = origin + window.disk_offset(m.end());
                 next = if m.is_empty() {
                     m.end() + text[m.end()..].chars().next().map_or(1, char::len_utf8)
                 } else {
@@ -123,6 +187,7 @@ impl Query {
                     line,
                     preview: preview.trim().to_owned(),
                     stamp: Some(source.stamp().into()),
+                    disk_offsets: true,
                 });
             }
             if eof || hits.len() >= limit {
@@ -130,18 +195,15 @@ impl Query {
             }
             let resume = cut.max(next);
             line += memchr::memchr_iter(b'\n', &text.as_bytes()[scanned..resume]).count();
-            cursor = origin + resume;
+            cursor = origin + window.disk_offset(resume);
             // Keep the preceding scalar so ^, \A and word boundaries see context.
-            let drop = skip + text.floor_char_boundary(cut - 4);
+            let drop = skip + window.disk_offset(text.floor_char_boundary(cut - 4));
             buf.copy_within(drop..n, 0);
             filled = n - drop;
             base += drop;
         }
-        if version(&file.metadata().map_err(|e| e.to_string())?) != source.stamp()
-            || version(&fs::metadata(source.path()).map_err(|e| e.to_string())?) != source.stamp()
-        {
-            return Err(changed.into());
-        }
+        files::verify_open(&file, source.path(), source.stamp(), changed)
+            .map_err(|e| e.to_string())?;
         Ok(hits)
     }
 }
@@ -150,6 +212,7 @@ impl Query {
 mod tests {
     use super::*;
     use crate::search::Mode;
+    use std::fs;
     fn fixture(text: &str) -> (tempfile::TempDir, Source) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.log");
@@ -157,6 +220,33 @@ mod tests {
         let source = Source::open_editor(&path).unwrap().0;
         assert!(source.page().is_some());
         (dir, source)
+    }
+
+    #[test]
+    fn utf16_streaming_hits_use_absolute_disk_ranges() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.log");
+        let text = format!(
+            "{}🦀東京\r\n{}\n🦀東京",
+            "a".repeat(PAGE / 2 - 2),
+            "中".repeat(PAGE * 2)
+        );
+        let query = Query::new("🦀東京", Mode::Literal, true, false).unwrap();
+        for encoding in ["UTF-16 LE", "UTF-16 BE"] {
+            let bytes = crate::files::encode(&text, encoding).unwrap();
+            fs::write(&path, &bytes).unwrap();
+            let source = Source::open_editor(&path).unwrap().0;
+            let hits = query.paged(&source, 10, || false).unwrap();
+            assert_eq!(hits.iter().map(|h| h.line).collect::<Vec<_>>(), [1, 3]);
+            assert_eq!(hits[0].range, PAGE - 2..PAGE + 6);
+            let (editor, full, _) = source.edit_large_file().unwrap();
+            for hit in hits {
+                let page = source.read_match(&hit).unwrap();
+                assert_eq!(&page.text[page.range], "🦀東京");
+                let range = editor.editor_hit(&hit, full.chars()).unwrap();
+                assert_eq!(&full[range], "🦀東京");
+            }
+        }
     }
 
     #[test]

@@ -9,7 +9,8 @@ use crate::document::{PAGED_THRESHOLD, Source};
 
 const MAX_REPLACE_FILE: u64 = 4 * 1024 * 1024;
 const MAX_ENTRIES: usize = 50_000;
-const MAX_ROWS: usize = 500;
+pub(super) const DEFAULT_ROWS: usize = 500;
+const MAX_ROWS: usize = 5000;
 
 pub struct FileScope {
     pub paths: Vec<PathBuf>,
@@ -37,7 +38,7 @@ impl ScanSkips {
             (self.unbounded, "need a bounded pattern"),
             (
                 self.paged_failed,
-                "unreadable or invalid UTF-8 in large files",
+                "unreadable or invalid text in large files",
             ),
         ] {
             if n > 0 {
@@ -213,8 +214,12 @@ impl FileScope {
     pub(super) fn search(
         &self,
         query: &Query,
+        limit: usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<FileResults> {
+        if !(1..=MAX_ROWS).contains(&limit) {
+            return Err(format!("Use a result limit of 1–{MAX_ROWS}").into());
+        }
         let mut rows = Vec::new();
         let mut skipped = ScanSkips::default();
         let mut width = None;
@@ -229,37 +234,47 @@ impl FileScope {
                     if source.stamp() != stamp {
                         return Err("File changed".into());
                     }
-                    query.scan_pages(&source, MAX_ROWS - rows.len(), width, true, &cancelled)
+                    query.scan_pages(&source, limit - rows.len(), width, true, &cancelled)
                 });
                 match hits {
                     Ok(hits) => rows.extend(hits.into_iter().map(|hit| (path.clone(), hit))),
                     Err(_) if cancelled() => return Err("Cancelled".into()),
                     Err(_) => skipped.paged_failed += 1,
                 }
-                return Ok(rows.len() == MAX_ROWS);
+                return Ok(rows.len() == limit);
             }
             let Some(doc) = read_document(path, meta, skipped) else {
                 return Ok(false);
             };
             // A very long line also selects the paged viewer. Its byte offsets
             // include the BOM, unlike offsets into a decoded editor buffer.
-            let bom = usize::from(
-                doc.encoding == "UTF-8 BOM"
-                    && doc
-                        .text
-                        .split(['\r', '\n'])
-                        .enumerate()
-                        .any(|(i, s)| s.len() + if i == 0 { 3 } else { 0 } >= files::LONG_LINE),
-            ) * 3;
+            let utf16 = files::Utf16::for_encoding(&doc.encoding).is_some();
+            let disk_width = |text: &str| {
+                if utf16 {
+                    text.encode_utf16().count() * 2
+                } else {
+                    text.len()
+                }
+            };
+            let bom = if utf16 {
+                2
+            } else if doc.encoding == "UTF-8 BOM" {
+                3
+            } else {
+                0
+            };
+            let paged = doc.text.split(['\r', '\n']).enumerate().any(|(i, line)| {
+                disk_width(line) + if i == 0 { bom } else { 0 } >= files::LONG_LINE
+            });
+            let mut disk = bom;
+            let mut text_end = 0;
             let mut line = 1;
             let mut offset = 0;
             let mut last_line = 0;
-            for m in query.regex.find_iter(&doc.text) {
-                if cancelled() {
-                    return Err("Cancelled".into());
-                }
-                line += memchr::memchr_iter(b'\n', &doc.text.as_bytes()[offset..m.start()]).count();
-                offset = m.start();
+            for m in checked(query.regex.find_iter(&doc.text), &cancelled) {
+                let m = m?;
+                line += memchr::memchr_iter(b'\n', &doc.text.as_bytes()[offset..m.start]).count();
+                offset = m.start;
                 if line == last_line {
                     continue;
                 }
@@ -270,16 +285,25 @@ impl FileScope {
                     .take_while(|c| *c != '\n')
                     .take(140)
                     .collect::<String>();
+                let range = if paged {
+                    let start = disk + disk_width(&doc.text[text_end..m.start]);
+                    disk = start + disk_width(&doc.text[m.start..m.end]);
+                    text_end = m.end;
+                    start..disk
+                } else {
+                    m.start..m.end
+                };
                 rows.push((
                     doc.path.clone(),
                     Hit {
-                        range: m.start() + bom..m.end() + bom,
+                        range,
                         line,
                         preview: preview.trim().to_owned(),
                         stamp: Some(stamp.clone()),
+                        disk_offsets: paged,
                     },
                 ));
-                if rows.len() == MAX_ROWS {
+                if rows.len() == limit {
                     return Ok(true);
                 }
             }
@@ -341,7 +365,18 @@ impl Query {
         scope: &FileScope,
         cancelled: impl Fn() -> bool,
     ) -> std::result::Result<FileResults, String> {
-        scope.search(self, cancelled).map_err(|e| e.to_string())
+        self.search_in_with_limit(scope, DEFAULT_ROWS, cancelled)
+    }
+
+    pub fn search_in_with_limit(
+        &self,
+        scope: &FileScope,
+        limit: usize,
+        cancelled: impl Fn() -> bool,
+    ) -> std::result::Result<FileResults, String> {
+        scope
+            .search(self, limit, cancelled)
+            .map_err(|e| e.to_string())
     }
 
     pub fn plan_replacement(
@@ -367,7 +402,11 @@ impl Query {
                 let Some(doc) = read_document(path, meta, skipped) else {
                     return Ok(false);
                 };
-                if !self.regex.is_match(&doc.text) {
+                if checked(self.regex.find_iter(&doc.text), &cancelled)
+                    .next()
+                    .transpose()?
+                    .is_none()
+                {
                     return Ok(false);
                 }
                 if open.contains(&doc.path)
@@ -377,7 +416,8 @@ impl Query {
                     plan.skipped += 1;
                     return Ok(false);
                 }
-                let (output, matches) = self.replace(&doc.text, replacement)?;
+                let (output, matches) =
+                    self.replace_cancelled(&doc.text, replacement, &cancelled)?;
                 if output == doc.text {
                     return Ok(false);
                 }
@@ -470,6 +510,82 @@ mod tests {
             checks.get() > 15
         });
         assert!(cancelled.is_err());
+    }
+
+    #[test]
+    fn advanced_regex_uses_bounded_document_search_and_replacement() {
+        let d = tempdir().unwrap();
+        let small = d.path().join("small.txt");
+        let large = d.path().join("large.txt");
+        fs::write(&small, "🦀 key=abc abc\r\n").unwrap();
+        fs::write(&large, "x".repeat(PAGED_THRESHOLD as usize)).unwrap();
+        let query = Query::new(r"(?<=key=)(\w+) \1", Mode::Regex, true, false).unwrap();
+        let scope = scope(d.path());
+        let results = query.search_in(&scope, || false).unwrap();
+        assert_eq!(results.rows.len(), 1);
+        assert_eq!(results.rows[0].0, small);
+        assert_eq!(results.rows[0].1.range, 9..16);
+        assert_eq!(results.skipped.unbounded, 1);
+        let source = Source::open_editor(&large).unwrap().0;
+        assert!(
+            query
+                .paged(&source, 10, || false)
+                .unwrap_err()
+                .contains("Lookaround")
+        );
+
+        let plan = query
+            .plan_replacement(&scope, "[$1]", &[], || false)
+            .unwrap();
+        assert_eq!(plan.matches(), 1);
+        assert_eq!(plan.scan_skips.oversized, 1);
+        assert_eq!(fs::read_to_string(&small).unwrap(), "🦀 key=abc abc\r\n");
+        plan.apply().unwrap();
+        assert_eq!(fs::read_to_string(&small).unwrap(), "🦀 key=[abc]\r\n");
+    }
+
+    #[test]
+    fn configurable_result_limit_counts_paged_and_editable_files_together() {
+        let d = tempdir().unwrap();
+        let small = d.path().join("small.txt");
+        let large = d.path().join("large.txt");
+        fs::write(&small, "x1 x2\n".repeat(350)).unwrap();
+        fs::write(
+            &large,
+            format!(
+                "{}{}",
+                "x3 x4\n".repeat(300),
+                "a".repeat(PAGED_THRESHOLD as usize)
+            ),
+        )
+        .unwrap();
+        let scope = FileScope {
+            paths: vec![small, large.clone()],
+            ..scope(d.path())
+        };
+        let q = query();
+        let default = q.search_in(&scope, || false).unwrap();
+        assert_eq!(default.rows.len(), DEFAULT_ROWS);
+        assert!(default.limited);
+        let custom = q.search_in_with_limit(&scope, 600, || false).unwrap();
+        assert_eq!(custom.rows.len(), 600);
+        assert_eq!(
+            custom
+                .rows
+                .iter()
+                .filter(|(path, _)| path == &large)
+                .count(),
+            300
+        );
+        assert!(custom.limited);
+        assert!(
+            !q.search_in_with_limit(&scope, 700, || false)
+                .unwrap()
+                .limited
+        );
+        for invalid in [0, MAX_ROWS + 1] {
+            assert!(q.search_in_with_limit(&scope, invalid, || false).is_err());
+        }
     }
 
     #[test]

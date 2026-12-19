@@ -2,7 +2,9 @@
 pub mod monitor;
 
 pub(crate) const PAGED_THRESHOLD: u64 = 10 * 1024 * 1024;
-use crate::files;
+pub const LARGE_EDIT_LIMIT: u64 = files::EDITABLE_BYTES;
+use crate::files::{self, OpenMode, Utf16};
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -23,6 +25,10 @@ pub struct Source {
     encoding: String,
     #[serde(default)]
     page: Option<Page>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bom: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    large_edit: bool,
 }
 
 pub struct MatchPage {
@@ -42,6 +48,8 @@ impl Source {
             stamp: String::new(),
             encoding: "UTF-8".into(),
             page: None,
+            bom: None,
+            large_edit: false,
         })
     }
     pub fn path(&self) -> &Path {
@@ -63,7 +71,7 @@ impl Source {
     }
 
     pub fn open(path: &Path) -> Result<(Self, String), String> {
-        let (source, text) = Self::load(path, None, "")?;
+        let (source, text) = Self::load(path, OpenMode::Auto(files::LIMIT), "", None)?;
         if source.page.is_some() {
             return Err("Use the paged viewer for this file.".into());
         }
@@ -75,8 +83,81 @@ impl Source {
     }
 
     pub fn open_with_hint(path: &Path, hint: &str) -> Result<(Self, String), String> {
-        let size = path.metadata().map_err(|e| e.to_string())?.len();
-        Self::load(path, (size >= PAGED_THRESHOLD).then_some(0), hint)
+        Self::load(path, OpenMode::Auto(PAGED_THRESHOLD), hint, None)
+    }
+
+    pub fn editable_large_file(&self) -> bool {
+        self.large_edit
+    }
+
+    /// Promote the exact revision in the viewer, within the full-buffer limit.
+    pub fn edit_large_file(&self) -> Result<(Self, String, usize), String> {
+        let page = self.page.ok_or("The file is already editable")?;
+        let (source, text) = Self::load(
+            &self.path,
+            OpenMode::EditLarge,
+            self.legacy_hint(),
+            Some(&self.stamp),
+        )?;
+        let offset = source.text_offset(&text, page.start)?;
+        Ok((source, text, offset))
+    }
+
+    pub fn reload(&self, hint: &str) -> Result<(Self, String), String> {
+        let mode = if self.large_edit {
+            OpenMode::EditLarge
+        } else {
+            OpenMode::Auto(PAGED_THRESHOLD)
+        };
+        Self::load(&self.path, mode, hint, None)
+    }
+
+    pub(crate) fn content_start(&self) -> usize {
+        self.bom
+            .map(usize::from)
+            .unwrap_or_else(|| match self.encoding() {
+                "UTF-8 BOM" => 3,
+                "UTF-16 LE" | "UTF-16 BE" => 2,
+                _ => 0,
+            })
+    }
+
+    fn character_bytes(&self, ch: char) -> usize {
+        if Utf16::for_encoding(self.encoding()).is_some() {
+            ch.len_utf16() * 2
+        } else {
+            ch.len_utf8()
+        }
+    }
+
+    fn text_offset(&self, text: &str, disk_offset: u64) -> Result<usize, String> {
+        let base = self
+            .page
+            .map(|page| page.start)
+            .unwrap_or(self.content_start() as u64);
+        let relative = disk_offset
+            .checked_sub(base)
+            .ok_or("Offset precedes the page text or is inside the byte order mark")?;
+        if Utf16::for_encoding(self.encoding()).is_none() {
+            let index = usize::try_from(relative).map_err(|e| e.to_string())?;
+            return text
+                .is_char_boundary(index)
+                .then_some(index)
+                .ok_or_else(|| "Choose a character boundary".into());
+        }
+        let mut disk = 0;
+        for (index, ch) in text.char_indices() {
+            if disk == relative {
+                return Ok(index);
+            }
+            disk += (ch.len_utf16() * 2) as u64;
+            if disk > relative {
+                break;
+            }
+        }
+        (disk == relative)
+            .then_some(text.len())
+            .ok_or_else(|| "Choose a character boundary".into())
     }
 
     pub fn legacy_hint(&self) -> &'static str {
@@ -97,46 +178,52 @@ impl Source {
         line: usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<crate::search::Hit, String> {
-        use std::io::Read;
         let page = self.page.ok_or("Expected a paged file")?;
         let mut remaining = line.checked_sub(1).ok_or("Line numbers start at 1")?;
-        let mut file = std::fs::File::open(self.path()).map_err(|e| e.to_string())?;
-        let meta = file.metadata().map_err(|e| e.to_string())?;
-        if !meta.is_file() || files::version(&meta) != self.stamp {
-            return Err("File changed on disk".into());
+        let mut file = files::open_regular(self.path()).map_err(|e| e.to_string())?;
+        let changed = "File changed on disk";
+        if files::version(&file.metadata().map_err(|e| e.to_string())?) != self.stamp {
+            return Err(changed.into());
         }
-        let mut chunk = vec![0; files::PAGE];
-        let mut offset = if self.encoding == "UTF-8 BOM" && line == 1 {
-            3
-        } else {
-            0
-        };
+        let mut offset = self.content_start();
+        file.seek(std::io::SeekFrom::Start(offset as u64))
+            .map_err(|e| e.to_string())?;
+        let mut chunk = [0; files::PAGE];
+        let utf16 = Utf16::for_encoding(self.encoding());
+        if cancelled() {
+            return Err("Navigation cancelled".into());
+        }
         while remaining != 0 {
             if cancelled() {
                 return Err("Navigation cancelled".into());
             }
-            let n = file.read(&mut chunk).map_err(|e| e.to_string())?;
-            if n == 0 || offset as u64 >= page.size {
+            let n = (page.size - offset as u64).min(files::PAGE as u64) as usize;
+            if n == 0 {
                 return Err("Line outside the file".into());
             }
-            let count = memchr::memchr_iter(b'\n', &chunk[..n]).count();
-            if remaining <= count {
-                offset += memchr::memchr_iter(b'\n', &chunk[..n])
-                    .nth(remaining - 1)
-                    .unwrap()
-                    + 1;
-                break;
-            }
-            remaining -= count;
-            offset += n;
+            file.read_exact(&mut chunk[..n])
+                .map_err(|e| e.to_string())?;
+            let mut newline = |end| {
+                remaining -= 1;
+                (remaining == 0).then_some(end)
+            };
+            let line_start = if let Some(codec) = utf16 {
+                chunk[..n]
+                    .chunks_exact(2)
+                    .enumerate()
+                    .filter(|(_, bytes)| codec.unit(bytes) == 10)
+                    .find_map(|(i, _)| newline(i * 2 + 2))
+            } else {
+                memchr::memchr_iter(b'\n', &chunk[..n]).find_map(|i| newline(i + 1))
+            };
+            offset += line_start.unwrap_or(n);
         }
-        if self.changed().map_err(|e| e.to_string())? {
-            return Err("File changed on disk".into());
-        }
+        files::verify_open(&file, self.path(), self.stamp(), changed).map_err(|e| e.to_string())?;
         Ok(crate::search::Hit {
             range: offset..offset,
             line,
             stamp: Some(self.stamp.clone()),
+            disk_offsets: true,
             preview: String::new(),
         })
     }
@@ -149,12 +236,12 @@ impl Source {
         let offset = index
             .checked_mul(files::PAGE as u64)
             .ok_or("Invalid offset")?;
-        let (mut source, text) = Self::load(&self.path, Some(offset), "")?;
-        if self.stamp != source.stamp {
-            return Err("File changed on disk. Close and reopen it.".into());
-        }
-        source.encoding.clone_from(&self.encoding);
-        Ok((source, text))
+        Self::load(
+            &self.path,
+            OpenMode::Page(offset),
+            self.encoding(),
+            Some(&self.stamp),
+        )
     }
 
     /// Absolute, zero-based file byte position. Read a bounded page,
@@ -166,21 +253,17 @@ impl Source {
         }
         let mut index = (offset / files::PAGE as u64).min(page.count - 1);
         let (mut source, mut text) = self.read_page(index)?;
-        let mut start = source.page.unwrap().start;
+        let start = source.page.unwrap().start;
         if offset < start && index > 0 {
             index -= 1;
             (source, text) = self.read_page(index)?;
-            start = source.page.unwrap().start;
         }
-        let relative = offset
-            .checked_sub(start)
-            .ok_or("Offset inside the byte order mark")? as usize;
-        if !text.is_char_boundary(relative)
-            || (relative > 0
-                && text.as_bytes().get(relative) == Some(&b'\n')
-                && text.as_bytes()[relative - 1] == b'\r')
+        let relative = source.text_offset(&text, offset)?;
+        if relative > 0
+            && text.as_bytes().get(relative) == Some(&b'\n')
+            && text.as_bytes()[relative - 1] == b'\r'
         {
-            return Err("Choose a UTF-8 boundary outside a CRLF pair".into());
+            return Err("Choose an offset outside a CRLF pair".into());
         }
         Ok(MatchPage {
             source,
@@ -192,7 +275,8 @@ impl Source {
     /// Fetch only the page containing the match and any continuation.
     pub fn read_match(&self, hit: &crate::search::Hit) -> Result<MatchPage, String> {
         let page = self.page.ok_or("Not a paged file")?;
-        if hit.stamp.as_deref() != Some(self.stamp())
+        if !hit.disk_offsets
+            || hit.stamp.as_deref() != Some(self.stamp())
             || hit.range.start > hit.range.end
             || hit.range.end as u64 > page.size
             || hit.range.len() > files::PAGE - 8
@@ -207,17 +291,13 @@ impl Source {
             (source, text) = self.read_page(index - 1)?;
         }
         let first = source.page.unwrap();
-        let base = first.start as usize;
-        if hit.range.start < base {
-            return Err("Invalid match offset".into());
-        }
-        let range = hit.range.start - base..hit.range.end - base;
-        if range.end > text.len() {
+        if hit.range.end as u64 > source.page_end(&text) && first.index + 1 < first.count {
             let (_, more) = self.read_page(first.index + 1)?;
             text.push_str(&more);
             source.page.as_mut().unwrap().extended = true;
         }
-        text.get(range.clone()).ok_or("Invalid UTF-8 match range")?;
+        let range =
+            source.text_offset(&text, start)?..source.text_offset(&text, hit.range.end as u64)?;
         Ok(MatchPage {
             source,
             text,
@@ -225,39 +305,83 @@ impl Source {
         })
     }
 
-    fn load(path: &Path, offset: Option<u64>, hint: &str) -> Result<(Self, String), String> {
-        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
-        let mut data = files::load(&path, hint, offset).map_err(|e| e.to_string())?;
-        let page = if data.get("offset").is_some() {
-            if !matches!(data["encoding"].as_str(), Some("UTF-8" | "UTF-8 BOM")) {
-                return Err("Paged view requires UTF-8".into());
+    /// Map a physical search hit into a fully loaded editor buffer.
+    pub fn editor_hit(
+        &self,
+        hit: &crate::search::Hit,
+        chars: impl Iterator<Item = char>,
+    ) -> Result<std::ops::Range<usize>, String> {
+        if hit.stamp.as_deref() != Some(self.stamp()) || self.page.is_some() {
+            return Err("File changed. Search the open tab again.".into());
+        }
+        if !hit.disk_offsets {
+            return Ok(hit.range.clone());
+        }
+        let mut disk = self.content_start();
+        if hit.range.start < disk || hit.range.start > hit.range.end {
+            return Err("Result outside the file contents".into());
+        }
+        if Utf16::for_encoding(self.encoding()).is_none() {
+            return Ok(hit.range.start - disk..hit.range.end - disk);
+        }
+        let mut text = 0;
+        let mut start = None;
+        for ch in chars.map(Some).chain(std::iter::once(None)) {
+            if disk == hit.range.start {
+                start = Some(text);
             }
-            let size = data["size"].as_u64().ok_or("Missing size")?;
-            Some(Page {
-                index: offset.unwrap_or_default() / files::PAGE as u64,
-                count: size.div_ceil(files::PAGE as u64).max(1),
-                size,
-                start: data["offset"].as_u64().ok_or("Missing page offset")?
-                    + if data["encoding"] == "UTF-8 BOM" {
-                        3
-                    } else {
-                        0
-                    },
-                extended: false,
-            })
+            if disk >= hit.range.end {
+                if let Some(start) = start.filter(|_| disk == hit.range.end) {
+                    return Ok(start..text);
+                }
+                break;
+            }
+            if let Some(ch) = ch {
+                text += ch.len_utf8();
+                disk += ch.len_utf16() * 2;
+            }
+        }
+        Err("Result outside the file contents".into())
+    }
+
+    fn page_end(&self, text: &str) -> u64 {
+        let bytes = if Utf16::for_encoding(self.encoding()).is_some() {
+            text.encode_utf16().count() * 2
         } else {
-            None
+            text.len()
         };
+        self.page.unwrap().start + bytes as u64
+    }
+
+    fn load(
+        path: &Path,
+        mode: OpenMode,
+        hint: &str,
+        expected: Option<&str>,
+    ) -> Result<(Self, String), String> {
+        let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+        let large_edit = matches!(mode, OpenMode::EditLarge);
+        let index = match mode {
+            OpenMode::Page(offset) => offset / files::PAGE as u64,
+            _ => 0,
+        };
+        let data = files::load_text(&path, hint, mode, expected).map_err(|e| e.to_string())?;
+        let page = data.range.map(|range| Page {
+            index,
+            count: data.size.div_ceil(files::PAGE as u64).max(1),
+            size: data.size,
+            start: range.start,
+            extended: false,
+        });
         let source = Self {
             path,
             page,
-            stamp: data["stamp"].as_str().ok_or("Missing revision")?.into(),
-            encoding: data["encoding"].as_str().ok_or("Missing encoding")?.into(),
+            stamp: data.stamp,
+            encoding: data.encoding,
+            bom: Some(data.bom as u8),
+            large_edit,
         };
-        let serde_json::Value::String(text) = data["text"].take() else {
-            return Err("Missing file contents".into());
-        };
-        Ok((source, text))
+        Ok((source, data.text))
     }
 
     /// Move only the saved file. The editor keeps its own unsaved buffer.
@@ -320,8 +444,36 @@ impl Source {
         if self.page.is_some() {
             return Err("Paged files are read-only".into());
         }
+        let utf16 = Utf16::for_encoding(encoding).is_some();
+        let bom = match encoding {
+            "UTF-8 BOM" => 3,
+            "UTF-16 LE" | "UTF-16 BE" if encoding != self.encoding || self.bom != Some(0) => 2,
+            _ => 0,
+        };
+        if self.large_edit {
+            if text.len() > files::EDITABLE_TEXT {
+                return Err("Large-file edits exceed the 48 MiB text limit".into());
+            }
+            if !utf16 && !matches!(encoding, "UTF-8" | "UTF-8 BOM") {
+                return Err("Large-file editing requires UTF-8 or UTF-16".into());
+            }
+            let size = if utf16 {
+                text.encode_utf16().count() * 2
+            } else {
+                text.len()
+            };
+            if (size + bom as usize) as u64 > LARGE_EDIT_LIMIT {
+                return Err("Editable mode is limited to 32 MiB on disk".into());
+            }
+        }
         let bytes = files::encode(text, encoding).map_err(|e| e.to_string())?;
-        let info = files::save(&self.path, &self.stamp, &bytes).map_err(|e| e.to_string())?;
+        let bytes = if bom == 0 && utf16 {
+            &bytes[2..]
+        } else {
+            &bytes
+        };
+        let info = files::save(&self.path, &self.stamp, bytes).map_err(|e| e.to_string())?;
+        self.bom = Some(bom);
         self.encoding = encoding.to_owned();
         self.stamp = info["stamp"].as_str().ok_or("Missing revision")?.into();
         Ok(())
@@ -474,6 +626,89 @@ mod page_tests {
     }
 
     #[test]
+    fn utf16_pages_align_both_boundaries_and_keep_global_offsets() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("utf16.txt");
+        let bytes_per_page = files::PAGE;
+        let text = format!(
+            "{}🦀{}\r\n\u{feff}東京\n{}\n",
+            "a".repeat(bytes_per_page / 2 - 2),
+            "b".repeat(bytes_per_page / 2 - 2),
+            "c".repeat(3 * bytes_per_page),
+        );
+        for encoding in ["UTF-16 LE", "UTF-16 BE"] {
+            let bytes = files::encode(&text, encoding).unwrap();
+            fs::write(&path, &bytes).unwrap();
+            let (source, _) = Source::open_editor(&path).unwrap();
+            assert_eq!(source.encoding(), encoding);
+            let parts = (0..source.page().unwrap().count)
+                .map(|index| source.read_page(index).unwrap().1)
+                .collect::<Vec<_>>();
+            assert!(parts[0].ends_with('🦀'));
+            assert!(parts[1].ends_with("\r\n"));
+            assert!(parts[2].starts_with('\u{feff}'));
+            assert_eq!(parts.concat(), text);
+            for i in [0, 1, bytes_per_page - 1, bytes_per_page, 2 * bytes_per_page] {
+                assert!(source.read_offset(i as u64).is_err(), "{i}");
+            }
+            for i in [
+                2,
+                bytes_per_page - 2,
+                bytes_per_page + 2,
+                2 * bytes_per_page + 2,
+                bytes.len(),
+            ] {
+                assert!(source.read_offset(i as u64).is_ok(), "{i}");
+            }
+            let line = source.line_hit(2, || false).unwrap();
+            assert_eq!(line.range.start, 2 * bytes_per_page + 2);
+            let column = source.position_hit(2, 2).unwrap();
+            let view = source.read_match(&column).unwrap();
+            assert!(view.text[view.range.start..].starts_with("東京"));
+            assert_eq!(
+                source.line_hit(4, || false).unwrap().range.start,
+                bytes.len()
+            );
+            assert!(source.line_hit(5, || false).is_err());
+            assert!(source.line_hit(2, || true).is_err());
+        }
+    }
+
+    #[test]
+    fn editable_mode_is_opt_in_version_checked_and_bounded() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("editable.txt");
+        let text = format!("{}🦀\r\n東京", "a".repeat(files::LONG_LINE / 2));
+        let bytes = files::encode(&text, "UTF-16 BE").unwrap();
+        // Explicit encoding hints support unmarked files without adding a BOM on save.
+        fs::write(&path, &bytes[2..]).unwrap();
+        let (source, _) = Source::open_with_hint(&path, "UTF-16 BE").unwrap();
+        assert_eq!(source.page().unwrap().start, 0);
+        assert!(!source.editable_large_file());
+        let (source, chunk) = source.read_page(2).unwrap();
+        let (mut editable, full, start) = source.edit_large_file().unwrap();
+        assert_eq!(full, text);
+        assert!(full[start..].starts_with(&chunk));
+        assert!(editable.editable_large_file());
+        assert!(editable.page().is_none());
+        editable.save(&text).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), &bytes[2..]);
+        assert!(source.edit_large_file().is_err());
+        assert!(editable.reload("UTF-16 BE").unwrap().0.page().is_none());
+        let stale_copy = editable.clone();
+        fs::write(&path, "external edit").unwrap();
+        assert!(editable.save(&text).is_err());
+        assert!(stale_copy.changed().unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"external edit");
+
+        let mut too_big = fs::File::create(&path).unwrap();
+        too_big.write_all(&vec![b'a'; files::PAGE]).unwrap();
+        too_big.set_len(LARGE_EDIT_LIMIT + 1).unwrap();
+        let (source, _) = Source::open_editor(&path).unwrap();
+        assert!(source.edit_large_file().unwrap_err().contains("32 MiB"));
+    }
+
+    #[test]
     fn bounded_sparse_gigabyte_and_rotation() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("huge.rs");
@@ -590,7 +825,7 @@ impl Source {
                     end_line = true;
                     break;
                 }
-                offset += ch.len_utf8();
+                offset += self.character_bytes(ch);
                 skip -= 1;
             }
             if chunk.is_empty() || end_line {

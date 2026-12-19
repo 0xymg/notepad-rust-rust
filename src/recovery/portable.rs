@@ -30,6 +30,8 @@ struct Document {
     page: u64,
     language: Option<String>,
     pinned: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    read_only: bool,
     wrap: bool,
     cursor: (u32, u32),
     scroll_y: Option<f64>,
@@ -56,6 +58,7 @@ impl SessionFile {
                     page: file.page().map_or(0, |p| p.index),
                     language: tab.manual_language,
                     pinned: tab.pinned,
+                    read_only: tab.read_only,
                     wrap: tab.wrap,
                     cursor: tab.cursor,
                     scroll_y: tab.scroll_y,
@@ -165,6 +168,7 @@ impl SessionFile {
                 output_encoding: None,
                 manual_language: tab.language,
                 pinned: tab.pinned,
+                read_only: tab.read_only,
                 wrap: tab.wrap,
                 cursor: tab.cursor,
                 scroll_y: tab.scroll_y,
@@ -193,6 +197,7 @@ mod tests {
             output_encoding: None,
             title: "private title".into(),
             pinned: true,
+            read_only: true,
             wrap: true,
             scroll_y: Some(-45.),
             cursor: (2, 1),
@@ -236,6 +241,7 @@ mod tests {
         assert_eq!(loaded.layout, Some(Layout::Split { left: 0, right: 1 }));
         assert_eq!(loaded.active, 1);
         assert!(loaded.records[1].1.pinned);
+        assert!(loaded.records[1].1.read_only);
         assert_eq!(loaded.records[1].1.bookmarks, [0, 2]);
         assert_eq!(loaded.records[1].2, "later");
         fs::remove_file(first).unwrap();

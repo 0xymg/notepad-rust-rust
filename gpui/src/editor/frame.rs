@@ -39,7 +39,7 @@ impl Pad {
         let menus = || {
             if self.tabs.is_empty() {
                 vec![
-                    file_menu(false),
+                    file_menu(false, false),
                     Menu::new("View")
                         .items([MenuItem::action("Folder as Workspace", ToggleFolders)]),
                     settings_menu(),

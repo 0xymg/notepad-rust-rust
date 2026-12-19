@@ -1,6 +1,7 @@
 use super::*;
-use TabKind::*;
+use TabKind::{Files, Find, Incremental, Mark, Projects, Replace};
 use chrome::Colors;
+use extras::{CharacterSet, Extra};
 use gpui_kit::component::tooltip::Tooltip;
 
 impl TabKind {
@@ -11,6 +12,8 @@ impl TabKind {
             Files => "Find in Files",
             Projects => "Find in Projects",
             Mark => "Mark",
+            Incremental => "Incremental Search",
+            Self::CharacterRange => "Find Characters in Range",
         }
     }
 }
@@ -18,6 +21,24 @@ impl TabKind {
 impl Panel {
     fn bounds(&self, w: &Window) -> Bounds<Pixels> {
         let viewport = w.viewport_size();
+        if self.tab == Incremental {
+            let height = px(if viewport.width < px(670.) { 72. } else { 42. });
+            return Bounds::new(
+                point(px(8.), (viewport.height - height - px(31.)).max(px(8.))),
+                size((viewport.width - px(16.)).max(px(0.)), height),
+            );
+        }
+        if self.tab == TabKind::CharacterRange {
+            let width = px(426.).min((viewport.width - px(16.)).max(px(0.)));
+            let height = px(295.).min((viewport.height - px(16.)).max(px(0.)));
+            return Bounds::new(
+                point(
+                    (viewport.width - width) / 2.,
+                    (viewport.height - height) / 2.,
+                ),
+                size(width, height),
+            );
+        }
         let width = px(656.).min(viewport.width - px(16.));
         let height =
             px(if self.tab == Projects { 444. } else { 412. }).min(viewport.height - px(16.));
@@ -124,10 +145,13 @@ fn option(
         )
         .child(label)
         .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
-        .on_click(cx.listener(move |pad, _, _, cx| {
+        .on_click(cx.listener(move |pad, _, w, cx| {
             if let Some(panel) = &mut pad.find {
                 panel.reset();
                 change(panel);
+                if panel.tab == Incremental {
+                    pad.search_extra(None, w, cx);
+                }
                 cx.notify();
             }
         }))
@@ -150,6 +174,185 @@ fn field(label: &'static str, input: impl IntoElement, narrow: bool) -> Div {
 }
 
 impl Pad {
+    fn extra_panel(
+        &self,
+        panel: &Panel,
+        extra: &Extra,
+        bounds: Bounds<Pixels>,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let frame = div()
+            .id("extra-search")
+            .track_focus(extra.focus())
+            .role(Role::Dialog)
+            .aria_label(panel.tab.title())
+            .absolute()
+            .left(bounds.origin.x)
+            .top(bounds.origin.y)
+            .w(bounds.size.width)
+            .h(bounds.size.height)
+            .occlude()
+            .shadow_lg()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(colors.line))
+            .bg(rgb(colors.bg))
+            .text_color(rgb(colors.ink));
+        let close = |label| {
+            button(label, false, colors)
+                .aria_label("Close search")
+                .on_click(cx.listener(|pad, _, w, cx| pad.hide_find(w, cx)))
+        };
+        match extra {
+            Extra::Incremental { all, .. } => frame
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .child(close("×"))
+                .child(
+                    div()
+                        .w(px(178.))
+                        .max_w_full()
+                        .child(Input::new(&panel.needle).aria_label("Find").cleanable(true)),
+                )
+                .child(
+                    button("‹", false, colors)
+                        .aria_label("Find previous")
+                        .on_click(cx.listener(|pad, _, w, cx| pad.search_extra(Some(true), w, cx))),
+                )
+                .child(
+                    button("›", false, colors).aria_label("Find next").on_click(
+                        cx.listener(|pad, _, w, cx| pad.search_extra(Some(false), w, cx)),
+                    ),
+                )
+                .child(option(
+                    "Highlight all",
+                    *all,
+                    false,
+                    colors,
+                    |panel| {
+                        if let Some(Extra::Incremental { all, .. }) = &mut panel.extra {
+                            *all = !*all;
+                        }
+                    },
+                    cx,
+                ))
+                .child(option(
+                    "Match case",
+                    panel.case,
+                    false,
+                    colors,
+                    |panel| panel.case = !panel.case,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .id("incremental-search-status")
+                        .max_w_full()
+                        .truncate()
+                        .text_color(rgb(colors.muted))
+                        .child(panel.message.clone()),
+                )
+                .into_any_element(),
+            Extra::Characters { set, .. } => {
+                let mut modes = div().flex().flex_col();
+                for (label, mode) in [
+                    ("ASCII (0–127)", CharacterSet::Ascii),
+                    ("Non-ASCII (128 and higher)", CharacterSet::NonAscii),
+                    ("Custom decimal range", CharacterSet::Custom),
+                ] {
+                    modes = modes.child(option(
+                        label,
+                        *set == mode,
+                        true,
+                        colors,
+                        move |panel| {
+                            if let Some(extra) = &mut panel.extra {
+                                extra.set_character_kind(mode);
+                            }
+                        },
+                        cx,
+                    ));
+                }
+                frame
+                    .flex()
+                    .flex_col()
+                    .p_3()
+                    .gap_2()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(panel.tab.title()),
+                    )
+                    .child(modes)
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&panel.needle).aria_label("First code point"),
+                                ),
+                            )
+                            .child(div().flex_1().child(
+                                Input::new(&panel.replacement).aria_label("Last code point"),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_4()
+                            .child(option(
+                                "Down",
+                                !panel.backward,
+                                true,
+                                colors,
+                                |panel| panel.backward = false,
+                                cx,
+                            ))
+                            .child(option(
+                                "Up",
+                                panel.backward,
+                                true,
+                                colors,
+                                |panel| panel.backward = true,
+                                cx,
+                            ))
+                            .child(option(
+                                "Wrap around",
+                                panel.wrap,
+                                false,
+                                colors,
+                                |panel| panel.wrap = !panel.wrap,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("character-search-status")
+                            .flex_1()
+                            .text_color(rgb(colors.muted))
+                            .child(panel.message.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(close("Close"))
+                            .child(button("Find", true, colors).on_click(
+                                cx.listener(|pad, _, w, cx| pad.search_extra(Some(false), w, cx)),
+                            )),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+
     pub(in crate::editor) fn find_contains(&self, pos: Point<Pixels>, w: &Window) -> bool {
         self.find
             .as_ref()
@@ -163,6 +366,10 @@ impl Pad {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let panel = self.find.as_ref().filter(|s| !s.collapsed)?;
+        let bounds = panel.bounds(w);
+        if let Some(extra) = &panel.extra {
+            return Some(self.extra_panel(panel, extra, bounds, colors, cx));
+        }
         let Colors {
             bg,
             ink,
@@ -170,7 +377,6 @@ impl Pad {
             muted,
             soft,
         } = colors;
-        let bounds = panel.bounds(w);
         let narrow = bounds.size.width < px(560.);
         let paged = self.tabs[self.active]
             .file
@@ -388,14 +594,23 @@ impl Pad {
             .min_h(px(if disk { 44. } else { 92. }))
             .pl_1();
         if tab == Mark {
-            options = options.child(option(
-                "Purge for each search",
-                panel.purge,
-                false,
-                colors,
-                |s| s.purge = !s.purge,
-                cx,
-            ));
+            options = options
+                .child(option(
+                    "Purge for each search",
+                    panel.purge,
+                    false,
+                    colors,
+                    |s| s.purge = !s.purge,
+                    cx,
+                ))
+                .child(option(
+                    "Bookmark line",
+                    panel.bookmark_lines,
+                    false,
+                    colors,
+                    |s| s.bookmark_lines = !s.bookmark_lines,
+                    cx,
+                ));
         }
         if can_step {
             options = options.child(option(
@@ -648,22 +863,15 @@ impl Pad {
                 }
                 Mark if !paged => {
                     right = right
-                        .child(run("Bookmark All", true, SearchAction::Bookmark))
+                        .child(run("Mark All", true, SearchAction::Mark))
                         .child(
-                            button("Clear Bookmarks", false, colors).on_click(cx.listener(
-                                |p, _, w, cx| {
-                                    if let Some(s) = &mut p.find {
-                                        s.reset();
-                                    }
-                                    w.dispatch_action(Box::new(ClearMarks), cx);
-                                },
-                            )),
+                            button("Clear All Marks", false, colors)
+                                .on_click(cx.listener(|p, _, _, cx| p.clear_find_marks(cx))),
                         )
-                        .child(button("Copy Bookmarked Lines", false, colors).on_click(
-                            cx.listener(|p, _, w, cx| {
-                                p.marked_lines(bookmarks::Operation::Copy, w, cx)
-                            }),
-                        ));
+                        .child(
+                            button("Copy Marked Text", false, colors)
+                                .on_click(cx.listener(|p, _, _, cx| p.copy_find_marks(cx))),
+                        );
                 }
                 _ => {
                     right = right.child(
@@ -732,7 +940,8 @@ impl Pad {
             Projects => {
                 "Add files or folders on the left. Check the panels to include on the right."
             }
-            Mark => "Add matching lines to this tab’s bookmarks.",
+            Mark => "Highlight matching text in the active document.",
+            Incremental | TabKind::CharacterRange => unreachable!(),
         };
         let message = if panel.message.is_empty() {
             hint.to_owned()

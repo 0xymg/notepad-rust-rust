@@ -56,6 +56,7 @@ pub struct Preferences {
     pub numbers: bool,
     pub whitespace: bool,
     pub toolbar: bool,
+    pub backup_on_save: bool,
     pub large_icons: bool,
     pub status_bar: bool,
     pub hide_single: bool,
@@ -80,6 +81,7 @@ pub struct Preferences {
     pub find_word: bool,
     pub find_directory: bool,
     pub find_stay_open: bool,
+    pub result_limit: usize,
     pub find_mono: bool,
     pub completion_keywords: bool,
     pub completion_words: bool,
@@ -96,6 +98,7 @@ impl Default for Preferences {
             numbers: true,
             whitespace: false,
             toolbar: true,
+            backup_on_save: false,
             large_icons: false,
             status_bar: true,
             hide_single: false,
@@ -120,6 +123,7 @@ impl Default for Preferences {
             find_word: false,
             find_directory: false,
             find_stay_open: false,
+            result_limit: 500,
             find_mono: false,
             completion_keywords: true,
             completion_words: true,
@@ -141,6 +145,7 @@ impl Preferences {
     fn validate(self) -> io::Result<Self> {
         if (!self.completion_keywords && !self.completion_words)
             || self.recent_limit > 30
+            || !matches!(self.result_limit, 100 | 500 | 1000 | 5000)
             || !(1..=9).contains(&self.completion_min)
             || !(Self::MIN..=Self::MAX).contains(&self.size)
             || !matches!(self.indent, 2 | 4 | 8)

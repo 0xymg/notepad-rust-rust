@@ -145,7 +145,7 @@ impl Pad {
             let _ = pad.update(cx, |p, cx| {
                 if stroke.key == "escape" {
                     p.shortcuts.cancel();
-                } else if !Mapper::allowed(stroke, cx) {
+                } else if !Mapper::allowed(stroke, cx) || p.macro_shortcut_in_use(stroke, cx) {
                     p.shortcuts.message =
                         "Use an unused Command or Control combination, or Escape".into();
                 } else {
@@ -310,7 +310,12 @@ mod tests {
                 "{name}"
             );
         }
-        assert!(super::file_menu(false).items.iter().any(|item| matches!(item,super::MenuItem::Action{action,..} if action.as_any().is::<super::NewWindow>())));
+        let edit_large = |paged| {
+            super::file_menu(true, paged).items.iter().any(|item| matches!(item,super::MenuItem::Action{action,..} if action.as_any().is::<super::EditLargeFile>()))
+        };
+        assert!(edit_large(true));
+        assert!(!edit_large(false));
+        assert!(super::file_menu(false, false).items.iter().any(|item| matches!(item,super::MenuItem::Action{action,..} if action.as_any().is::<super::NewWindow>())));
     }
 
     #[test]

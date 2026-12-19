@@ -107,3 +107,29 @@ int nrr_print_pdf(const uint8_t *bytes, size_t count, const char *title) {
     [job runOperationModalForWindow:window delegate:nil didRunSelector:NULL contextInfo:NULL];
     return 1;
 }
+
+// Coordinate with file presenters, then recheck the original inode at the
+// point of use. No permanent-delete fallback if the volume lacks a Trash.
+#include <sys/stat.h>
+int nrr_trash_file(const char *path, uint64_t device, uint64_t inode, int64_t seconds, int64_t nanos) {
+    @autoreleasepool {
+        NSFileManager *manager = NSFileManager.defaultManager;
+        NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        __block int result = 0;
+        NSError *error = nil;
+        [coordinator coordinateWritingItemAtURL:url options:NSFileCoordinatorWritingForDeleting
+                                         error:&error byAccessor:^(NSURL *item) {
+            struct stat st;
+            if (strcmp(path, item.fileSystemRepresentation) != 0 ||
+                lstat(item.fileSystemRepresentation, &st) != 0 || !S_ISREG(st.st_mode) ||
+                st.st_nlink != 1 || (uint64_t)st.st_dev != device || st.st_ino != inode ||
+                st.st_ctimespec.tv_sec != seconds || st.st_ctimespec.tv_nsec != nanos) {
+                result = -1;
+                return;
+            }
+            result = [manager trashItemAtURL:item resultingItemURL:NULL error:NULL] ? 1 : 0;
+        }];
+        return result;
+    }
+}

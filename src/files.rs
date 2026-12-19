@@ -1,58 +1,83 @@
 use super::*;
 use crate::encoding::Encoding;
-use std::io::{Read, Write};
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::io::Write;
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use tempfile::NamedTempFile;
 
 pub const PAGE: usize = 65536;
 pub(crate) const LONG_LINE: usize = 256 * 1024;
 pub const LIMIT: u64 = 100 * 1024 * 1024;
 
-pub fn decode(bytes: &[u8], hint: &str) -> Result<(String, String)> {
-    let (name, b) = if let Some(b) = bytes.strip_prefix(&[239, 187, 191]) {
-        ("UTF-8 BOM", b)
-    } else if let Some(b) = bytes.strip_prefix(&[255, 254]) {
-        ("UTF-16 LE", b)
-    } else if let Some(b) = bytes.strip_prefix(&[254, 255]) {
-        ("UTF-16 BE", b)
+fn detect<'a>(bytes: &[u8], hint: &'a str) -> (&'a str, usize) {
+    if bytes.starts_with(b"\xef\xbb\xbf") {
+        ("UTF-8 BOM", 3)
+    } else if bytes.starts_with(b"\xff\xfe") {
+        ("UTF-16 LE", 2)
+    } else if bytes.starts_with(b"\xfe\xff") {
+        ("UTF-16 BE", 2)
     } else if hint.is_empty() {
-        ("UTF-8", bytes)
+        ("UTF-8", 0)
     } else {
-        (hint, bytes)
-    };
-    let text = match name {
-        "UTF-8" | "UTF-8 BOM" => std::str::from_utf8(b)
+        (hint, 0)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Utf16 {
+    Le,
+    Be,
+}
+
+impl Utf16 {
+    pub(crate) fn for_encoding(name: &str) -> Option<Self> {
+        match name {
+            "UTF-16 LE" => Some(Self::Le),
+            "UTF-16 BE" => Some(Self::Be),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn unit(self, bytes: &[u8]) -> u16 {
+        let pair = [bytes[0], bytes[1]];
+        match self {
+            Self::Le => u16::from_le_bytes(pair),
+            Self::Be => u16::from_be_bytes(pair),
+        }
+    }
+}
+
+pub fn decode(bytes: &[u8], hint: &str) -> Result<(String, String)> {
+    let (name, bom) = detect(bytes, hint);
+    Ok((decode_body(&bytes[bom..], name)?, name.into()))
+}
+
+fn decode_body(bytes: &[u8], name: &str) -> Result<String> {
+    let text = if let Some(codec) = Utf16::for_encoding(name) {
+        if !bytes.len().is_multiple_of(2) {
+            return Err("Odd UTF-16 length".into());
+        }
+        let mut text = String::with_capacity(bytes.len() / 2 * 3);
+        for ch in char::decode_utf16(bytes.chunks_exact(2).map(|p| codec.unit(p))) {
+            text.push(ch?);
+        }
+        text
+    } else if matches!(name, "UTF-8" | "UTF-8 BOM") {
+        std::str::from_utf8(bytes)
             .map_err(|_| "Unknown encoding")?
-            .to_owned(),
-        "UTF-16 LE" | "UTF-16 BE" => {
-            if !b.len().is_multiple_of(2) {
-                return Err("Odd UTF-16 length".into());
-            }
-            let units = b
-                .chunks_exact(2)
-                .map(|p| {
-                    if name.ends_with("LE") {
-                        u16::from_le_bytes([p[0], p[1]])
-                    } else {
-                        u16::from_be_bytes([p[0], p[1]])
-                    }
-                })
-                .collect::<Vec<_>>();
-            String::from_utf16(&units)?
-        }
-        _ => {
-            let codec = Encoding::legacy_codec(name).ok_or("Unsupported encoding")?;
-            codec
-                .decode_without_bom_handling_and_without_replacement(b)
-                .ok_or("Malformed legacy text")?
-                .into_owned()
-        }
+            .to_owned()
+    } else {
+        let codec = Encoding::legacy_codec(name).ok_or("Unsupported encoding")?;
+        codec
+            .decode_without_bom_handling_and_without_replacement(bytes)
+            .ok_or("Malformed legacy text")?
+            .into_owned()
     };
     if text.contains('\0') {
         return Err("Binary data or embedded NUL".into());
     }
-    Ok((text, name.to_string()))
+    Ok(text)
 }
+
 pub fn encode(s: &str, name: &str) -> Result<Vec<u8>> {
     if s.contains('\0') {
         return Err("Embedded NUL".into());
@@ -155,76 +180,210 @@ pub fn save(p: &Path, expected: &str, bytes: &[u8]) -> Result<Value> {
     stat(p)
 }
 
-pub fn load(p: &Path, hint: &str, offset: Option<u64>) -> Result<Value> {
-    let mut info = stat(p)?;
-    if !fs::metadata(p)?.is_file() {
+pub(crate) const EDITABLE_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const EDITABLE_TEXT: usize = EDITABLE_BYTES as usize / 2 * 3;
+
+pub(crate) enum OpenMode {
+    Auto(u64),
+    Page(u64),
+    EditLarge,
+}
+
+pub(crate) struct Loaded {
+    pub stamp: String,
+    pub size: u64,
+    pub identity: String,
+    pub protected: bool,
+    pub encoding: String,
+    pub bom: usize,
+    pub text: String,
+    // Requested page boundaries in physical file bytes, excluding the BOM.
+    pub range: Option<std::ops::Range<u64>>,
+}
+
+pub(crate) fn open_regular(path: &Path) -> Result<fs::File> {
+    let file = fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
         return Err("Regular files only".into());
     }
-    let mut f = fs::File::open(p)?;
-    let len = f.metadata()?.len();
-    if !f.metadata()?.is_file() {
-        return Err("Regular files only".into());
+    Ok(file)
+}
+
+pub(crate) fn verify_open(file: &fs::File, path: &Path, stamp: &str, message: &str) -> Result<()> {
+    if version(&file.metadata()?) != stamp || version(&fs::metadata(path)?) != stamp {
+        return Err(message.to_owned().into());
     }
-    let mut data = Vec::new();
-    let mut viewer = offset.is_some() || len >= LIMIT;
-    let mut run = 0;
-    while !viewer {
-        let mut buf = [0; PAGE];
-        let n = f.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        for &b in &buf[..n] {
-            if b == 10 || b == 13 {
-                run = 0
-            } else {
-                run += 1
-            }
-            if run >= LONG_LINE {
-                viewer = true;
-                break;
-            }
-        }
-        if data.len() + n > LIMIT as usize {
-            viewer = true;
-        }
-        data.extend_from_slice(&buf[..n]);
+    Ok(())
+}
+
+fn page_text(
+    file: &fs::File,
+    len: u64,
+    at: u64,
+    name: &str,
+    bom: usize,
+) -> Result<(String, std::ops::Range<u64>)> {
+    let utf16 = Utf16::for_encoding(name);
+    if utf16.is_none() && !matches!(name, "UTF-8" | "UTF-8 BOM") {
+        return Err("Paged view requires UTF-8 or UTF-16".into());
     }
-    let (text, codec) = if viewer {
-        let at = offset.unwrap_or(0).min(len.saturating_sub(1));
-        let base = at.saturating_sub(4);
-        let mut buf = vec![0; ((len - base).min(PAGE as u64 + 12)) as usize];
-        f.read_exact_at(&mut buf, base)?;
-        let boundary = |mut i: usize| {
-            while i < buf.len()
-                && (buf[i] & 192 == 128 || (buf[i] == 10 && i > 0 && buf[i - 1] == 13))
-            {
+    if utf16.is_some() && !len.is_multiple_of(2) {
+        return Err("Odd UTF-16 length".into());
+    }
+    let at = at.min(len);
+    let base = at.saturating_sub(4) & !1;
+    let mut buffer = vec![0; ((len - base).min(PAGE as u64 + 12)) as usize];
+    file.read_exact_at(&mut buffer, base)?;
+    let boundary = |pos: u64| {
+        let mut i = (pos.max(bom as u64) - base) as usize;
+        if let Some(codec) = utf16 {
+            i += i % 2;
+            if i > 0 && i < buffer.len() {
+                let prev = codec.unit(&buffer[i - 2..]);
+                let next = codec.unit(&buffer[i..]);
+                if ((0xd800..=0xdbff).contains(&prev) && (0xdc00..=0xdfff).contains(&next))
+                    || (prev == 13 && next == 10)
+                {
+                    i += 2;
+                }
+            }
+        } else {
+            let end = (i + 3).min(buffer.len());
+            while i < end && buffer[i] & 0xc0 == 0x80 {
                 i += 1;
             }
-            i
-        };
-        let start = boundary((at - base) as usize);
-        // Align both ends to the same grid so reverse navigation is lossless.
-        let end = boundary(((at - base) as usize + PAGE).min(buf.len()));
-        info["offset"] = json!(base + start as u64);
-        info["next"] = json!(base + end as u64);
-        if base + start as u64 == 0 {
-            decode(&buf[start..end], hint)?
-        } else {
-            // A BOM-like sequence inside a file is content.
-            let text = std::str::from_utf8(&buf[start..end])?;
-            if text.contains('\0') {
-                return Err("Binary data or embedded NUL".into());
+            if buffer.get(i) == Some(&b'\n') && i > 0 && buffer[i - 1] == b'\r' {
+                i += 1;
             }
-            (text.to_owned(), "UTF-8".into())
         }
-    } else {
-        decode(&data, hint)?
+        i
     };
-    if info["stamp"] != version(&f.metadata()?) || info["stamp"] != stat(p)?["stamp"] {
-        return Err("Changed while reading".into());
+    let start = boundary(at);
+    let end = boundary(at.saturating_add(PAGE as u64).min(len));
+    let text = decode_body(&buffer[start..end], name)?;
+    Ok((text, base + start as u64..base + end as u64))
+}
+
+pub(crate) fn load_text(
+    path: &Path,
+    hint: &str,
+    mode: OpenMode,
+    expected: Option<&str>,
+) -> Result<Loaded> {
+    let file = open_regular(path)?;
+    let meta = file.metadata()?;
+    let size = meta.len();
+    let stamp = version(&meta);
+    if expected.is_some_and(|expected| expected != stamp) {
+        return Err("File changed on disk. Reload before continuing.".into());
     }
-    info["text"] = json!(text);
-    info["encoding"] = json!(codec);
+    let protected = !safe(&meta) || fs::symlink_metadata(path)?.is_symlink();
+    let mut prefix = [0; 3];
+    let prefix = &mut prefix[..size.min(3) as usize];
+    file.read_exact_at(prefix, 0)?;
+    let (name, bom) = detect(prefix, hint);
+    let mut range = None;
+    let mut read_page = |at| {
+        let (text, bytes) = page_text(&file, size, at, name, bom)?;
+        range = Some(bytes);
+        Ok::<_, Box<dyn std::error::Error>>(text)
+    };
+    let text = match mode {
+        OpenMode::Page(at) => read_page(at)?,
+        OpenMode::Auto(threshold) if size >= threshold => read_page(0)?,
+        OpenMode::EditLarge => {
+            if size > EDITABLE_BYTES {
+                return Err("Editable mode is limited to 32 MiB on disk".into());
+            }
+            if protected {
+                return Err("Protected or linked file".into());
+            }
+            if Utf16::for_encoding(name).is_none() && !matches!(name, "UTF-8" | "UTF-8 BOM") {
+                return Err("Large-file editing requires UTF-8 or UTF-16".into());
+            }
+            let mut data = vec![0; size as usize];
+            file.read_exact_at(&mut data, 0)?;
+            decode_body(&data[bom..], name)?
+        }
+        OpenMode::Auto(_) => {
+            let mut data = Vec::new();
+            let mut run = 0;
+            let mut buf = [0; PAGE];
+            let mut left = size;
+            let utf16 = Utf16::for_encoding(name);
+            while left != 0 && run < LONG_LINE {
+                let n = left.min(PAGE as u64) as usize;
+                file.read_exact_at(&mut buf[..n], size - left)?;
+                left -= n as u64;
+                let reached = if let Some(codec) = utf16 {
+                    buf[..n].chunks_exact(2).any(|p| {
+                        run = if matches!(codec.unit(p), 10 | 13) {
+                            0
+                        } else {
+                            run + 2
+                        };
+                        run >= LONG_LINE
+                    })
+                } else {
+                    buf[..n].iter().any(|b| {
+                        run = if matches!(b, b'\r' | b'\n') {
+                            0
+                        } else {
+                            run + 1
+                        };
+                        run >= LONG_LINE
+                    })
+                };
+                if reached {
+                    break;
+                }
+                data.extend_from_slice(&buf[..n]);
+            }
+            if run >= LONG_LINE {
+                read_page(0)?
+            } else {
+                decode_body(&data[bom..], name)?
+            }
+        }
+    };
+    verify_open(&file, path, &stamp, "Changed while reading")?;
+    Ok(Loaded {
+        stamp,
+        size,
+        identity: format!("{}:{}", meta.dev(), meta.ino()),
+        protected,
+        encoding: name.into(),
+        bom,
+        text,
+        range,
+    })
+}
+
+pub fn load(path: &Path, hint: &str, offset: Option<u64>) -> Result<Value> {
+    let file = load_text(
+        path,
+        hint,
+        offset.map_or(OpenMode::Auto(LIMIT), OpenMode::Page),
+        None,
+    )?;
+    let mut info = json!({
+        "stamp": file.stamp,
+        "size": file.size,
+        "identity": file.identity,
+        "protected": file.protected,
+        "encoding": file.encoding,
+        "text": file.text,
+    });
+    if let Some(range) = file.range {
+        info["offset"] = json!(if offset.unwrap_or_default() == 0 {
+            0
+        } else {
+            range.start
+        });
+        info["next"] = json!(range.end);
+    }
     Ok(info)
 }

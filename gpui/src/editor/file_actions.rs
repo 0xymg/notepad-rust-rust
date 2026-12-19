@@ -135,6 +135,11 @@ impl Pad {
     pub(super) fn rename_file(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let peer_busy = self.peer_busy(cx);
         let tab = &mut self.tabs[self.active];
+        if tab.read_only {
+            self.status = "Unlock this tab before renaming".into();
+            cx.notify();
+            return;
+        }
         if tab.monitor.is_some() {
             self.status = "Stop monitoring before renaming".into();
             cx.notify();
@@ -334,11 +339,205 @@ impl Pad {
     }
 }
 
+impl Pad {
+    pub(super) fn show_backups(&mut self, cx: &mut Context<Self>) {
+        match self.recovery.store.as_ref().map(|s| s.backup_folder()) {
+            Some(Ok(path)) => cx.reveal_path(&path),
+            Some(Err(e)) => self.status = format!("Could not open backups · {e}"),
+            None => self.status = "Backup folder unavailable".into(),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_read_only(&mut self, cx: &mut Context<Self>) {
+        let t = &self.tabs[self.active];
+        if t.saving
+            || t.reading
+            || t.monitor.is_some()
+            || t.file.as_ref().and_then(Source::page).is_some()
+        {
+            self.status = "Use an editable tab after file operations finish".into();
+        } else {
+            self.stop_recording();
+            let t = &mut self.tabs[self.active];
+            t.read_only = !t.read_only;
+            t.editor
+                .update(cx, |state, cx| state.set_readonly(t.read_only, cx));
+            self.status = if t.read_only {
+                "Read only · editing locked"
+            } else {
+                "Editing enabled"
+            }
+            .into();
+            self.schedule(cx);
+            self.frame.dirty = true;
+        }
+        cx.notify();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn trash_file(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let tab = &self.tabs[self.active];
+        if tab.read_only
+            || tab.dirty()
+            || tab.monitor.is_some()
+            || self.loading()
+            || self.busy()
+            || self.peer_busy(cx)
+            || self.panes.comparing()
+        {
+            self.status = "Save edits, unlock the tab and finish file operations first".into();
+            cx.notify();
+            return;
+        }
+        let Some(file) = tab.file.clone() else {
+            self.status = "This tab has no file on disk".into();
+            cx.notify();
+            return;
+        };
+        let path = file.path().to_owned();
+        let editor = tab.editor.clone();
+        let revision = tab.revision;
+        let answer = w.prompt(
+            PromptLevel::Warning,
+            "Move this file to the Trash?",
+            Some(&path.display().to_string()),
+            &["Cancel", "Move to Trash"],
+            cx,
+        );
+        cx.spawn_in(w, async move |view, cx| {
+            if !matches!(answer.await, Ok(1)) {
+                return;
+            }
+            let ready = view.update_in(cx, |p, _, cx| {
+                let t = p.tabs.get(p.active);
+                if p.busy()
+                    || p.peer_busy(cx)
+                    || p.loading()
+                    || p.panes.comparing()
+                    || t.is_none_or(|t| {
+                        t.editor != editor
+                            || t.revision != revision
+                            || t.dirty()
+                            || t.read_only
+                            || t.monitor.is_some()
+                            || t.file
+                                .as_ref()
+                                .is_none_or(|f| f.path() != path || f.stamp() != file.stamp())
+                    })
+                {
+                    p.status = "Move cancelled because the document changed".into();
+                    cx.notify();
+                    return false;
+                }
+                p.stop_recording();
+                p.writing_files = true;
+                p.open_request += 1;
+                p.tabs[p.active].saving = true;
+                p.tabs[p.active].read_only = true;
+                editor.update(cx, |state, cx| state.set_readonly(true, cx));
+                cx.notify();
+                true
+            });
+            if !matches!(ready, Ok(true)) {
+                return;
+            }
+            let result = cx
+                .background_spawn(async move { move_to_trash(&file) })
+                .await;
+            let _ = view.update_in(cx, |p, w, cx| {
+                p.writing_files = false;
+                let Some(i) = p.tabs.iter().position(|t| t.editor == editor) else {
+                    return;
+                };
+                let tab = &mut p.tabs[i];
+                tab.saving = false;
+                tab.read_only = false;
+                let readonly = tab.file.as_ref().and_then(Source::page).is_some();
+                editor.update(cx, |state, cx| state.set_readonly(readonly, cx));
+                if let Err(message) = result {
+                    p.status = message;
+                } else {
+                    if tab.revision == revision && !tab.dirty() {
+                        p.remove(i, w, cx);
+                        p.status = "Moved to Trash".into();
+                    } else {
+                        tab.file = None;
+                        p.status = "Moved to Trash · new edits kept in this tab".into();
+                    }
+                    p.workspace.recent.retain(|entry| entry.path != path);
+                    p.workspace.closed.retain(|entry| entry.path != path);
+                    p.write_later(true, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn move_to_trash(file: &Source) -> Result<(), String> {
+    use std::{
+        ffi::{CString, c_char},
+        os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    };
+    unsafe extern "C" {
+        fn nrr_trash_file(
+            path: *const c_char,
+            device: u64,
+            inode: u64,
+            seconds: i64,
+            nanos: i64,
+        ) -> i32;
+    }
+    let meta = file.path().symlink_metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file()
+        || meta.nlink() != 1
+        || meta.permissions().readonly()
+        || file.changed().map_err(|e| e.to_string())?
+    {
+        return Err("File changed or protected. Nothing moved.".into());
+    }
+    let path = CString::new(file.path().as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    // SAFETY: path lives for the full coordinated call and is never retained.
+    match unsafe {
+        nrr_trash_file(
+            path.as_ptr(),
+            meta.dev(),
+            meta.ino(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+        )
+    } {
+        1 => Ok(()),
+        -1 => Err("File changed. Nothing moved.".into()),
+        _ => Err("macOS could not move this file to the Trash.".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::SaveMode;
     #[cfg(target_os = "macos")]
     use super::native;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn trash_rejects_stale_or_linked_files() {
+        let dir = std::env::temp_dir().join(format!("nrr-trash-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let original = dir.join("sample.txt");
+        std::fs::write(&original, b"saved").unwrap();
+        let (source, _) = super::Source::open(&original).unwrap();
+        std::fs::write(&original, b"changed").unwrap();
+        assert!(super::move_to_trash(&source).is_err());
+        let alias = dir.join("alias.txt");
+        std::fs::hard_link(&original, &alias).unwrap();
+        let (source, _) = super::Source::open(&original).unwrap();
+        assert!(super::move_to_trash(&source).is_err());
+        assert_eq!(std::fs::read(&original).unwrap(), b"changed");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn save_copy_writes_current_text_without_rebinding_the_original() {
         use super::{SaveResult, Source};

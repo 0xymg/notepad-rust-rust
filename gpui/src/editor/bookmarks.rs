@@ -130,7 +130,7 @@ impl Pad {
         let tab = &self.tabs[self.active];
         let state = tab.editor.read(cx);
         if tab.file.as_ref().and_then(Source::page).is_some()
-            || (op != Copy && state.selections().len() != 1)
+            || (op != Copy && (tab.read_only || state.selections().len() != 1))
         {
             self.status = "Use one selection in an editable document".into();
             cx.notify();
@@ -160,7 +160,7 @@ impl Pad {
                     || t.revision != revision
                     || pad.panes.comparing()
                     || t.file.as_ref().and_then(Source::page).is_some()
-                    || (op != Copy && editor.read(cx).selections().len() != 1)
+                    || (op != Copy && (t.read_only || editor.read(cx).selections().len() != 1))
                     || t.marked_rows(cx) != rows
                 {
                     pad.status = "Document or bookmarks changed. Try again.".into();

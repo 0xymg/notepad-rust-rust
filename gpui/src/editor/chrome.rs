@@ -337,14 +337,30 @@ impl Pad {
         let stats = if let Some(page) = tab.file.as_ref().and_then(Source::page) {
             format!(
                 "Byte {} / {}",
-                page.start + state.cursor() as u64,
+                page.start
+                    + if matches!(tab.encoding(), "UTF-16 LE" | "UTF-16 BE") {
+                        text.byte_to_utf16_idx(state.cursor()) as u64 * 2
+                    } else {
+                        state.cursor() as u64
+                    },
                 page.size
             )
         } else {
             format!("Length {}    Lines {}", text.len_chars(), text.lines_len())
         };
         let selected = state.selected_range();
-        let mut cursor = format!("Ln {}   Col {}", pos.line + 1, pos.character + 1);
+        let mut cursor = if paged {
+            match self.page_status.first {
+                Some(first) => format!(
+                    "Ln {}   Page Col {}",
+                    first + u64::from(pos.line),
+                    pos.character + 1
+                ),
+                None => format!("Page Ln {}   Col {}", pos.line + 1, pos.character + 1),
+            }
+        } else {
+            format!("Ln {}   Col {}", pos.line + 1, pos.character + 1)
+        };
         if !selected.is_empty() {
             let count = text.byte_to_char_idx(selected.end) - text.byte_to_char_idx(selected.start);
             cursor.push_str(&format!("   Sel {count}"));
@@ -398,6 +414,14 @@ impl Pad {
                     })
                     .child(message.to_owned()),
             )
+            .when(tab.read_only, |bar| {
+                bar.child(
+                    item("Read only")
+                        .child("Read only")
+                        .tooltip(|w, cx| Tooltip::new("Allow editing this document").build(w, cx))
+                        .on_click(cx.listener(|p, _, _, cx| p.toggle_read_only(cx))),
+                )
+            })
             .when(!self.panes.comparing(), |bar| {
                 bar.when(width >= px(780.), |s| s.child(cell().child(stats)))
                     .child(

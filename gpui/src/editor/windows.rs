@@ -324,8 +324,9 @@ impl Pad {
             .filter_map(|row| {
                 let t = &self.tabs[row.index];
                 let id = t.editor.entity_id();
-                (manager.selected.contains(&id) && (close || t.dirty() || t.file.is_none()))
-                    .then_some((id, t.revision))
+                (manager.selected.contains(&id)
+                    && (close || (!t.read_only && (t.dirty() || t.file.is_none()))))
+                .then_some((id, t.revision))
             })
             .collect();
         self.close_tools(w, cx);
@@ -381,7 +382,7 @@ impl Pad {
                 t.editor.entity_id(),
                 t.revision,
                 t.dirty(),
-                t.file.as_ref().and_then(Source::page).is_some(),
+                t.read_only || t.file.as_ref().and_then(Source::page).is_some(),
             )
         }));
         if batch.pending.is_empty() {

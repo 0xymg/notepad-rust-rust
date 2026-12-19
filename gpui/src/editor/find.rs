@@ -8,9 +8,15 @@ use std::sync::{
 };
 
 mod dialog;
+mod extras;
 mod replace;
 mod results;
+mod styles;
+pub(super) use extras::{CharacterRange, IncrementalSearch};
 pub(super) use results::Results;
+pub(super) use styles::{
+    ClearStyle, CopyStyle, Highlights, JumpToStyle, StyleAll, StyleOne, search_mark_menus,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TabKind {
@@ -19,9 +25,11 @@ pub(super) enum TabKind {
     Files,
     Projects,
     Mark,
+    Incremental,
+    CharacterRange,
 }
 
-const LIMIT: usize = 500;
+use rspad::recovery::macros::{SearchOperation, SearchStep};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
     Document,
@@ -50,6 +58,7 @@ pub(super) struct Panel {
     transparency: bool,
     always: bool,
     purge: bool,
+    bookmark_lines: bool,
     recursive: bool,
     filters: Entity<InputState>,
     backward: bool,
@@ -68,6 +77,7 @@ pub(super) struct Panel {
     folder: Entity<InputState>,
     hidden: bool,
     projects: [bool; 3],
+    extra: Option<extras::Extra>,
     job: Option<Arc<AtomicBool>>,
     message: String,
     _subscriptions: Vec<Subscription>,
@@ -109,7 +119,7 @@ enum SearchAction {
     ReplaceDisk,
     Find,
     Replace,
-    Bookmark,
+    Mark,
 }
 
 enum Output {
@@ -117,19 +127,25 @@ enum Output {
     Disk(ReplacementPlan),
     Tabs(Vec<replace::Edit>, usize),
     Step(EntityId, u64, Range<usize>, Option<Range<usize>>),
-    Bookmarks(EntityId, u64, Range<usize>, Vec<usize>),
+    Marks(
+        EntityId,
+        u64,
+        Range<usize>,
+        Vec<Range<usize>>,
+        Option<Vec<usize>>,
+    ),
     Results(Vec<Row>, bool, String),
     Edit(EntityId, u64, Range<usize>, String, usize),
 }
 
-fn search_seed(
+fn seed_range(
     text: &input::Rope,
     selection: Range<usize>,
     cursor: usize,
     fill: bool,
     word: bool,
-) -> String {
-    let range = if !selection.is_empty() && fill {
+) -> Option<Range<usize>> {
+    if !selection.is_empty() && fill {
         Some(selection)
     } else if selection.is_empty() && word {
         // Bound the walk even for a single token in a multi-megabyte line.
@@ -150,8 +166,18 @@ fn search_seed(
         Some(cursor - left..cursor + right)
     } else {
         None
-    };
-    let Some(range) = range.filter(|r| r.len() <= 1024) else {
+    }
+    .filter(|r| r.len() <= 1024 && !r.is_empty())
+}
+
+fn search_seed(
+    text: &input::Rope,
+    selection: Range<usize>,
+    cursor: usize,
+    fill: bool,
+    word: bool,
+) -> String {
+    let Some(range) = seed_range(text, selection, cursor, fill, word) else {
         return String::new();
     };
     let seed = text.slice(range).to_string();
@@ -164,6 +190,16 @@ fn search_seed(
 
 impl Pad {
     pub(super) fn show_find(&mut self, tab: TabKind, w: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        if self
+            .find
+            .as_ref()
+            .is_some_and(|panel| panel.tab != tab && (panel.extra.is_some() || tab.is_extra()))
+        {
+            self.close_search(cx);
+        }
         self.pause_monitor(cx);
         self.dismiss_tools();
         self.library.close();
@@ -178,11 +214,22 @@ impl Pad {
                 prefs.find_word,
             );
             let needle = cx.new(|cx| {
-                InputState::new(w, cx)
-                    .placeholder("Find")
-                    .default_value(seed)
+                InputState::new(w, cx).placeholder("Find").default_value(
+                    if tab == TabKind::CharacterRange {
+                        "0".into()
+                    } else {
+                        seed
+                    },
+                )
             });
-            let replacement = cx.new(|cx| InputState::new(w, cx).placeholder("Replace with"));
+            let replacement = cx.new(|cx| {
+                let state = InputState::new(w, cx).placeholder("Replace with");
+                if tab == TabKind::CharacterRange {
+                    state.default_value("127")
+                } else {
+                    state
+                }
+            });
             let filters = cx.new(|cx| InputState::new(w, cx).placeholder("*.*"));
             let folder = cx.new(|cx| InputState::new(w, cx).placeholder("Choose a folder"));
             let subscriptions = [&needle, &filters, &replacement, &folder]
@@ -193,6 +240,15 @@ impl Pad {
                         InputEvent::Change => {
                             if let Some(panel) = &mut pad.find {
                                 panel.reset();
+                                match panel.tab {
+                                    TabKind::Incremental => pad.search_extra(None, w, cx),
+                                    TabKind::CharacterRange => {
+                                        if let Some(extra) = &mut panel.extra {
+                                            extra.set_character_kind(extras::CharacterSet::Custom);
+                                        }
+                                    }
+                                    _ => {}
+                                }
                                 cx.notify();
                             }
                         }
@@ -205,6 +261,7 @@ impl Pad {
                 transparency: false,
                 always: false,
                 purge: false,
+                bookmark_lines: false,
                 recursive: true,
                 filters,
                 backward: false,
@@ -223,6 +280,7 @@ impl Pad {
                 folder,
                 hidden: false,
                 projects: std::array::from_fn(|i| !self.projects.slots[i].is_empty()),
+                extra: extras::Extra::new(tab, &self.tabs[self.active], cx),
                 job: None,
                 message: String::new(),
                 _subscriptions: subscriptions,
@@ -261,13 +319,16 @@ impl Pad {
 
     fn default_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = &self.find else { return };
+        if panel.tab.is_extra() {
+            return self.search_extra(Some(false), w, cx);
+        }
         let paged = self.tabs[self.active]
             .file
             .as_ref()
             .and_then(Source::page)
             .is_some();
         let action = match panel.tab {
-            TabKind::Mark => SearchAction::Bookmark,
+            TabKind::Mark => SearchAction::Mark,
             TabKind::Files | TabKind::Projects => SearchAction::Find,
             _ if panel.scope == Scope::Selection || (paged && panel.scope == Scope::Document) => {
                 SearchAction::Find
@@ -281,8 +342,10 @@ impl Pad {
         if self.find.as_ref().is_some_and(|s| s.collapsed) {
             self.results.visible = false;
         }
-        self.find = None;
-        self.tabs[self.active].editor.focus_handle(cx).focus(w, cx);
+        self.close_search(cx);
+        if let Some(tab) = self.tabs.get(self.active) {
+            tab.editor.focus_handle(cx).focus(w, cx);
+        }
         cx.notify();
     }
 
@@ -403,6 +466,7 @@ impl Pad {
             return;
         }
         let purge = panel.purge;
+        let bookmark_lines = panel.bookmark_lines;
         let replacement = panel.replacement.read(cx).value().to_string();
         let active = &self.tabs[self.active];
         let paged = active.file.as_ref().and_then(Source::page).is_some();
@@ -410,9 +474,13 @@ impl Pad {
         let selected = state.selected_range();
         let skip_empty =
             last_empty == Some((active.editor.entity_id(), active.revision, selected.start));
+        if matches!(action, SearchAction::Replace | SearchAction::ReplaceOne) && active.read_only {
+            panel.message = "The active document is read-only".into();
+            return;
+        }
         if matches!(
             action,
-            SearchAction::Replace | SearchAction::ReplaceOne | SearchAction::Bookmark
+            SearchAction::Replace | SearchAction::ReplaceOne | SearchAction::Mark
         ) && (paged
             || matches!(scope, Scope::Folder | Scope::Tabs)
             || state.selections().len() != 1)
@@ -435,7 +503,39 @@ impl Pad {
             return;
         }
         let original_marks =
-            (action == SearchAction::Bookmark).then(|| self.tabs[self.active].marked_rows(cx));
+            (action == SearchAction::Mark && bookmark_lines).then(|| active.marked_rows(cx));
+        let mark_generation = active.highlights.generation(styles::FIND_MARK);
+        let result_limit = self.settings.prefs.result_limit;
+        let record = if self.tape.recording()
+            && !paged
+            && matches!(scope, Scope::Document | Scope::Selection)
+        {
+            let operation = match action {
+                SearchAction::Step => Some(SearchOperation::FindNext),
+                SearchAction::ReplaceOne => Some(SearchOperation::ReplaceOne),
+                SearchAction::Replace => Some(SearchOperation::ReplaceAll),
+                _ => None,
+            };
+            operation.map(|operation| SearchStep {
+                operation,
+                needle: needle.clone(),
+                // A Find step must not save unrelated contents of the Replace field.
+                replacement: if operation == SearchOperation::FindNext {
+                    String::new()
+                } else {
+                    replacement.clone()
+                },
+                mode: mode.into(),
+                case,
+                word,
+                dot_all,
+                backward,
+                wrap,
+                in_selection: scope == Scope::Selection,
+            })
+        } else {
+            None
+        };
         let mut buffers = vec![];
         let mut skipped = 0;
         if scope != Scope::Folder {
@@ -459,7 +559,7 @@ impl Pad {
                     .and_then(Source::page)
                     .map(|p| (p.index, p.extended));
                 if action == SearchAction::ReplaceTabs
-                    && (page.is_some() || state.selections().len() != 1)
+                    && (page.is_some() || t.read_only || state.selections().len() != 1)
                 {
                     skipped += 1;
                     continue;
@@ -525,7 +625,7 @@ impl Pad {
                         .plan_replacement(&files, &replacement, &open, cancelled)
                         .map(Output::Disk);
                 }
-                let found = query.search_in(&files, cancelled)?;
+                let found = query.search_in_with_limit(&files, result_limit, cancelled)?;
                 limited = found.limited;
                 scan_summary = found.skipped.summary();
                 for (path, hit) in found.rows {
@@ -545,11 +645,11 @@ impl Pad {
                 }
             } else {
                 for (id, revision, page, stream, label, rope, range) in buffers {
-                    if check.load(Ordering::Relaxed) || rows.len() >= LIMIT {
+                    if check.load(Ordering::Relaxed) || rows.len() >= result_limit {
                         break;
                     }
                     if let Some(source) = stream {
-                        let found = query.paged(&source, LIMIT - rows.len(), || {
+                        let found = query.paged(&source, result_limit - rows.len(), || {
                             check.load(Ordering::Relaxed)
                         })?;
                         for hit in found {
@@ -563,7 +663,10 @@ impl Pad {
                     }
                     let text = rope.to_string();
                     if action == SearchAction::ReplaceTabs {
-                        let (output, count) = query.replace(&text, &replacement)?;
+                        let (output, count) =
+                            query.replace_cancelled(&text, &replacement, || {
+                                check.load(Ordering::Relaxed)
+                            })?;
                         if text != output {
                             bytes += output.len();
                             if bytes > 64 * 1024 * 1024 {
@@ -601,18 +704,36 @@ impl Pad {
                         )?;
                         return Ok(Output::Step(id, revision, selected, next));
                     }
-                    if action == SearchAction::Bookmark {
-                        let found =
-                            query.matching_rows(&text, range.clone(), bookmarks::LIMIT, || {
-                                check.load(Ordering::Relaxed)
-                            })?;
-                        return Ok(Output::Bookmarks(id, revision, range, found));
+                    if action == SearchAction::Mark {
+                        let cancelled = || check.load(Ordering::Relaxed);
+                        let found = query.matching_ranges(
+                            &text,
+                            range.clone(),
+                            styles::LIMIT,
+                            cancelled,
+                        )?;
+                        let lines = if bookmark_lines {
+                            Some(query.matching_rows(
+                                &text,
+                                range.clone(),
+                                bookmarks::LIMIT,
+                                cancelled,
+                            )?)
+                        } else {
+                            None
+                        };
+                        return Ok(Output::Marks(id, revision, range, found, lines));
                     }
                     if action == SearchAction::Replace {
-                        let (output, count) = query.replace(&text[range.clone()], &replacement)?;
+                        let (output, count) =
+                            query.replace_cancelled(&text[range.clone()], &replacement, || {
+                                check.load(Ordering::Relaxed)
+                            })?;
                         return Ok::<_, String>(Output::Edit(id, revision, range, output, count));
                     }
-                    for hit in query.hits(&text, range, LIMIT - rows.len()) {
+                    for hit in query.try_hits(&text, range, result_limit - rows.len(), || {
+                        check.load(Ordering::Relaxed)
+                    })? {
                         rows.push(Row {
                             target: Target::Buffer(id, revision, page),
                             label: label.clone(),
@@ -646,6 +767,7 @@ impl Pad {
                 };
                 panel.job = None;
                 let mut marks_changed = false;
+                let mut captured = None;
                 panel.message = match outcome {
                     Ok(Output::Disk(_) | Output::Tabs(..)) => unreachable!(),
                     Err(e) => e.lines().next_back().unwrap_or("Search failed").into(),
@@ -665,8 +787,10 @@ impl Pad {
                                 tab.editor.read(cx).text().offset_to_point(range.start).row + 1;
                             tab.editor
                                 .update(cx, |state, cx| state.set_selected_range(range, cx));
+                            captured = Some((tab.editor.clone(), false));
                             format!("Match on line {line}")
                         } else {
+                            captured = Some((tab.editor.clone(), false));
                             "No match found".into()
                         }
                     }
@@ -675,7 +799,7 @@ impl Pad {
                         pad.results = Results::new(
                             rows,
                             panel.needle.read(cx).value().to_string(),
-                            limited || count == LIMIT,
+                            limited || count == result_limit,
                             &scan_summary,
                         );
                         panel.collapsed = count > 0 && !pad.settings.prefs.find_stay_open;
@@ -690,44 +814,56 @@ impl Pad {
                         };
                         format!(
                             "{count} {unit}{}{scan_summary}",
-                            if limited || count == LIMIT {
+                            if limited || count == result_limit {
                                 " · limit reached"
                             } else {
                                 ""
                             }
                         )
                     }
-                    Ok(Output::Bookmarks(id, rev, range, found)) => {
+                    Ok(Output::Marks(id, rev, range, found, lines)) => {
                         let t = &pad.tabs[pad.active];
-                        let previous = t.marked_rows(cx);
                         if t.editor.entity_id() != id
                             || t.revision != rev
                             || pad.panes.comparing()
                             || t.file.as_ref().and_then(Source::page).is_some()
-                            || original_marks.as_ref() != Some(&previous)
+                            || t.highlights.generation(styles::FIND_MARK) != mark_generation
+                            || original_marks
+                                .as_ref()
+                                .is_some_and(|rows| *rows != t.marked_rows(cx))
                             || (scope == Scope::Selection
                                 && (t.editor.read(cx).selections().len() != 1
                                     || t.editor.read(cx).selected_range() != range))
                         {
-                            "Document, selection or bookmarks changed. Try again.".into()
-                        } else if found.is_empty() && !purge {
-                            "No matching lines · bookmarks unchanged".into()
+                            "Document, selection or marks changed. Try again.".into()
                         } else {
-                            let count = found.len();
-                            let old = if purge { 0 } else { previous.len() };
-                            match bookmarks::merged(if purge { vec![] } else { previous }, found) {
-                                Err(message) => message.into(),
-                                Ok(rows) => {
-                                    marks_changed = purge || rows.len() != old;
+                            let requested = found.len();
+                            let rows = lines
+                                .map(|rows| {
+                                    let previous = if purge {
+                                        vec![]
+                                    } else {
+                                        original_marks.clone().unwrap_or_default()
+                                    };
+                                    bookmarks::merged(previous, rows)
+                                })
+                                .transpose();
+                            match rows.and_then(|rows| {
+                                t.highlights.apply(styles::FIND_MARK, found, purge, cx)?;
+                                Ok(rows)
+                            }) {
+                                Ok(Some(rows)) => {
+                                    marks_changed = original_marks.as_ref() != Some(&rows);
                                     if marks_changed {
                                         t.set_marks(&rows, cx);
                                     }
                                     format!(
-                                        "Matching lines: {count} · Added: {} · Total bookmarks: {}",
-                                        rows.len() - old,
+                                        "Matches marked: {requested} · Bookmarked lines: {}",
                                         rows.len()
                                     )
                                 }
+                                Ok(None) => format!("Matches marked: {requested}"),
+                                Err(message) => message.into(),
                             }
                         }
                     }
@@ -735,6 +871,7 @@ impl Pad {
                         let t = &pad.tabs[pad.active];
                         if t.editor.entity_id() != id
                             || t.revision != rev
+                            || t.read_only
                             || t.file.as_ref().and_then(Source::page).is_some()
                             || t.editor.read(cx).selections().len() != 1
                             || ((scope == Scope::Selection || action == SearchAction::ReplaceOne)
@@ -742,6 +879,7 @@ impl Pad {
                         {
                             "Document or selection changed. Try again.".into()
                         } else {
+                            captured = Some((t.editor.clone(), count > 0));
                             if count > 0 {
                                 let marks = t.marked_rows(cx);
                                 let lines = t.editor.read(cx).text().lines_len();
@@ -765,6 +903,14 @@ impl Pad {
                         }
                     }
                 };
+                if let (Some(step), Some((editor, edited))) = (record, captured) {
+                    pad.capture_command(
+                        &editor,
+                        rspad::recovery::macros::Step::Search { search: step },
+                        edited,
+                        cx,
+                    );
+                }
                 if marks_changed {
                     pad.schedule(cx);
                 }
@@ -780,14 +926,7 @@ impl Pad {
         };
         cx.notify();
         let destination = match row.target {
-            Target::Paged(id) => {
-                if let Some(i) = self.tabs.iter().position(|t| t.editor.entity_id() == id) {
-                    self.select(i, w, cx);
-                    self.load_page(None, Some(row.hit), w, cx);
-                    return;
-                }
-                None
-            }
+            Target::Paged(id) => self.tabs.iter().position(|t| t.editor.entity_id() == id),
             Target::Buffer(id, revision, page) => self.tabs.iter().position(|t| {
                 t.editor.entity_id() == id
                     && t.revision == revision
@@ -829,12 +968,48 @@ impl Pad {
             cx.notify();
             return;
         }
-        // Disk results are absolute. Page-only results have no stamp and
-        // their ranges already refer to the current editor buffer.
-        if hit.stamp.is_some() && t.file.as_ref().and_then(Source::page).is_some() {
-            self.load_page(None, Some(hit.clone()), w, cx);
-            return;
+        if hit.disk_offsets {
+            let Some(source) = t.file.clone() else { return };
+            if source.page().is_some() {
+                self.load_page(None, Some(hit.clone()), w, cx);
+            } else if !t.reading && !t.saving {
+                let (editor, revision) = (t.editor.clone(), t.revision);
+                let text = text.clone();
+                let mut hit = hit.clone();
+                self.tabs[self.active].reading = true;
+                let task = cx.background_spawn({
+                    let hit = hit.clone();
+                    async move { source.editor_hit(&hit, text.chars()) }
+                });
+                cx.spawn_in(w, async move |view, cx| {
+                    let result = task.await;
+                    let _ = view.update_in(cx, |pad, _, cx| {
+                        let Some(i) = pad.tabs.iter().position(|tab| tab.editor == editor) else {
+                            return;
+                        };
+                        pad.tabs[i].reading = false;
+                        if pad.active == i && pad.tabs[i].revision == revision {
+                            match result {
+                                Ok(range) => {
+                                    hit.range = range;
+                                    pad.select_hit_range(&hit, cx);
+                                }
+                                Err(error) => pad.status = error,
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        } else {
+            self.select_hit_range(hit, cx);
         }
+    }
+
+    fn select_hit_range(&mut self, hit: &Hit, cx: &mut Context<Self>) {
+        let t = &self.tabs[self.active];
+        let text = t.editor.read(cx).text();
         if hit.range.end <= text.len()
             && text.is_char_boundary(hit.range.start)
             && text.is_char_boundary(hit.range.end)

@@ -179,6 +179,7 @@ impl Pad {
                                 && t.revision == edit.revision
                                 && !t.saving
                                 && !t.reading
+                                && !t.read_only
                                 && t.file.as_ref().and_then(Source::page).is_none()
                                 && t.editor.read(cx).selections().len() == 1
                         })

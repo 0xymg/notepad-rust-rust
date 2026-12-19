@@ -10,8 +10,10 @@ pub(super) struct Library {
     until_end: bool,
     enter: Option<Subscription>,
     items: Vec<Saved>,
-    message: String,
+    pub(super) message: String,
     confirm: Option<usize>,
+    capture: Option<String>,
+    shortcuts: Option<Subscription>,
     pub busy: bool,
 }
 
@@ -24,15 +26,108 @@ impl Library {
         self.count = None;
         self.enter = None;
         self.confirm = None;
+        self.capture = None;
     }
 }
 
 impl Pad {
+    pub(super) fn load_macro_library(&mut self, cx: &mut Context<Self>) {
+        let window = self.handle;
+        let pad = cx.weak_entity();
+        self.library.shortcuts = Some(cx.intercept_keystrokes(move |ev, w, cx| {
+            if w.window_handle() != window {
+                return;
+            }
+            let Some(view) = pad.upgrade() else { return };
+            let stroke = &ev.keystroke;
+            let state = view.read(cx);
+            if state.library.capture.is_some() {
+                cx.stop_propagation();
+                view.update(cx, |pad, cx| pad.capture_macro_shortcut(stroke, cx));
+                return;
+            }
+            let Some(item) = state.macro_for_shortcut(stroke, cx) else {
+                return;
+            };
+            if state.tape.recording()
+                || state.library.busy
+                || state
+                    .tabs
+                    .get(state.active)
+                    .is_none_or(|tab| tab.reading || !tab.editor.focus_handle(cx).is_focused(w))
+                || !state.can_assign_macro_shortcut(stroke, cx)
+            {
+                return;
+            }
+            let steps = item.steps.clone();
+            cx.stop_propagation();
+            view.update(cx, |pad, cx| {
+                pad.play_steps(&steps, Repeat::Count(1), w, cx)
+            });
+        }));
+        self.update_library(LibraryAction::List, cx);
+    }
+
+    fn macro_for_shortcut(&self, stroke: &Keystroke, cx: &App) -> Option<&Saved> {
+        if !(stroke.modifiers.platform || stroke.modifiers.control) {
+            return None;
+        }
+        let key = stroke.unparse(cx.platform_info().os);
+        self.library
+            .items
+            .iter()
+            .find(|item| item.shortcut.as_ref() == Some(&key))
+    }
+
+    pub(super) fn macro_shortcut_in_use(&self, stroke: &Keystroke, cx: &App) -> bool {
+        self.macro_for_shortcut(stroke, cx).is_some()
+    }
+
+    fn can_assign_macro_shortcut(&self, stroke: &Keystroke, cx: &App) -> bool {
+        (stroke.modifiers.platform || stroke.modifiers.control)
+            && cx
+                .key_bindings()
+                .borrow()
+                .all_bindings_for_input(std::slice::from_ref(stroke))
+                .is_empty()
+    }
+
+    fn capture_macro_shortcut(&mut self, stroke: &Keystroke, cx: &mut Context<Self>) {
+        let Some(name) = self.library.capture.clone() else {
+            return;
+        };
+        if stroke.key == "escape" {
+            self.library.capture = None;
+            self.library.message.clear();
+        } else if !self.can_assign_macro_shortcut(stroke, cx)
+            || self
+                .macro_for_shortcut(stroke, cx)
+                .is_some_and(|item| item.name != name)
+        {
+            self.library.message =
+                "Press an unused Command or Control combination, or Escape".into();
+        } else {
+            let key = stroke.unparse(cx.platform_info().os);
+            self.update_library(
+                LibraryAction::Shortcut {
+                    name,
+                    key: Some(key),
+                },
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
     pub(super) fn toggle_library(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_tools();
         if self.library.visible() {
             self.library.close();
-            self.tabs[self.active].editor.focus_handle(cx).focus(w, cx);
+            if let Some(tab) = self.tabs.get(self.active) {
+                tab.editor.focus_handle(cx).focus(w, cx);
+            } else {
+                self.welcome_focus.focus(w, cx);
+            }
             cx.notify();
             return;
         }
@@ -40,7 +135,7 @@ impl Pad {
             self.exit_review(w, cx);
         }
         self.stop_recording();
-        self.find = None;
+        self.close_search(cx);
         self.library.count = Some(cx.new(|cx| InputState::new(w, cx).default_value("1")));
         self.library.until_end = false;
         let name = cx.new(|cx| InputState::new(w, cx).placeholder("Macro name"));
@@ -65,6 +160,7 @@ impl Pad {
             let item = Saved {
                 name: input.read(cx).value().trim().to_owned(),
                 steps: self.tape.steps.clone(),
+                shortcut: None,
             };
             self.update_library(LibraryAction::Save(item), cx);
         }
@@ -84,9 +180,18 @@ impl Pad {
             LibraryAction::List => "",
             LibraryAction::Save(_) => "Macro saved",
             LibraryAction::Delete(_) => "Macro removed",
+            LibraryAction::Shortcut { key: Some(_), .. } => "Shortcut saved",
+            LibraryAction::Shortcut { key: None, .. } => "Shortcut cleared",
         };
+        let mutation = !matches!(action, LibraryAction::List);
+        if mutation && self.peers(cx).iter().any(|peer| peer.read(cx).library.busy) {
+            self.library.message = "Macros are being updated in another window".into();
+            cx.notify();
+            return;
+        }
         self.library.busy = true;
         self.library.confirm = None;
+        self.library.capture = None;
         self.library.message = "Working…".into();
         cx.notify();
         let task = cx.background_spawn(async move { store.macros(action) });
@@ -97,11 +202,21 @@ impl Pad {
                 pad.library.message = match result {
                     Ok(items) => {
                         pad.library.items = items;
+                        if mutation {
+                            for peer in pad.peers(cx) {
+                                peer.update(cx, |other, cx| {
+                                    other.library.items = pad.library.items.clone();
+                                    other.library.confirm = None;
+                                    other.library.capture = None;
+                                    cx.notify();
+                                });
+                            }
+                        }
                         success.into()
                     }
                     Err(e) => e.to_string(),
                 };
-                if !pad.library.visible() {
+                if mutation && !pad.library.visible() {
                     pad.status = pad.library.message.clone();
                 }
                 cx.notify();
@@ -252,9 +367,9 @@ impl Pad {
                     .text_size(px(11.))
                     .opacity(0.75)
                     .child(if self.tape.ready() {
-                        "Saved edits include inserted text, stored locally in plain text."
+                        "Macros are stored locally in plain text, including inserted text and search terms."
                     } else {
-                        "Use Record, make your edits, then Stop to save a new macro."
+                        "Use Record, edit or search, then Stop to save a new macro."
                     }),
             );
         if !self.library.items.is_empty() {
@@ -278,11 +393,51 @@ impl Pad {
                                 "{} {}",
                                 item.steps.len(),
                                 if item.steps.len() == 1 {
-                                    "edit"
+                                    "step"
                                 } else {
-                                    "edits"
+                                    "steps"
                                 }
                             ))
+                            .when(!confirm, |row| {
+                                row.child(div().child(item.shortcut.clone().unwrap_or_default()))
+                                    .child(
+                                        button(
+                                            if item.shortcut.is_some() {
+                                                "Change shortcut"
+                                            } else {
+                                                "Set shortcut"
+                                            },
+                                            false,
+                                        )
+                                        .on_click(cx.listener(move |p, _, _, cx| {
+                                            if !p.library.busy
+                                                && let Some(item) = p.library.items.get(i)
+                                            {
+                                                let name = item.name.clone();
+                                                p.library.message = format!(
+                                                    "{name} · Press a shortcut or Escape to cancel"
+                                                );
+                                                p.library.capture = Some(name);
+                                                cx.notify();
+                                            }
+                                        })),
+                                    )
+                                    .when(item.shortcut.is_some(), |row| {
+                                        row.child(button("Clear shortcut", false).on_click(
+                                            cx.listener(move |p, _, _, cx| {
+                                                if let Some(item) = p.library.items.get(i) {
+                                                    p.update_library(
+                                                        LibraryAction::Shortcut {
+                                                            name: item.name.clone(),
+                                                            key: None,
+                                                        },
+                                                        cx,
+                                                    );
+                                                }
+                                            }),
+                                        ))
+                                    })
+                            })
                             .child(
                                 button(if confirm { "Cancel" } else { "Run" }, false).on_click(
                                     cx.listener(move |p, _, w, cx| {

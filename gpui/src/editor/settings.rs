@@ -63,6 +63,7 @@ pub(super) enum Change {
     Numbers(bool),
     Whitespace(bool),
     Toolbar(bool),
+    BackupOnSave(bool),
     Large(bool),
     Status(bool),
     HideSingle(bool),
@@ -87,6 +88,7 @@ pub(super) enum Change {
     SeedWord(bool),
     SeedFolder(bool),
     KeepFind(bool),
+    ResultLimit(usize),
     MonoFind(bool),
     Sources(bool, bool),
 
@@ -105,6 +107,7 @@ impl Change {
             Self::Numbers(v) => prefs.numbers = v,
             Self::Whitespace(v) => prefs.whitespace = v,
             Self::Toolbar(v) => prefs.toolbar = v,
+            Self::BackupOnSave(v) => prefs.backup_on_save = v,
             Self::Large(v) => prefs.large_icons = v,
             Self::Status(v) => prefs.status_bar = v,
             Self::HideSingle(v) => prefs.hide_single = v,
@@ -129,6 +132,7 @@ impl Change {
             Self::SeedWord(v) => prefs.find_word = v,
             Self::SeedFolder(v) => prefs.find_directory = v,
             Self::KeepFind(v) => prefs.find_stay_open = v,
+            Self::ResultLimit(v) => prefs.result_limit = v,
             Self::MonoFind(v) => prefs.find_mono = v,
             Self::Sources(keywords, words) => {
                 prefs.completion_keywords = keywords;
@@ -305,7 +309,7 @@ impl Pad {
             self.exit_review(w, cx);
         }
         self.library.close();
-        self.find = None;
+        self.close_search(cx);
         self.dismiss_tools();
         self.dialog_focus.focus(w, cx);
         cx.notify();
@@ -683,7 +687,9 @@ impl Pad {
                 .child(check("Fill Find field with selected text",prefs.find_selection,Change::SeedSelection(!prefs.find_selection)))
                 .child(check("Use word under caret when nothing is selected",prefs.find_word,Change::SeedWord(!prefs.find_word))))
                 .child(check("Use monospaced font in Find dialog",prefs.find_mono,Change::MonoFind(!prefs.find_mono)))
-                .child(check("Keep Find dialog open after Find All",prefs.find_stay_open,Change::KeepFind(!prefs.find_stay_open))),
+                .child(check("Keep Find dialog open after Find All",prefs.find_stay_open,Change::KeepFind(!prefs.find_stay_open)))
+                .child(group("Maximum Find All results")
+                    .child(row().children([100,500,1000,5000].map(|n|option(match n {100=>"100",500=>"500",1000=>"1,000",_=>"5,000"},prefs.result_limit==n,Change::ResultLimit(n)))))),
             Page::Completion => panel.child(group("Auto-Completion")
                 .child(check("Enable auto-completion on each input",prefs.auto_complete,Change::Completion(!prefs.auto_complete)))
                 .child(pair().child(div().flex().flex_col().flex_1().min_w(px(207.))
@@ -698,7 +704,11 @@ impl Pad {
             Page::Backup => panel.child(group("Session snapshot and periodic backup")
                 .child(self.recovery.label().to_owned())
                 .child(row().child(button("Toggle local recovery…").on_click(cx.listener(|p,_,w,cx| p.toggle_recovery(w,cx))))))
-                .child("Recovery stores unsaved text locally. Turning it off removes the saved session."),
+                .child("Recovery stores unsaved text locally. Turning it off removes the saved session.")
+                .child(group("Backup on save")
+                    .child(check("Keep a copy of the previous version", prefs.backup_on_save, Change::BackupOnSave(!prefs.backup_on_save)))
+                    .child("Applies to Save and Save All. Copies stay on this Mac until you delete them.")
+                    .child(row().child(button("Show Backups in Finder").on_click(cx.listener(|p,_,_,cx|p.show_backups(cx)))))),
             Page::Style => panel.child(themes()).child(row().items_start()
                 .child(div().min_w(px(155.)).flex_1().flex().flex_col().gap_3().border_1().rounded_md().border_color(rgb(line)).p_3()
                     .child(group("Language").child("Global Styles"))

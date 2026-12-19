@@ -1,5 +1,6 @@
-//! User-saved text edits, separate from automatic recovery and never executed at load.
+//! User-saved editor commands, separate from recovery and never executed at load.
 use super::*;
+use crate::search::{Mode, Query};
 use std::io::Read;
 
 const FILE: &str = "macros-v1.json";
@@ -7,23 +8,165 @@ const MAX_FILE: u64 = 8 * 1024 * 1024;
 pub const MAX_INSERT: usize = 1024 * 1024;
 pub const MAX_STEPS: usize = 1024;
 
+/// Document-local commands whose result is computed against the playback text.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TextCommand {
+    Duplicate,
+    Delete,
+    Up,
+    Down,
+    Asc,
+    Desc,
+    Numeric,
+    NumericDesc,
+    Reverse,
+    DedupAdjacent,
+    Nonempty,
+    TrimStart,
+    TrimEnd,
+    TrimBoth,
+    Invert,
+    Unique,
+    Nonblank,
+    Upper,
+    Lower,
+    JoinLines,
+    TabsToSpaces,
+    IgnoreCase(bool),
+    ByLength(bool),
+    DecimalComma(bool),
+    Integer(bool),
+    Locale(bool),
+    Proper(bool),
+    Sentence(bool),
+    SpacesToTabs(bool),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Step {
-    pub skip: isize,
-    pub remove: usize,
-    pub insert: String,
+#[serde(untagged)]
+pub enum Step {
+    Edit {
+        skip: isize,
+        remove: usize,
+        insert: String,
+    },
+    Command {
+        command: TextCommand,
+        has_selection: bool,
+        tab_width: u8,
+    },
+    Search {
+        search: SearchStep,
+    },
+}
+
+impl Step {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Edit { remove, insert, .. } => *remove <= MAX_INSERT && !insert.contains('\0'),
+            Self::Command { tab_width, .. } => matches!(tab_width, 2 | 4 | 8),
+            Self::Search { search } => {
+                !search.needle.is_empty()
+                    && search.needle.len() <= 8192
+                    && search.replacement.len() <= 65536
+                    && !search.needle.contains('\0')
+                    && !search.replacement.contains('\0')
+                    && (!search.in_selection || search.operation == SearchOperation::ReplaceAll)
+            }
+        }
+    }
+
+    pub fn bytes(&self) -> usize {
+        match self {
+            Self::Edit { insert, .. } => insert.len(),
+            Self::Command { .. } => 0,
+            Self::Search { search } => search.needle.len() + search.replacement.len(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchOperation {
+    FindNext,
+    ReplaceOne,
+    ReplaceAll,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchMode {
+    Literal,
+    Escaped,
+    Regex,
+}
+
+impl From<Mode> for SearchMode {
+    fn from(mode: Mode) -> Self {
+        match mode {
+            Mode::Literal => Self::Literal,
+            Mode::Escaped => Self::Escaped,
+            Mode::Regex => Self::Regex,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SearchStep {
+    pub operation: SearchOperation,
+    pub needle: String,
+    pub replacement: String,
+    pub mode: SearchMode,
+    pub case: bool,
+    pub word: bool,
+    pub dot_all: bool,
+    pub backward: bool,
+    pub wrap: bool,
+    pub in_selection: bool,
+}
+
+impl SearchStep {
+    pub fn query(&self) -> Result<Query, String> {
+        let mode = match self.mode {
+            SearchMode::Literal => Mode::Literal,
+            SearchMode::Escaped => Mode::Escaped,
+            SearchMode::Regex => Mode::Regex,
+        };
+        let wrapped;
+        let needle = if mode == Mode::Regex && self.dot_all {
+            wrapped = format!("(?s:{})", self.needle);
+            &wrapped
+        } else {
+            &self.needle
+        };
+        Query::new(needle, mode, self.case, self.word)
+    }
+
+    pub fn same_query(&self, other: &Self) -> bool {
+        self.needle == other.needle
+            && self.mode == other.mode
+            && self.case == other.case
+            && self.word == other.word
+            && self.dot_all == other.dot_all
+            && self.backward == other.backward
+            && self.wrap == other.wrap
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Saved {
     pub name: String,
     pub steps: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
 }
 
 pub enum Action {
     List,
     Save(Saved),
     Delete(String),
+    Shortcut { name: String, key: Option<String> },
 }
 
 fn validate(entries: &[Saved]) -> io::Result<()> {
@@ -47,13 +190,24 @@ fn validate(entries: &[Saved]) -> io::Result<()> {
         }
         if item.steps.is_empty()
             || item.steps.len() > MAX_STEPS
-            || item
-                .steps
-                .iter()
-                .any(|s| s.remove > MAX_INSERT || s.insert.contains('\0'))
-            || item.steps.iter().map(|s| s.insert.len()).sum::<usize>() > MAX_INSERT
+            || item.steps.iter().any(|s| !s.valid())
+            || item.steps.iter().map(Step::bytes).sum::<usize>() > MAX_INSERT
         {
             return Err(io::Error::other("Invalid or oversized macro"));
+        }
+        if let Some(key) = &item.shortcut {
+            if key.is_empty()
+                || key.len() > 96
+                || key.chars().any(|c| c.is_whitespace() || c.is_control())
+            {
+                return Err(io::Error::other("Invalid macro shortcut"));
+            }
+            if entries[..i]
+                .iter()
+                .any(|item| item.shortcut.as_ref() == Some(key))
+            {
+                return Err(io::Error::other("That shortcut is already in use"));
+            }
         }
     }
     Ok(())
@@ -90,6 +244,13 @@ impl Store {
             Action::List => return Ok(entries),
             Action::Save(item) => entries.push(item),
             Action::Delete(name) => entries.retain(|entry| entry.name != name),
+            Action::Shortcut { name, key } => {
+                let item = entries
+                    .iter_mut()
+                    .find(|item| item.name == name)
+                    .ok_or_else(|| io::Error::other("Macro no longer exists"))?;
+                item.shortcut = key;
+            }
         }
         validate(&entries)?;
         let data = serde_json::to_vec(&entries)?;
@@ -111,11 +272,12 @@ mod tests {
     fn sample() -> Saved {
         Saved {
             name: "Başlık".into(),
-            steps: vec![Step {
+            steps: vec![Step::Edit {
                 skip: -1,
                 remove: 1,
                 insert: "日本語🦀\n".into(),
             }],
+            shortcut: None,
         }
     }
     #[test]
@@ -145,10 +307,76 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().into()).unwrap().store;
         let mut bad = sample();
-        bad.steps[0].remove = usize::MAX;
+        let Step::Edit { remove, .. } = &mut bad.steps[0] else {
+            unreachable!()
+        };
+        *remove = usize::MAX;
         assert!(store.macros(Action::Save(bad)).is_err());
         fs::write(dir.path().join(FILE), "broken").unwrap();
         assert!(store.macros(Action::Save(sample())).is_err());
         assert_eq!(fs::read_to_string(dir.path().join(FILE)).unwrap(), "broken");
+    }
+
+    #[test]
+    fn legacy_steps_open_and_search_settings_and_shortcuts_survive_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap().store;
+        fs::write(
+            dir.path().join(FILE),
+            r#"[{"name":"old","steps":[{"skip":0,"remove":0,"insert":"x"}]}]"#,
+        )
+        .unwrap();
+        let old = store.macros(Action::List).unwrap().remove(0);
+        assert_eq!(
+            old.steps,
+            vec![Step::Edit {
+                skip: 0,
+                remove: 0,
+                insert: "x".into()
+            }]
+        );
+        assert_eq!(old.shortcut, None);
+        let mut next = Saved {
+            name: "search".into(),
+            steps: vec![Step::Search {
+                search: SearchStep {
+                    operation: SearchOperation::ReplaceAll,
+                    needle: "a.+b".into(),
+                    replacement: "x".into(),
+                    mode: SearchMode::Regex,
+                    case: true,
+                    word: false,
+                    dot_all: true,
+                    backward: false,
+                    wrap: true,
+                    in_selection: true,
+                },
+            }],
+            shortcut: None,
+        };
+        next.steps.push(Step::Command {
+            command: TextCommand::Integer(true),
+            has_selection: true,
+            tab_width: 4,
+        });
+        store.macros(Action::Save(next.clone())).unwrap();
+        next.shortcut = Some("cmd-alt-9".into());
+        store
+            .macros(Action::Shortcut {
+                name: next.name.clone(),
+                key: next.shortcut.clone(),
+            })
+            .unwrap();
+        assert!(
+            store
+                .macros(Action::Shortcut {
+                    name: old.name.clone(),
+                    key: next.shortcut.clone()
+                })
+                .is_err()
+        );
+        drop(store);
+        let store = Store::open(dir.path().into()).unwrap().store;
+        assert_eq!(store.macros(Action::List).unwrap(), vec![old, next]);
     }
 }
