@@ -31,6 +31,7 @@ impl Pad {
             .and_then(|t| t.manual_language.as_deref())
             .unwrap_or(languages::AUTO);
         let checks = ViewChecks {
+            symbols: self.settings.prefs,
             outline: self.outline.is_some(),
             folders: self.folders.visible,
             map: self.map.is_some(),

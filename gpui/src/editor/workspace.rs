@@ -458,6 +458,7 @@ impl Pad {
                         tab.selection_anchor = None;
                         tab.highlights.clear_for_buffer_replacement(cx);
                         editor.update(cx, |state, cx| {
+                            state.nrr_set_classic_mac(classic, cx);
                             state.set_value(text, w, cx);
                             state.set_readonly(paged || tab.read_only, cx);
                             state.set_scroll_beyond_last_line(None, w, cx);

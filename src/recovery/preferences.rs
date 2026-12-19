@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 
 const FILE: &str = "preferences-v1.json";
 const MAX_BYTES: u64 = 8192;
+const SHORTCUT_BYTES: u64 = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -56,6 +57,14 @@ pub struct Preferences {
     pub hard_tabs: bool,
     pub numbers: bool,
     pub whitespace: bool,
+    pub symbols: u8,
+    pub smart_highlight: bool,
+    pub smart_other: bool,
+    pub smart_whole: bool,
+    pub smart_case: bool,
+    pub smart_use_find: bool,
+    pub match_tags: bool,
+    pub tag_attributes: bool,
     pub toolbar: bool,
     pub backup_on_save: bool,
     pub large_icons: bool,
@@ -99,6 +108,14 @@ impl Default for Preferences {
             hard_tabs: false,
             numbers: true,
             whitespace: false,
+            symbols: 0,
+            smart_highlight: true,
+            smart_other: true,
+            smart_whole: true,
+            smart_case: false,
+            smart_use_find: false,
+            match_tags: true,
+            tag_attributes: false,
             toolbar: true,
             backup_on_save: false,
             large_icons: false,
@@ -225,18 +242,18 @@ impl Store {
     }
 
     pub fn shortcuts(&self) -> io::Result<BTreeMap<String, String>> {
-        self.read_options("shortcuts-v1.json")
+        self.read_bounded("shortcuts-v1.json", SHORTCUT_BYTES)
     }
 
     pub fn save_shortcuts(&self, shortcuts: &BTreeMap<String, String>) -> io::Result<()> {
-        self.write_options("shortcuts-v1.json", shortcuts)
+        self.write_bounded("shortcuts-v1.json", shortcuts, SHORTCUT_BYTES)
     }
 
     fn read_options<T: serde::de::DeserializeOwned + Default>(&self, name: &str) -> io::Result<T> {
         self.read_bounded(name, MAX_BYTES)
     }
 
-    fn read_bounded<T: serde::de::DeserializeOwned + Default>(
+    pub(super) fn read_bounded<T: serde::de::DeserializeOwned + Default>(
         &self,
         name: &str,
         limit: u64,
@@ -269,7 +286,12 @@ impl Store {
         self.write_bounded(name, data, MAX_BYTES)
     }
 
-    fn write_bounded(&self, name: &str, data: &impl Serialize, limit: u64) -> io::Result<()> {
+    pub(super) fn write_bounded(
+        &self,
+        name: &str,
+        data: &impl Serialize,
+        limit: u64,
+    ) -> io::Result<()> {
         let bytes = serde_json::to_vec(data)?;
         if bytes.len() as u64 > limit {
             return Err(io::Error::other("Settings file too large"));
@@ -363,13 +385,20 @@ mod tests {
     fn custom_shortcuts_remain_separate_from_preferences() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().to_owned()).unwrap().store;
-        let custom = BTreeMap::from([("rspad::ZoomIn".to_owned(), "ctrl-shift-i".to_owned())]);
+        let mut custom = BTreeMap::from([("rspad::ZoomIn".to_owned(), "ctrl-shift-i".to_owned())]);
+        for i in 0..400 {
+            custom.insert(format!("command-{i:04}"), "ctrl-shift-x".to_owned());
+        }
+        assert!(serde_json::to_vec(&custom).unwrap().len() > MAX_BYTES as usize);
         store.save_shortcuts(&custom).unwrap();
         store.save_preferences(Preferences::default()).unwrap();
         assert_eq!(store.shortcuts().unwrap(), custom);
         assert!(
             store
-                .save_shortcuts(&BTreeMap::from([("name".into(), "a".repeat(9000))]))
+                .save_shortcuts(&BTreeMap::from([(
+                    "name".into(),
+                    "a".repeat(SHORTCUT_BYTES as usize)
+                )]))
                 .is_err()
         );
         assert_eq!(store.shortcuts().unwrap(), custom);
@@ -390,6 +419,14 @@ mod tests {
             turkish: true,
             hard_tabs: true,
             whitespace: true,
+            symbols: 7,
+            smart_highlight: false,
+            smart_other: false,
+            smart_whole: false,
+            smart_case: true,
+            smart_use_find: true,
+            match_tags: false,
+            tag_attributes: true,
             toolbar: false,
             lock_tabs: true,
             new_encoding: NewEncoding::Utf16Le,

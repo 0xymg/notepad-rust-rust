@@ -50,6 +50,11 @@ impl Pad {
         if t.classic_mac != classic {
             let t = &mut self.tabs[self.active];
             t.classic_mac = classic;
+            t.editor
+                .update(cx, |state, cx| state.nrr_set_classic_mac(classic, cx));
+            if let Some(mirror) = self.panes.mirror() {
+                mirror.update(cx, |state, cx| state.nrr_set_classic_mac(classic, cx));
+            }
             t.revision += 1;
             self.frame.dirty = true;
             self.schedule(cx);

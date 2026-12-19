@@ -255,17 +255,38 @@ impl Query {
         limit: usize,
         cancelled: impl Fn() -> bool,
     ) -> std::result::Result<Vec<Hit>, String> {
+        self.try_hits_where(text, scope, limit, |_| true, cancelled)
+    }
+
+    /// Keep matches starting on eligible one-based lines. Filter before
+    /// counting results, retaining full document context for regex anchors.
+    pub fn try_hits_where(
+        &self,
+        text: &str,
+        scope: Range<usize>,
+        limit: usize,
+        include: impl Fn(usize) -> bool,
+        cancelled: impl Fn() -> bool,
+    ) -> std::result::Result<Vec<Hit>, String> {
         let part = text.get(scope.clone()).ok_or("Invalid selection")?;
         let mut line = 1;
         let mut previous = 0;
         checked(self.regex.find_iter(part), cancelled)
-            .take(limit)
             .map(|m| {
                 let m = m?;
                 let start = m.start + scope.start;
                 let end = m.end + scope.start;
                 line += memchr::memchr_iter(b'\n', &text.as_bytes()[previous..start]).count();
                 previous = start;
+                Ok((start, end, line))
+            })
+            .filter(|m: &std::result::Result<_, String>| match m {
+                Ok((_, _, n)) => include(*n),
+                Err(_) => true,
+            })
+            .take(limit)
+            .map(|m| {
+                let (start, end, line) = m?;
                 let left = text[..start]
                     .chars()
                     .rev()

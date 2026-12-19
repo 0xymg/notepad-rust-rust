@@ -1,0 +1,252 @@
+//! Import the common subset of Notepad++ lexer styles. A Lexilla lexer can
+//! have finer categories than our engines, so the first matching style wins.
+use super::{
+    languages,
+    styles::{Palette, TokenStyle, parse_color},
+};
+use roxmltree::Node;
+use std::{io::Read, path::Path};
+
+const INVALID: &str = "Invalid or unsupported style theme.";
+const TOO_BIG: &str = "Choose a theme XML file up to 2 MiB.";
+
+pub(super) fn read(path: &Path) -> Result<Palette, &'static str> {
+    use std::os::unix::fs::OpenOptionsExt;
+    const MAX: u64 = 2 * 1024 * 1024;
+    let file = std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| INVALID)?;
+    if !file.metadata().map_err(|_| INVALID)?.is_file() {
+        return Err(INVALID);
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| INVALID)?;
+    if bytes.len() as u64 > MAX {
+        return Err(TOO_BIG);
+    }
+    let xml = if bytes.starts_with(&[255, 254]) || bytes.starts_with(&[254, 255]) {
+        if !bytes.len().is_multiple_of(2) {
+            return Err(INVALID);
+        }
+        let le = bytes[0] == 255;
+        let words = bytes[2..]
+            .chunks_exact(2)
+            .map(|p| {
+                if le {
+                    u16::from_le_bytes([p[0], p[1]])
+                } else {
+                    u16::from_be_bytes([p[0], p[1]])
+                }
+            })
+            .collect::<Vec<_>>();
+        String::from_utf16(&words).map_err(|_| INVALID)?
+    } else {
+        String::from_utf8(bytes).map_err(|_| INVALID)?
+    };
+    parse(&xml)
+}
+
+fn language(raw: &str) -> Option<&'static str> {
+    let key = raw.to_ascii_lowercase();
+    let key = match key.as_str() {
+        "js" | "javascript.js" | "javascript.js.embedded" => "javascript",
+        "cs" => "csharp",
+        "fortran" => "f90",
+        "fortran77" => "f77",
+        "fcst" => "stx",
+        "makefile" => "make",
+        "props" => "properties",
+        "shell" | "sh" => "bash",
+        "caml" => "ocaml",
+        "objective-c" => "objc",
+        "typescript.ts" => "typescript",
+        "normal text" => "text",
+        s => s,
+    };
+    languages::MODES[1..]
+        .iter()
+        .find(|mode| mode.id == key || mode.label.eq_ignore_ascii_case(key))
+        .map(|mode| mode.id)
+}
+
+fn token(raw: &str) -> Option<&'static str> {
+    let key = raw.trim().to_ascii_uppercase();
+    let key = key.as_str();
+    Some(
+        if matches!(key, "DEFAULT" | "DEFAULT STYLE" | "GLOBAL OVERRIDE") {
+            ""
+        } else if key.contains("COMMENT") {
+            "comment"
+        } else if key.contains("STRING") || key.contains("CHARACTER") || key.contains("QUOT") {
+            "string"
+        } else if key.contains("NUMBER") || key.contains("NUMERIC") {
+            "number"
+        } else if key.contains("OPERATOR") {
+            "operator"
+        } else if key.contains("PREPROCESSOR") || key.contains("DIRECTIVE") {
+            "preproc"
+        } else if key.contains("TYPE") || key.contains("CLASS") {
+            "type"
+        } else if key.contains("KEYWORD")
+            || key.contains("INSTRUCTION")
+            || key == "WORD"
+            || key == "RESERVED"
+        {
+            "keyword"
+        } else if key.contains("FUNCTION") || key.contains("METHOD") || key.contains("DEF NAME") {
+            "function"
+        } else if key.contains("ATTRIBUTE") {
+            "attribute"
+        } else if key.contains("TAG") {
+            "tag"
+        } else if key.contains("CONSTANT") || key == "BOOLEAN" {
+            "constant"
+        } else if key.contains("VARIABLE") || key.contains("IDENTIFIER") {
+            "variable"
+        } else if key.contains("LABEL") {
+            "label"
+        } else if key.contains("PROPERTY") || key == "KEY" {
+            "property"
+        } else if key.contains("REGEX") {
+            "regex"
+        } else if key.contains("TITLE") || key.contains("HEADER") {
+            "title"
+        } else {
+            return None;
+        },
+    )
+}
+
+fn value(node: Node<'_, '_>) -> Result<TokenStyle, &'static str> {
+    let flags = |attr: &str, max: u8| match node.attribute(attr) {
+        None | Some("" | "-1") => Ok(None),
+        Some(s) => s
+            .parse::<u8>()
+            .ok()
+            .filter(|v| *v <= max)
+            .map(Some)
+            .ok_or(INVALID),
+    };
+    let mask = flags("colorStyle", 3)?.unwrap_or(3);
+    let color = |attr: &str, bit: u8| match node.attribute(attr) {
+        Some(s) if (mask & bit) != 0 && !matches!(s, "-1" | "FFFFFFFF" | "ffffffff") => {
+            parse_color(s).map_err(|_| INVALID)
+        }
+        _ => Ok(None),
+    };
+    Ok(TokenStyle {
+        foreground: color("fgColor", 1)?,
+        background: color("bgColor", 2)?,
+        // The bundled Monokai theme uses 10 on some styles. Keep the
+        // supported bold, italic and underline bits and ignore other flags.
+        font: flags("fontStyle", u8::MAX)?.map(|bits| bits & 7),
+    })
+}
+
+fn parse(xml: &str) -> Result<Palette, &'static str> {
+    let doc = roxmltree::Document::parse_with_options(
+        xml.trim_start_matches('\u{feff}'),
+        roxmltree::ParsingOptions {
+            nodes_limit: 40000,
+            ..Default::default()
+        },
+    )
+    .map_err(|_| INVALID)?;
+    let root = doc.root_element();
+    if !root.has_tag_name("NotepadPlus") {
+        return Err(INVALID);
+    }
+    // Embedded JavaScript appears before standalone JavaScript in the
+    // standard Notepad++ theme. Prefer the latter for our JavaScript mode.
+    let standalone_js = root.descendants().any(|node| {
+        node.has_tag_name("LexerType") && node.attribute("name") == Some("javascript.js")
+    });
+    let mut out = Palette::default();
+    for node in root.descendants().filter(Node::is_element) {
+        let name = node.attribute("name").unwrap_or("");
+        let (lang, class) =
+            if node.has_tag_name("WidgetStyle") && name.eq_ignore_ascii_case("Default Style") {
+                ("", "")
+            } else if node.has_tag_name("WordsStyle") {
+                let Some(parent) = node
+                    .parent_element()
+                    .filter(|p| p.has_tag_name("LexerType"))
+                else {
+                    continue;
+                };
+                if standalone_js && parent.attribute("name") == Some("javascript") {
+                    continue;
+                }
+                let Some(id) = parent.attribute("name").and_then(language) else {
+                    continue;
+                };
+                let Some(class) = token(name) else { continue };
+                (id, class)
+            } else {
+                continue;
+            };
+        if out.get(lang, class) == TokenStyle::default() {
+            out.set(lang, class, value(node)?);
+        }
+    }
+    if out.is_empty() {
+        Err(INVALID)
+    } else {
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn uses_standalone_javascript_and_resolves_lexer_aliases() {
+        let xml = r#"<NotepadPlus><LexerStyles><LexerType name="javascript"><WordsStyle name="WORD" fgColor="FFFFFF"/></LexerType><LexerType name="javascript.js"><WordsStyle name="INSTRUCTION WORD" fgColor="0000FF"/></LexerType></LexerStyles></NotepadPlus>"#;
+        assert_eq!(
+            parse(xml).unwrap().get("javascript", "keyword").foreground,
+            Some(0xff)
+        );
+        for id in [
+            "fcST",
+            "cs",
+            "caml",
+            "fortran",
+            "fortran77",
+            "props",
+            "makefile",
+        ] {
+            assert!(language(id).is_some());
+        }
+    }
+
+    #[test]
+    fn imports_default_and_lexer_styles_preserving_font_bits_and_color_mask() {
+        let xml = r#"<NotepadPlus><GlobalStyles><WidgetStyle name="Default Style" fgColor="FFFFFF" bgColor="102030"/></GlobalStyles><LexerStyles><LexerType name="js"><WordsStyle name="INSTRUCTION WORD" fgColor="0055CC" bgColor="000000" colorStyle="1" fontStyle="7"/><WordsStyle name="COMMENT LINE" fgColor="BBBBBB"/></LexerType></LexerStyles></NotepadPlus>"#;
+        let result = parse(xml).unwrap();
+        assert_eq!(
+            result.effective("javascript", "keyword"),
+            TokenStyle {
+                foreground: Some(0x55cc),
+                background: None,
+                font: Some(7)
+            }
+        );
+        assert_eq!(result.effective("rust", "").background, Some(0x102030));
+        assert_eq!(
+            result.effective("javascript", "comment").foreground,
+            Some(0xbbbbbb)
+        );
+        assert!(parse(&xml.replace("0055CC", "red")).is_err());
+        let monokai = xml.replace("fontStyle=\"7\"", "fontStyle=\"10\"");
+        let style = parse(&monokai).unwrap().get("javascript", "keyword");
+        assert_eq!(style.font, Some(2));
+        assert_eq!(style.foreground, Some(0x55cc));
+        assert!(parse(&xml.replace("fontStyle=\"7\"", "fontStyle=\"bad\"")).is_err());
+        assert!(parse("<NotepadPlus/>").is_err());
+        assert!(parse("<!DOCTYPE x><NotepadPlus/>").is_err());
+    }
+}

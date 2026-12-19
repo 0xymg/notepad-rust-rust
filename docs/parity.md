@@ -1,10 +1,10 @@
 # Notepad++ compatibility checklist
 
-Reference snapshot for NotepadRR 0.9.28, build 48, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.29, build 49, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
-The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). Version 0.9.28 improves paged navigation, manual line hiding and clipboard decoding. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.
+The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). Version 0.9.29 adds controls for styling, shortcuts, result searches, invisible characters, selection highlighting and tag matching. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.
 
 ### Gaps a tester can reproduce
 
@@ -13,6 +13,15 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Compatibility checks for 0.9.29
+
+- Import a Notepad++ theme such as Monokai, preview a language-specific override and cancel. Repeat with Apply styles and check another window. Verify mapped token colors separately from unsupported widget styles and fonts.
+- Replace a default shortcut, try a conflicting macro key, clear a language shortcut and reset it. Reopen the app to check persistence. Dynamic tab and named Run entries are outside the mapper.
+- Refine a Find All result by full document and then by matching lines. Compare line numbers with mixed line endings. Go back, edit a source and check the stale-result warning.
+- Show control characters, CR, CRLF, LF, spaces, tabs and soft wraps. Compare copied and saved text before and after toggling the marks.
+- Select a whole word in a split view. Change case sensitivity and switch tabs quickly. Check that marks from Find remain independent and that large selections and views respect the [documented limits](guide.md).
+- Check nested HTML and case-sensitive XML tags with attributes, quoted angle brackets, comments and CDATA. Test an incomplete edit and then restore the closing tag.
 
 ### Compatibility checks for 0.9.28
 

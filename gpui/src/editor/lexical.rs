@@ -16,6 +16,7 @@ use std::{cell::RefCell, ops::Range, rc::Rc};
 
 mod rules;
 pub(super) mod structure;
+mod styled;
 
 fn custom(def: &UserLanguage) -> Result<Rules, regex::Error> {
     let line = format!("{}.*", regex::escape(&def.line_comment));
@@ -71,7 +72,7 @@ pub(super) fn validate(def: &UserLanguage) -> Result<(), String> {
 
 pub(super) fn for_language(defs: &[UserLanguage], id: &str) -> InputHighlighterFactory {
     let Some(def) = udl::find(defs, id) else {
-        return factory();
+        return styled::wrap(factory());
     };
     if def.grammar.is_some() {
         return udl::grammar::factory(def);

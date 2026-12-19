@@ -17,6 +17,7 @@ struct CloneView {
     _focus: Subscription,
     marks: input::GutterDecorationCollection,
     highlights: find::Highlights,
+    smart: smart::Layers,
 }
 
 #[derive(Default)]
@@ -40,6 +41,10 @@ impl Panes {
             let slot = usize::from(pair[1] == old);
             pair[slot] = next;
         }
+    }
+
+    pub(super) fn mirror_smart(&self) -> Option<&smart::Layers> {
+        self.cloned.as_ref().map(|v| &v.smart)
     }
 
     pub(super) fn mirror(&self) -> Option<&Entity<EditorState>> {
@@ -219,6 +224,7 @@ impl Pad {
                 .active_line_only_when_focused(self.settings.prefs.focused_line)
                 .soft_wrap(tab.wrap)
                 .default_value(value);
+            state.nrr_set_symbols(self.settings.prefs.symbols, tab.classic_mac, cx);
             #[cfg(feature = "syntax")]
             state.set_highlighter_factory(lexical::for_language(&self.definitions, &lang), cx);
             state.nrr_set_direction(tab.rtl, cx);
@@ -243,6 +249,7 @@ impl Pad {
             e.create_gutter_decorations_collection(vec![], cx)
         });
         let highlights = mirror.update(cx, find::Highlights::new);
+        let smart = mirror.update(cx, smart::Layers::new);
         self.panes = Panes {
             cloned: Some(CloneView {
                 source,
@@ -251,6 +258,7 @@ impl Pad {
                 _focus: focus,
                 marks,
                 highlights,
+                smart,
             }),
             ..Panes::default()
         };
@@ -463,7 +471,9 @@ impl Pad {
         let inactive = |side: usize| self.panes.cloned.as_ref().filter(|v| v.active_side != side);
         let editor = |i: usize, side: usize| {
             let tab = &self.tabs[i];
-            Editor::new(inactive(side).map_or(&tab.editor, |v| &v.mirror))
+            let editor = Editor::new(inactive(side).map_or(&tab.editor, |v| &v.mirror));
+            self.settings
+                .style_editor(editor, &tab.editor.read(cx).language_name())
                 .readonly(
                     tab.read_only
                         || inactive(side).is_some()

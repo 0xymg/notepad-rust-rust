@@ -14,6 +14,9 @@ mod views;
 pub(crate) use desktop::route_files;
 use file_actions::{Output, SaveMode, SaveResult};
 mod shortcuts;
+mod smart;
+mod symbols;
+mod tags;
 mod toolbar;
 mod tools;
 mod updates;
@@ -115,6 +118,7 @@ actions!(
         ToggleMap,
         ToggleDocuments,
         ToggleResults,
+        FindInResults,
         NextResult,
         PreviousResult,
         CompleteWord,
@@ -324,6 +328,7 @@ fn native_menus(items: Vec<Menu>, turkish: bool, cx: &mut App) {
 
 #[derive(Default, Clone, Copy)]
 struct ViewChecks {
+    symbols: rspad::recovery::preferences::Preferences,
     outline: bool,
     folders: bool,
     map: bool,
@@ -538,6 +543,7 @@ fn document_menus(
                 MenuItem::action("Mark…", MarkDialog),
                 MenuItem::Separator,
                 MenuItem::action("Search Results Window", ToggleResults),
+                MenuItem::action("Find in Search Results…", FindInResults),
                 MenuItem::action("Next Search Result", NextResult),
                 MenuItem::action("Previous Search Result", PreviousResult),
                 MenuItem::Separator,
@@ -578,7 +584,7 @@ fn document_menus(
             MenuItem::action("Function List", ShowFunctionList).checked(checks.outline),
             MenuItem::action("Toggle Toolbar", ToggleToolbar),
             MenuItem::action("Toggle Line Numbers", ToggleNumbers),
-            MenuItem::action("Toggle Whitespace", ToggleWhitespace),
+            symbols::menu(checks.symbols),
             MenuItem::Separator,
             MenuItem::action("Split or Join Editors", SplitView),
             MenuItem::action("Clone to Other View", CloneView),
@@ -698,6 +704,7 @@ struct Tab {
     selection_anchor: Option<(usize, bool)>,
     occurrence_session: Option<transform::OccurrenceSession>,
     highlights: find::Highlights,
+    smart: smart::Layers,
     revision: u64,
     saved: u64,
     output_encoding: Option<String>,
@@ -731,6 +738,7 @@ pub struct Pad {
     updates: updates::State,
     find: Option<find::Panel>,
     results: find::Results,
+    smart: smart::State,
     projects: projects::Projects,
     folders: folders::Folders,
     map: Option<document_map::Map>,
@@ -791,6 +799,7 @@ impl Pad {
             updates: updates::State::default(),
             find: None,
             results: Default::default(),
+            smart: Default::default(),
             projects: projects::Projects::default(),
             folders: Default::default(),
             map: None,
@@ -926,6 +935,7 @@ impl Pad {
                 .active_line_only_when_focused(self.settings.prefs.focused_line)
                 .soft_wrap(false)
                 .default_value(value);
+            state.nrr_set_symbols(self.settings.prefs.symbols, classic_mac, cx);
             #[cfg(feature = "syntax")]
             state.set_highlighter_factory(lexical::for_language(&self.definitions, &lang), cx);
             completion::configure(
@@ -945,6 +955,7 @@ impl Pad {
             state.create_gutter_decorations_collection(vec![], cx)
         });
         let highlights = editor.update(cx, find::Highlights::new);
+        let smart = editor.update(cx, smart::Layers::new);
         let (edits, changes, cursor) = Self::subscriptions(&editor, window, cx);
         self.tabs.push(Tab {
             monitor: None,
@@ -961,6 +972,7 @@ impl Pad {
             selection_anchor: None,
             occurrence_session: None,
             highlights,
+            smart,
             revision: 0,
             saved: 0,
             output_encoding: None,
@@ -1490,6 +1502,7 @@ impl Render for Pad {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_page_line(cx);
         self.sync_clone(cx);
+        self.refresh_smart(cx);
         self.prepare_views(cx);
         self.end_empty_post_it(w);
         let post_it = self.views.options.post_it;
@@ -1639,6 +1652,7 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &ToggleNumbers, w, cx| {
                 p.change_settings(Change::Numbers(!p.settings.prefs.numbers), w, cx)
             }))
+            .on_action(cx.listener(|p, a: &symbols::Toggle, w, cx| p.toggle_symbol(*a, w, cx)))
             .on_action(cx.listener(|p, _: &ToggleWhitespace, w, cx| {
                 p.change_settings(Change::Whitespace(!p.settings.prefs.whitespace), w, cx)
             }))
@@ -1969,6 +1983,7 @@ impl Render for Pad {
                 }
             }))
             .on_action(cx.listener(|p, _: &ToggleResults, _, cx| p.toggle_results(cx)))
+            .on_action(cx.listener(|p, _: &FindInResults, w, cx| p.find_in_results(w, cx)))
             .on_action(cx.listener(|p, _: &NextResult, w, cx| p.next_result(false, w, cx)))
             .on_action(cx.listener(|p, _: &PreviousResult, w, cx| p.next_result(true, w, cx)))
             .on_action(

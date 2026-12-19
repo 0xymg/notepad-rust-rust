@@ -1,52 +1,202 @@
 use super::*;
-use std::collections::BTreeMap;
+use input::{Input, InputState};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashMap};
+
+type Overrides = BTreeMap<String, String>;
+
+// Existing shortcuts-v1.json entries are additional keys. A leading ! replaces
+// the defaults, and a bare ! disables the action's shortcuts entirely.
+const REPLACE: char = '!';
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    #[default]
+    Main,
+    Language,
+    Encoding,
+    Macros,
+}
 
 #[derive(Default)]
 pub(super) struct Mapper {
-    macros: bool,
-    extra: BTreeMap<String, String>,
+    group: Group,
+    extra: Overrides,
     defaults: Vec<KeyBinding>,
     listener: Option<Subscription>,
     message: String,
+    catalog: OnceCell<Vec<Command>>,
+    filter: Option<(Entity<InputState>, Subscription)>,
+    scroll: UniformListScrollHandle,
 }
 
-fn commands() -> Vec<(SharedString, Box<dyn Action>)> {
-    let mut seen = std::collections::HashSet::new();
-    document_menus(
+struct Command {
+    id: String,
+    group: Group,
+    path: Vec<SharedString>,
+    label: SharedString,
+    action: Box<dyn Action>,
+}
+
+impl Command {
+    fn title(&self, turkish: bool) -> SharedString {
+        let tr = |s: &SharedString| i18n::display(s.clone(), turkish);
+        let mut parts = self.path.iter().map(tr).collect::<Vec<_>>();
+        let label = if self.action.as_any().is::<syntax::SetLanguage>() {
+            self.label.clone()
+        } else {
+            tr(&self.label)
+        };
+        parts.push(label);
+        parts
+            .iter()
+            .map(|s| s.as_ref())
+            .collect::<Vec<&str>>()
+            .join(" › ")
+            .into()
+    }
+}
+
+// Use the original English menu, never translated labels or the order of the
+// commands. GPUI's Action::name alone identifies the type, not its arguments.
+fn commands() -> Vec<Command> {
+    fn collect(menu: Menu, path: &mut Vec<SharedString>, out: &mut Vec<Command>) {
+        path.push(menu.name);
+        for item in menu.items {
+            match item {
+                MenuItem::Submenu(sub) => collect(sub, path, out),
+                MenuItem::Action { name, action, .. } => {
+                    let any = action.as_any();
+                    let group = match path[0].as_ref() {
+                        "Macro" => Group::Macros,
+                        "Language" if any.is::<syntax::SetLanguage>() => Group::Language,
+                        "Encoding" => Group::Encoding,
+                        _ if path
+                            .get(1)
+                            .is_some_and(|p| p.as_ref() == "Open with Encoding") =>
+                        {
+                            Group::Encoding
+                        }
+                        _ => Group::Main,
+                    };
+                    let label = if any.is::<OpenWestern>() || any.is::<OpenTurkish>() {
+                        format!("Open as {name}").into()
+                    } else if any.is::<Encode4>() || any.is::<Encode5>() {
+                        format!("Convert to {name}").into()
+                    } else {
+                        name
+                    };
+                    out.push(Command {
+                        id: action.name().into(),
+                        group,
+                        path: path.clone(),
+                        label,
+                        action,
+                    });
+                }
+                _ => {}
+            }
+        }
+        path.pop();
+    }
+    let mut entries = Vec::new();
+    for menu in document_menus(
         languages::AUTO,
         &[],
         0,
         &[],
         ViewChecks::default(),
         &Default::default(),
-    )
-    .into_iter()
-    .flat_map(|m| m.items)
-    .chain(bookmarks::menu().items)
-    .chain(edit_extras::insert_menu().items)
-    .chain(edit_extras::paths_menu().items)
-    .chain(edit_extras::special_menu().items)
-    .chain(edit_extras::lock_menu(false).items)
-    .chain([
-        MenuItem::action("Open as Windows-1252…", OpenWestern),
-        MenuItem::action("Open as Windows-1254…", OpenTurkish),
-        MenuItem::action("Convert to Windows-1252", Encode4),
-        MenuItem::action("Convert to Windows-1254", Encode5),
-        MenuItem::action("Project Panel 1", ProjectOne),
-        MenuItem::action("Project Panel 2", ProjectTwo),
-        MenuItem::action("Project Panel 3", ProjectThree),
-    ])
-    .filter_map(|item| {
-        if let MenuItem::Action { name, action, .. } = item
-            && !action.as_any().is::<syntax::SetLanguage>()
-            && seen.insert(action.name())
+    ) {
+        collect(menu, &mut Vec::new(), &mut entries);
+    }
+    collect(
+        Menu::new("File").items([
+            MenuItem::action("Edit Large File", EditLargeFile),
+            MenuItem::action("Quit NotepadRR", Quit),
+        ]),
+        &mut Vec::new(),
+        &mut entries,
+    );
+
+    let mut by_type: HashMap<_, Vec<usize>> = HashMap::new();
+    let mut unique: Vec<Command> = Vec::new();
+    for entry in entries {
+        let indices = by_type.entry(entry.action.name()).or_default();
+        if indices
+            .iter()
+            .any(|&i| unique[i].action.partial_eq(entry.action.as_ref()))
         {
-            Some((name, action))
-        } else {
-            None
+            continue;
         }
-    })
-    .collect()
+        indices.push(unique.len());
+        unique.push(entry);
+    }
+    for indices in by_type.values().filter(|v| v.len() > 1) {
+        for &i in indices {
+            let item = &mut unique[i];
+            item.id = format!("{}|{}", item.action.name(), item.title(false));
+        }
+    }
+    unique
+}
+
+fn migrate(saved: Overrides, commands: &[Command]) -> Overrides {
+    let mut result = Overrides::new();
+    for (name, value) in saved {
+        if let Some(item) = commands.iter().find(|c| c.id == name) {
+            result.insert(item.id.clone(), value);
+        } else if let Some(item) = commands.iter().find(|c| {
+            // The old, shallow menu walker encountered Proper Case before any
+            // other Edit command. Keep those bindings on the original action.
+            c.action.name() == name
+                && c.action
+                    .as_any()
+                    .downcast_ref::<transform::Edit>()
+                    .is_none_or(|a| a.0 == transform::Op::Proper(true))
+        }) {
+            result.entry(item.id.clone()).or_insert(value);
+        }
+    }
+    result
+}
+
+fn retained_defaults(
+    defaults: &[KeyBinding],
+    entries: &[Command],
+    overrides: &Overrides,
+) -> Vec<KeyBinding> {
+    let removed: Vec<_> = entries
+        .iter()
+        .filter(|item| {
+            overrides
+                .get(&item.id)
+                .is_some_and(|v| v.starts_with(REPLACE))
+        })
+        .map(|item| item.action.as_ref())
+        .collect();
+    defaults
+        .iter()
+        .filter(|b| !removed.iter().any(|a| b.action().partial_eq(*a)))
+        .cloned()
+        .collect()
+}
+
+fn allowed(stroke: &Keystroke) -> bool {
+    stroke.modifiers.platform
+        || stroke.modifiers.control
+        || stroke
+            .key
+            .strip_prefix('f')
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (1..=24).contains(&n))
+}
+
+fn conflicts(bindings: &[KeyBinding], stroke: &Keystroke) -> bool {
+    // A one-key binding also collides with the start of a longer chord.
+    bindings
+        .iter()
+        .any(|b| b.match_keystrokes(std::slice::from_ref(stroke)).is_some())
 }
 
 impl Mapper {
@@ -62,7 +212,11 @@ impl Mapper {
         self.message.clear();
     }
 
-    pub fn restore(&mut self, saved: std::io::Result<BTreeMap<String, String>>, cx: &mut App) {
+    fn entries(&self) -> &[Command] {
+        self.catalog.get_or_init(commands)
+    }
+
+    pub fn restore(&mut self, saved: std::io::Result<Overrides>, cx: &mut App) {
         self.defaults = cx.key_bindings().borrow().bindings().cloned().collect();
         let Ok(saved) = saved else {
             self.message = "Could not read custom shortcuts".into();
@@ -71,60 +225,128 @@ impl Mapper {
         if saved.is_empty() {
             return;
         }
-        let actions = commands();
-        for (name, key) in saved {
-            if let Some((_, action)) = actions.iter().find(|(_, a)| a.name() == name)
-                && let Ok(stroke) = Keystroke::parse_with_os(&key, cx.platform_info().os)
-                && Self::allowed(&stroke, cx)
-                && let Ok(binding) =
-                    KeyBinding::load(&key, action.boxed_clone(), None, false, None, cx)
-            {
-                self.extra.insert(name, key);
-                cx.bind_keys([binding]);
+        let mut overrides = migrate(saved, self.entries());
+        // Remove invalid overrides before installing anything. Recompute the
+        // defaults after each rejection so a corrupt replacement cannot
+        // silently disable its original key.
+        loop {
+            match self.plan(&overrides, cx) {
+                Ok(bindings) => {
+                    self.extra = overrides;
+                    cx.clear_key_bindings();
+                    cx.bind_keys(bindings);
+                    return;
+                }
+                Err(id) => {
+                    overrides.remove(&id);
+                    self.message = "Skipped invalid or conflicting shortcuts".into();
+                }
             }
         }
     }
 
-    fn allowed(stroke: &Keystroke, cx: &App) -> bool {
-        (stroke.modifiers.platform || stroke.modifiers.control)
-            && cx
-                .key_bindings()
-                .borrow()
-                .all_bindings_for_input(std::slice::from_ref(stroke))
-                .is_empty()
-    }
-
-    fn rebuild(&self, cx: &mut App) {
-        let mut bindings = self.defaults.clone();
-        for (_, action) in commands() {
-            if let Some(key) = self.extra.get(action.name())
-                && let Ok(binding) = KeyBinding::load(key, action, None, false, None, cx)
+    fn plan(&self, overrides: &Overrides, cx: &App) -> Result<Vec<KeyBinding>, String> {
+        let entries = self.entries();
+        let mut result = retained_defaults(&self.defaults, entries, overrides);
+        for (id, value) in overrides {
+            let key = value.strip_prefix(REPLACE).unwrap_or(value);
+            if value == "!" {
+                continue;
+            }
+            let Some(entry) = entries.iter().find(|e| e.id == *id) else {
+                return Err(id.clone());
+            };
+            let Ok(stroke) = Keystroke::parse_with_os(key, cx.platform_info().os) else {
+                return Err(id.clone());
+            };
+            if !allowed(&stroke)
+                || key.chars().any(char::is_whitespace)
+                || conflicts(&result, &stroke)
             {
-                bindings.push(binding);
+                return Err(id.clone());
+            }
+            // Respect the original input scope (e.g. editor-only commands).
+            let mut predicates = Vec::new();
+            for binding in self
+                .defaults
+                .iter()
+                .filter(|b| b.action().partial_eq(entry.action.as_ref()))
+            {
+                let predicate = binding.predicate();
+                if !predicates.contains(&predicate) {
+                    predicates.push(predicate);
+                }
+            }
+            if predicates.is_empty() {
+                predicates.push(None);
+            }
+            for predicate in predicates {
+                let binding =
+                    KeyBinding::load(key, entry.action.boxed_clone(), predicate, false, None, cx)
+                        .map_err(|_| id.clone())?;
+                result.push(binding);
             }
         }
-        cx.clear_key_bindings();
-        cx.bind_keys(bindings);
+        Ok(result)
     }
 }
 
 impl Pad {
-    fn assign_key(&mut self, command: &str, key: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn prepare_shortcut_filter(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let tr = i18n::labels(self.settings.prefs.turkish);
+        let filter =
+            cx.new(|cx| InputState::new(w, cx).placeholder(tr("Filter commands or shortcuts")));
+        let change = cx.subscribe(&filter, |p, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                p.shortcuts.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                cx.notify();
+            }
+        });
+        self.shortcuts.filter = Some((filter, change));
+        self.shortcuts.scroll = UniformListScrollHandle::new();
+    }
+
+    fn assign_key(&mut self, command: &str, value: Option<String>, cx: &mut Context<Self>) {
+        self.shortcuts.cancel();
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let Some(store) = &self.recovery.store else {
+            self.shortcuts.message = tr("Settings store unavailable").into();
+            cx.notify();
             return;
         };
-        let mut extra = self.shortcuts.extra.clone();
-        if let Some(key) = key {
-            extra.insert(command.into(), key);
+        let mut overrides = self.shortcuts.extra.clone();
+        if let Some(value) = value {
+            overrides.insert(command.into(), value);
         } else {
-            extra.remove(command);
+            overrides.remove(command);
         }
-        self.shortcuts.cancel();
-        if let Err(e) = store.save_shortcuts(&extra) {
-            self.shortcuts.message = format!("Could not save shortcut · {e}");
+        let Ok(bindings) = self.shortcuts.plan(&overrides, cx) else {
+            self.shortcuts.message =
+                tr("Shortcut conflict. Clear the other assignment first.").into();
+            cx.notify();
+            return;
+        };
+        // A reset can reintroduce a default that has since been assigned to a macro.
+        if self
+            .shortcuts
+            .entries()
+            .iter()
+            .find(|e| e.id == command)
+            .is_some_and(|item| {
+                bindings.iter().any(|b| {
+                    b.action().partial_eq(item.action.as_ref())
+                        && b.keystrokes().len() == 1
+                        && self.macro_shortcut_in_use(b.keystrokes()[0].inner(), cx)
+                })
+            })
+        {
+            self.shortcuts.message = tr("Shortcut already used by a macro").into();
+        } else if let Err(e) = store.save_shortcuts(&overrides) {
+            self.shortcuts.message = format!("{} · {e}", tr("Could not save shortcut"));
         } else {
-            self.shortcuts.extra = extra;
-            self.shortcuts.rebuild(cx);
+            self.shortcuts.extra = overrides;
+            cx.clear_key_bindings();
+            cx.bind_keys(bindings);
             for peer in self.peers(cx) {
                 peer.update(cx, |p, cx| {
                     p.shortcuts.extra = self.shortcuts.extra.clone();
@@ -139,28 +361,42 @@ impl Pad {
 
     fn capture_shortcut(
         &mut self,
-        command: &'static str,
+        command: String,
         label: SharedString,
+        add: bool,
         cx: &mut Context<Self>,
     ) {
+        let tr = i18n::labels(self.settings.prefs.turkish);
         if self.recovery.store.is_none() {
-            self.shortcuts.message = "Settings store unavailable".into();
+            self.shortcuts.message = tr("Settings store unavailable").into();
             cx.notify();
             return;
         }
         let pad = cx.weak_entity();
-        self.shortcuts.message = format!("{label} · Press a shortcut or Escape to cancel");
-        self.shortcuts.listener = Some(cx.intercept_keystrokes(move |ev, _, cx| {
+        let window = self.handle;
+        self.shortcuts.message =
+            format!("{label} · {}", tr("Press a shortcut or Escape to cancel"));
+        self.shortcuts.listener = Some(cx.intercept_keystrokes(move |ev, w, cx| {
+            if w.window_handle() != window {
+                return;
+            }
             cx.stop_propagation();
             let stroke = &ev.keystroke;
             let _ = pad.update(cx, |p, cx| {
                 if stroke.key == "escape" {
                     p.shortcuts.cancel();
-                } else if !Mapper::allowed(stroke, cx) || p.macro_shortcut_in_use(stroke, cx) {
+                } else if !allowed(stroke) {
                     p.shortcuts.message =
-                        "Use an unused Command or Control combination, or Escape".into();
+                        tr("Use Command, Control or F1–F24. Escape cancels.").into();
+                } else if p.macro_shortcut_in_use(stroke, cx) {
+                    p.shortcuts.message = tr("Shortcut already used by a macro").into();
                 } else {
-                    p.assign_key(command, Some(stroke.unparse(cx.platform_info().os)), cx);
+                    let key = stroke.unparse(cx.platform_info().os);
+                    p.assign_key(
+                        &command,
+                        Some(if add { key } else { format!("{REPLACE}{key}") }),
+                        cx,
+                    );
                 }
                 cx.notify();
             });
@@ -168,62 +404,200 @@ impl Pad {
         cx.notify();
     }
 
+    fn shortcut_row(&self, index: usize, colors: chrome::Colors, cx: &Context<Self>) -> AnyElement {
+        let tr = i18n::labels(self.settings.prefs.turkish);
+        let item = &self.shortcuts.entries()[index];
+        let title = item.title(self.settings.prefs.turkish);
+        let custom = self.shortcuts.extra.contains_key(&item.id);
+        let mut shortcuts = Vec::new();
+        for binding in cx
+            .key_bindings()
+            .borrow()
+            .bindings_for_action(item.action.as_ref())
+        {
+            let display = binding
+                .keystrokes()
+                .iter()
+                .map(|s| s.display(cx.platform_info().os).to_string())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !shortcuts.contains(&display) {
+                shortcuts.push(display);
+            }
+        }
+        let assigned = !shortcuts.is_empty();
+        let shortcut = if assigned {
+            shortcuts.join(" / ")
+        } else {
+            "—".into()
+        };
+        let button = |label: &'static str| {
+            div()
+                .id((label, index))
+                .role(Role::Button)
+                .aria_label(tr(label))
+                .cursor_pointer()
+                .rounded_sm()
+                .px_2()
+                .hover(move |d| d.bg(rgb(colors.line)))
+                .child(tr(label))
+        };
+        let command = item.id.clone();
+        let label = title.clone();
+        div()
+            .id(("shortcut-row", index))
+            .flex()
+            .h(px(26.))
+            .items_center()
+            .hover(move |d| d.bg(rgb(colors.soft)))
+            .child(
+                div()
+                    .id(("change-shortcut", index))
+                    .role(Role::Button)
+                    .aria_label(title.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .h_full()
+                    .cursor_pointer()
+                    .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+                    .child(div().text_color(rgb(colors.muted)).child(shortcut))
+                    .on_click(cx.listener(move |p, _, _, cx| {
+                        p.capture_shortcut(command.clone(), label.clone(), false, cx)
+                    })),
+            )
+            .child(
+                div()
+                    .w(px(171.))
+                    .flex()
+                    .justify_end()
+                    .when(assigned && !custom, |row| {
+                        let command = item.id.clone();
+                        row.child(button("Add").on_click(cx.listener(move |p, _, _, cx| {
+                            p.capture_shortcut(command.clone(), title.clone(), true, cx)
+                        })))
+                    })
+                    .when(assigned, |row| {
+                        let command = item.id.clone();
+                        let has_default = self
+                            .shortcuts
+                            .defaults
+                            .iter()
+                            .any(|b| b.action().partial_eq(item.action.as_ref()));
+                        row.child(button("Clear").on_click(cx.listener(move |p, _, _, cx| {
+                            p.assign_key(&command, has_default.then(|| REPLACE.to_string()), cx)
+                        })))
+                    })
+                    .when(custom, |row| {
+                        let command = item.id.clone();
+                        row.child(button("Reset").on_click(
+                            cx.listener(move |p, _, _, cx| p.assign_key(&command, None, cx)),
+                        ))
+                    }),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn shortcut_panel(
         &self,
         colors: chrome::Colors,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let msg = if self.shortcuts.message.is_empty() {
-            "Click a command to add a shortcut. Built-in shortcuts stay available."
+            tr("Click a name to set or replace its shortcuts. Add keeps the defaults.")
         } else {
             &self.shortcuts.message
         };
-        let bindings = cx.key_bindings();
-        let keys = bindings.borrow();
-        let tr = i18n::labels(self.settings.prefs.turkish);
-        let macro_tab = self.shortcuts.macros;
+        let active = self.shortcuts.group;
         let tabs = div()
             .flex()
             .gap_1()
             .id("shortcut-tabs")
             .role(Role::TabList)
             .children(
-                [("Main menu", false), ("Macros", true)].map(|(name, macros)| {
+                [
+                    ("Main menu", Group::Main),
+                    ("Language", Group::Language),
+                    ("Encoding", Group::Encoding),
+                    ("Macros", Group::Macros),
+                ]
+                .map(|(name, group)| {
                     div()
                         .id(name)
                         .role(Role::Tab)
-                        .aria_label(name)
-                        .aria_selected(macros == macro_tab)
+                        .aria_label(tr(name))
+                        .aria_selected(group == active)
                         .rounded_t_md()
                         .px_3()
                         .py_2()
                         .cursor_pointer()
-                        .when(macros == macro_tab, |s| {
+                        .when(group == active, |s| {
                             s.bg(rgb(colors.soft)).font_weight(FontWeight::MEDIUM)
                         })
                         .hover(move |s| s.bg(rgb(colors.soft)))
                         .child(tr(name))
                         .on_click(cx.listener(move |p, _, _, cx| {
                             p.shortcuts.cancel();
-                            p.shortcuts.macros = macros;
+                            p.shortcuts.group = group;
+                            p.shortcuts.scroll.scroll_to_item(0, ScrollStrategy::Top);
                             cx.notify();
                         }))
                 }),
             );
-        let entries = commands().into_iter().filter(move |(_, a)| {
-            let action = a.as_any();
-            macro_tab
-                == (action.is::<RecordMacro>()
-                    || action.is::<PlayMacro>()
-                    || action.is::<RepeatMacro>()
-                    || action.is::<SavedMacros>()
-                    || action.is::<ClearMacro>())
-        });
+        let filter = self.shortcuts.filter.as_ref().map(|(input, _)| input);
+        let query = filter
+            .map(|input| input.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
+        let bindings = cx.key_bindings();
+        let keys = bindings.borrow();
+        let os = cx.platform_info().os;
+        let rows: Vec<_> = self
+            .shortcuts
+            .entries()
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.group == active)
+            .filter(|(_, item)| {
+                query.is_empty()
+                    || item
+                        .title(self.settings.prefs.turkish)
+                        .to_lowercase()
+                        .contains(&query)
+                    || keys
+                        .bindings_for_action(item.action.as_ref())
+                        .any(|binding| {
+                            binding.keystrokes().iter().any(|key| {
+                                key.unparse(os).to_lowercase().contains(&query)
+                                    || key.display(os).to_string().to_lowercase().contains(&query)
+                            })
+                        })
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let list = uniform_list(
+            ("shortcut-commands", active as usize),
+            rows.len(),
+            cx.processor(move |p, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|i| p.shortcut_row(rows[i], colors, cx))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.shortcuts.scroll)
+        .h(px(238.))
+        .w_full();
         div()
             .flex()
             .flex_col()
             .gap_1()
             .child(tabs)
+            .when_some(filter, |s, field| {
+                s.child(Input::new(field).aria_label(tr("Filter commands or shortcuts")))
+            })
             .child(
                 div()
                     .flex()
@@ -232,68 +606,9 @@ impl Pad {
                     .py_1()
                     .bg(rgb(colors.soft))
                     .child(tr("Name"))
-                    .child(tr("Shortcut")),
+                    .child(div().mr(px(171.)).child(tr("Shortcut"))),
             )
-            .child(
-                div()
-                    .id("shortcut-commands")
-                    .h(px(255.))
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .children(entries.map(|(label, action)| {
-                                let label = i18n::display(label, self.settings.prefs.turkish);
-                                let command = action.name();
-                                let custom = self.shortcuts.extra.contains_key(command);
-                                let shortcut = keys
-                                    .bindings_for_action(action.as_ref())
-                                    .next_back()
-                                    .and_then(|b| b.keystrokes().first())
-                                    .map(|s| s.unparse(cx.platform_info().os))
-                                    .unwrap_or_else(|| "—".into());
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .child(
-                                        div()
-                                            .id(command)
-                                            .role(Role::Button)
-                                            .aria_label(label.clone())
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .px_2()
-                                            .py_1()
-                                            .cursor_pointer()
-                                            .rounded_md()
-                                            .hover(move |s| s.bg(rgb(colors.soft)))
-                                            .child(div().flex_1().truncate().child(label.clone()))
-                                            .child(
-                                                div().text_color(rgb(colors.muted)).child(shortcut),
-                                            )
-                                            .on_click(cx.listener(move |p, _, _, cx| {
-                                                p.capture_shortcut(command, label.clone(), cx)
-                                            })),
-                                    )
-                                    .when(custom, |s| {
-                                        s.child(
-                                            div()
-                                                .id(SharedString::from(format!("reset-{command}")))
-                                                .cursor_pointer()
-                                                .px_2()
-                                                .child("Reset")
-                                                .on_click(cx.listener(move |p, _, _, cx| {
-                                                    p.assign_key(command, None, cx)
-                                                })),
-                                        )
-                                    })
-                            })),
-                    ),
-            )
+            .child(list)
             .child(
                 div()
                     .py_1()
@@ -305,6 +620,145 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
+    use super::{
+        Group, KeyBinding, Keystroke, Overrides, Save, SaveAs, ZoomIn, allowed, commands,
+        conflicts, migrate, retained_defaults, transform,
+    };
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn nested_and_parameterized_menu_entries_have_distinct_identifiers() {
+        let catalog = commands();
+        let mut ids = BTreeSet::new();
+        for entry in &catalog {
+            assert!(
+                ids.insert(entry.id.as_str()),
+                "duplicate shortcut key {}",
+                entry.id
+            );
+        }
+        let count = |group| catalog.iter().filter(|e| e.group == group).count();
+        assert_eq!(count(Group::Language), super::languages::MODES.len());
+        assert_eq!(count(Group::Encoding), 3 * super::Encoding::ALL.len() - 2);
+        let id = |title: &str| {
+            &catalog
+                .iter()
+                .find(|e| e.title(false).as_ref() == title)
+                .unwrap_or_else(|| panic!("missing {title}"))
+                .id
+        };
+        assert_ne!(
+            id("Search › Jump Up › 1st Style"),
+            id("Search › Jump Down › 1st Style")
+        );
+        assert_ne!(
+            id("Format › Proper Case"),
+            id("Format › Proper Case (blend)")
+        );
+        assert_ne!(id("View › Fold Level › 1"), id("View › Unfold Level › 1"));
+        assert_ne!(
+            id("Edit › Occurrences › Select Next Occurrence › Match Case"),
+            id("Edit › Occurrences › Select All Occurrences › Match Case")
+        );
+        assert_ne!(
+            id("Tools › MD5 › Generate…"),
+            id("Tools › SHA-256 › Generate…")
+        );
+        assert!(
+            catalog
+                .iter()
+                .any(|e| e.label.as_ref() == "Edit Large File")
+        );
+    }
+
+    #[test]
+    fn migrate_preserves_previously_reachable_variants_and_user_keys() {
+        let catalog = commands();
+        let proper = catalog
+            .iter()
+            .find(|e| e.label.as_ref() == "Proper Case")
+            .unwrap();
+        let blend = catalog
+            .iter()
+            .find(|e| e.label.as_ref() == "Proper Case (blend)")
+            .unwrap();
+        let saved = Overrides::from([
+            (proper.action.name().to_owned(), "cmd-shift-7".to_owned()),
+            (blend.id.clone(), "!f8".to_owned()),
+            ("missing".into(), "ctrl-3".into()),
+        ]);
+        let migrated = migrate(saved, &catalog);
+        assert_eq!(migrated.len(), 2);
+        assert_eq!(migrated[&proper.id], "cmd-shift-7");
+        assert_eq!(migrated[&blend.id], "!f8");
+        assert_eq!(migrate(migrated.clone(), &catalog), migrated);
+    }
+
+    #[test]
+    fn clear_and_replace_only_remove_the_selected_action_and_reset_restores_all() {
+        let catalog = commands();
+        let defaults = vec![
+            KeyBinding::new("cmd-s", Save, None),
+            KeyBinding::new("cmd-shift-s", SaveAs, None),
+            KeyBinding::new("cmd-=", ZoomIn, None),
+            KeyBinding::new("cmd-+", ZoomIn, None),
+            KeyBinding::new(
+                "cmd-j",
+                transform::Edit(transform::Op::JoinLines),
+                Some("Input && mode == editor"),
+            ),
+            KeyBinding::new(
+                "cmd-/",
+                transform::Edit(transform::Op::ToggleLineComment),
+                Some("Input && mode == editor"),
+            ),
+        ];
+        let id = |label: &str| {
+            catalog
+                .iter()
+                .find(|e| e.label.as_ref() == label)
+                .unwrap()
+                .id
+                .clone()
+        };
+        let mut overrides = Overrides::from([
+            (id("Save"), "cmd-alt-z".to_owned()),
+            (id("Increase Font Size"), "!".to_owned()),
+            (id("Join Lines"), "!ctrl-j".to_owned()),
+        ]);
+        let kept = retained_defaults(&defaults, &catalog, &overrides);
+        assert_eq!(kept.len(), 3);
+        assert!(kept[0].action().as_any().is::<Save>());
+        assert!(kept[1].action().as_any().is::<SaveAs>());
+        assert!(
+            kept[2]
+                .action()
+                .partial_eq(&transform::Edit(transform::Op::ToggleLineComment))
+        );
+        assert!(kept[2].predicate().is_some());
+        overrides.clear();
+        assert_eq!(
+            retained_defaults(&defaults, &catalog, &overrides).len(),
+            defaults.len()
+        );
+    }
+
+    #[test]
+    fn assignment_checks_complete_bindings_and_prefixes() {
+        let bindings = vec![
+            KeyBinding::new("cmd-k cmd-s", Save, None),
+            KeyBinding::new("cmd-shift-s", SaveAs, Some("Input")),
+        ];
+        let stroke = |s| Keystroke::parse(s).unwrap();
+        assert!(conflicts(&bindings, &stroke("cmd-k")));
+        assert!(conflicts(&bindings, &stroke("cmd-shift-s")));
+        assert!(!conflicts(&bindings, &stroke("ctrl-j")));
+        assert!(allowed(&stroke("f12")));
+        assert!(allowed(&stroke("cmd-s")));
+        assert!(!allowed(&stroke("x")));
+        assert!(!allowed(&stroke("shift-x")));
+    }
+
     #[test]
     fn window_commands_are_mappable_and_new_window_works_on_welcome() {
         let actions = super::commands();
@@ -317,7 +771,7 @@ mod tests {
             assert_eq!(
                 actions
                     .iter()
-                    .filter(|(label, _)| label.as_ref() == name)
+                    .filter(|item| item.label.as_ref() == name)
                     .count(),
                 1,
                 "{name}"
@@ -384,7 +838,7 @@ mod tests {
             assert_eq!(
                 actions
                     .iter()
-                    .filter(|(label, _)| label.as_ref() == name)
+                    .filter(|item| item.label.as_ref() == name)
                     .count(),
                 1,
                 "{name}"
@@ -401,7 +855,7 @@ mod tests {
                 assert_eq!(
                     actions
                         .iter()
-                        .filter(|(_, other)| other.name() == action.name())
+                        .filter(|item| item.action.partial_eq(action.as_ref()))
                         .count(),
                     1,
                     "{}",

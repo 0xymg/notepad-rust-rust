@@ -1,3 +1,5 @@
+pub(super) mod styles;
+mod theme_xml;
 use super::*;
 use gpui_kit::component::{Theme, ThemeMode};
 use rspad::recovery::preferences::{Appearance, NewEncoding, Preferences, Typeface};
@@ -17,6 +19,7 @@ pub(super) enum Page {
     FileAssociation,
     Language,
     Indentation,
+    Highlighting,
     Searching,
     Backup,
     Completion,
@@ -36,6 +39,7 @@ const PAGES: &[(Page, &str)] = &[
     (Page::FileAssociation, "File Association"),
     (Page::Language, "Language"),
     (Page::Indentation, "Indentation"),
+    (Page::Highlighting, "Highlighting"),
     (Page::Searching, "Searching"),
     (Page::Backup, "Backup"),
     (Page::Completion, "Auto-Completion"),
@@ -49,6 +53,7 @@ pub(super) struct Settings {
     pub visible: bool,
     pub page: Page,
     finder_enabled: bool,
+    designer: Option<styles::Designer>,
     pending: Vec<Change>,
 }
 
@@ -63,6 +68,14 @@ pub(super) enum Change {
     Tabs(bool),
     Numbers(bool),
     Whitespace(bool),
+    Symbols(u8, bool),
+    SmartHighlight(bool),
+    SmartOther(bool),
+    SmartCase(bool),
+    SmartWhole(bool),
+    SmartUseFind(bool),
+    MatchTags(bool),
+    TagAttributes(bool),
     Toolbar(bool),
     BackupOnSave(bool),
     Large(bool),
@@ -108,6 +121,17 @@ impl Change {
             Self::Tabs(v) => prefs.hard_tabs = v,
             Self::Numbers(v) => prefs.numbers = v,
             Self::Whitespace(v) => prefs.whitespace = v,
+            Self::Symbols(mask, spaces) => {
+                prefs.symbols = mask;
+                prefs.whitespace = spaces;
+            }
+            Self::SmartHighlight(v) => prefs.smart_highlight = v,
+            Self::SmartOther(v) => prefs.smart_other = v,
+            Self::SmartCase(v) => prefs.smart_case = v,
+            Self::SmartWhole(v) => prefs.smart_whole = v,
+            Self::SmartUseFind(v) => prefs.smart_use_find = v,
+            Self::MatchTags(v) => prefs.match_tags = v,
+            Self::TagAttributes(v) => prefs.tag_attributes = v,
             Self::Toolbar(v) => prefs.toolbar = v,
             Self::BackupOnSave(v) => prefs.backup_on_save = v,
             Self::Large(v) => prefs.large_icons = v,
@@ -188,6 +212,7 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.restore_styles();
         let prefs = result.unwrap_or_else(|_| {
             self.status = "Could not read settings · using defaults".into();
             Preferences::default()
@@ -212,7 +237,11 @@ impl Pad {
 
     fn apply_settings(&mut self, prefs: Preferences, w: &mut Window, cx: &mut Context<Self>) {
         let old = std::mem::replace(&mut self.settings.prefs, prefs);
-        if old.turkish != prefs.turkish {
+        if old.turkish != prefs.turkish
+            || old.whitespace != prefs.whitespace
+            || old.symbols != prefs.symbols
+            || old.indent_guides != prefs.indent_guides
+        {
             self.frame.dirty = true;
         }
         if old.size != prefs.size {
@@ -254,6 +283,7 @@ impl Pad {
             || indent_changed
             || old.numbers != prefs.numbers
             || old.whitespace != prefs.whitespace
+            || old.symbols != prefs.symbols
         {
             for editor in self
                 .tabs
@@ -276,6 +306,9 @@ impl Pad {
                     }
                     if old.numbers != prefs.numbers {
                         state.set_line_number(prefs.numbers, w, cx);
+                    }
+                    if old.symbols != prefs.symbols {
+                        state.nrr_set_symbol_mask(prefs.symbols, cx);
                     }
                     if old.whitespace != prefs.whitespace {
                         state.set_show_whitespaces(prefs.whitespace, w, cx);
@@ -422,6 +455,12 @@ impl Pad {
         self.begin_dialog(w, cx);
         self.settings.visible = true;
         self.settings.page = page;
+        if page == Page::Shortcuts {
+            self.prepare_shortcut_filter(w, cx);
+        }
+        if page == Page::Style {
+            self.open_styles(w, cx);
+        }
         self.refresh_finder_status(cx);
     }
 
@@ -641,7 +680,14 @@ impl Pad {
                     .on_click(cx.listener(|p,_,w,cx|p.toggle_wrap(w,cx)))))))
                 .child(fonts()).child(size()),
             Page::Editing2=>panel.child(group("Non-Printing Characters")
-                .child(check("Show spaces and tabs",prefs.whitespace,Change::Whitespace(!prefs.whitespace)))),
+                .child(check("Show spaces and tabs",prefs.whitespace,Change::Whitespace(!prefs.whitespace)))
+                .children([
+                    (symbols::Toggle::Eol, "Show End of Line"),
+                    (symbols::Toggle::NonPrinting, "Show Non-Printing Characters"),
+                    (symbols::Toggle::Controls, "Show Control Characters & Unicode EOL"),
+                    (symbols::Toggle::Wrap, "Show Wrap Symbol"),
+                    (symbols::Toggle::All, "Show All Characters"),
+                ].map(|(item,label)| check(label, item.checked(prefs), item.change(prefs))))),
             Page::DarkMode => centered().child(themes()),
             Page::Margins => panel.child(pair()
                 .child(column("Indent Guide").child(check("Show indent guides",prefs.indent_guides,Change::Guides(!prefs.indent_guides))))
@@ -699,6 +745,17 @@ impl Pad {
                     .child(row().child(syntax::language_button(t,label,&self.definitions,cx)))
                     .when(cfg!(feature="syntax"), |p|p.child(row().child(button("Define your language…").on_click(cx.listener(|p,_,w,cx|p.design_language(w,cx)))))))
             }
+            Page::Highlighting => panel
+                .child(group("Highlight Matching Tags")
+                    .child(check("Highlight matching tags", prefs.match_tags, Change::MatchTags(!prefs.match_tags)))
+                    .child(check("Highlight tag attributes", prefs.tag_attributes, Change::TagAttributes(!prefs.tag_attributes))))
+                .child(group("Smart Highlighting")
+                    .child(check("Enable smart highlighting", prefs.smart_highlight, Change::SmartHighlight(!prefs.smart_highlight)))
+                    .child(check("Highlight another view", prefs.smart_other, Change::SmartOther(!prefs.smart_other)))
+                    .child(check("Use Find dialog settings", prefs.smart_use_find, Change::SmartUseFind(!prefs.smart_use_find)))
+                    .when(!prefs.smart_use_find, |s| s
+                        .child(check("Match case", prefs.smart_case, Change::SmartCase(!prefs.smart_case)))
+                        .child(check("Match whole word only", prefs.smart_whole, Change::SmartWhole(!prefs.smart_whole))))),
             Page::Searching=>panel.child(group("When Find Dialog is Invoked")
                 .child(check("Fill Find in Files directory from the active document",prefs.find_directory,Change::SeedFolder(!prefs.find_directory)))
                 .child(check("Fill Find field with selected text",prefs.find_selection,Change::SeedSelection(!prefs.find_selection)))
@@ -726,14 +783,9 @@ impl Pad {
                     .child(check("Keep a copy of the previous version", prefs.backup_on_save, Change::BackupOnSave(!prefs.backup_on_save)))
                     .child(tr("Applies to Save and Save All. Copies stay on this Mac until you delete them."))
                     .child(row().child(button("Show Backups in Finder").on_click(cx.listener(|p,_,_,cx|p.show_backups(cx)))))),
-            Page::Style => panel.child(themes()).child(row().items_start()
-                .child(div().min_w(px(155.)).flex_1().flex().flex_col().gap_3().border_1().rounded_md().border_color(rgb(line)).p_3()
-                    .child(group("Language").child(tr("Global Styles")))
-                    .child(group("Style").child(div().px_2().py_1().bg(rgb(soft)).child(tr("Default Style")))))
-                .child(div().flex().flex_col().gap_3().flex_1().min_w(px(250.))
-                    .child(fonts()).child(size())
-                    .child(group("Preview").child(div().bg(rgb(soft)).rounded_md().px_3().py_2()
-                        .font_family(prefs.font.name()).text_size(px(prefs.size.into())).child("let city = \"İzmir\";"))))),
+            Page::Style => panel
+                .child(row().child(themes()).child(fonts()).child(size()))
+                .child(self.token_panel(colors,cx)),
             Page::Shortcuts => panel.child(self.shortcut_panel(colors,cx)),
         };
         let title = PAGES.iter().find(|(id, _)| *id == page).unwrap().1;
@@ -864,6 +916,28 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{Change, Preferences, Settings, Typeface};
+    #[test]
+    fn highlighting_and_symbols_merge_with_disk_settings_and_reset() {
+        let mut settings = Settings::default();
+        settings.pending.extend([
+            Change::Symbols(7, true),
+            Change::SmartOther(false),
+            Change::SmartWhole(false),
+            Change::TagAttributes(true),
+        ]);
+        let mut prefs = settings.loaded(Preferences {
+            smart_case: true,
+            font: Typeface::Monaco,
+            ..Default::default()
+        });
+        assert!(prefs.smart_case && prefs.tag_attributes && prefs.whitespace);
+        assert!(!prefs.smart_other && !prefs.smart_whole);
+        assert_eq!(prefs.symbols, 7);
+        assert_eq!(prefs.font, Typeface::Monaco);
+        Change::Reset.apply(&mut prefs);
+        assert_eq!(prefs, Preferences::default());
+    }
+
     #[test]
     fn early_zoom_merges_with_disk_settings() {
         let mut settings = Settings::default();

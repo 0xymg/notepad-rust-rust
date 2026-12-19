@@ -68,6 +68,7 @@ impl Pad {
                         tab.revision += 1;
                         tab.saved = tab.revision;
                         editor.update(cx, |state, cx| {
+                            state.nrr_set_classic_mac(classic, cx);
                             state.set_value(text, w, cx);
                             state.set_readonly(false, cx);
                             let range = base + selection.start..base + selection.end;

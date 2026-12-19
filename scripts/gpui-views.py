@@ -10,7 +10,9 @@ if source is None:
     raise SystemExit("Fetch gpui-base 1.0.0 before running the offline build.")
 dest = stage / "gpui-base"
 marker = dest / ".ready"
-signature = Path(__file__).read_bytes()
+symbols = stage.parent.parent / "gpui/src/editor/symbols"
+signature = (Path(__file__).read_bytes() + (symbols / "markers.rs").read_bytes()
+             + (symbols / "paint.rs").read_bytes())
 
 if not marker.exists() or marker.read_bytes() != signature:
     marker.unlink(missing_ok=True)
@@ -23,6 +25,21 @@ if not marker.exists() or marker.read_bytes() != signature:
     # Reuse the exact input hooks installed by new_in_mode. Keep the same
     # entity, history, decoration handles and selection when changing windows.
     methods = """
+    pub fn nrr_set_symbols(&mut self, mask: u8, classic: bool, cx: &mut Context<Self>) {
+        self.nrr_classic_mac = classic;
+        self.nrr_set_symbol_mask(mask, cx);
+    }
+
+    pub fn nrr_set_symbol_mask(&mut self, mask: u8, cx: &mut Context<Self>) {
+        self.nrr_symbols = mask;
+        cx.notify();
+    }
+
+    pub fn nrr_set_classic_mac(&mut self, classic: bool, cx: &mut Context<Self>) {
+        self.nrr_classic_mac = classic;
+        cx.notify();
+    }
+
     pub fn nrr_set_direction(&mut self, rtl: Option<bool>, cx: &mut Context<Self>) {
         self.nrr_rtl = rtl;
         self.text_align = if rtl == Some(true) { TextAlign::Right } else { TextAlign::Left };
@@ -81,15 +98,43 @@ if not marker.exists() or marker.read_bytes() != signature:
 
 """
     text = text[:start] + methods + text[start:]
-    text = text.replace('pub(crate) text_align: TextAlign,', 'pub(crate) nrr_rtl: Option<bool>,\n    pub(crate) text_align: TextAlign,')
-    path.write_text(text.replace('text_align: TextAlign::Left,', 'nrr_rtl: None,\n            text_align: TextAlign::Left,'))
+    text = text.replace('pub(crate) text_align: TextAlign,', 'pub(crate) nrr_symbols: u8,\n    pub(crate) nrr_classic_mac: bool,\n    pub(crate) nrr_rtl: Option<bool>,\n    pub(crate) text_align: TextAlign,')
+    path.write_text(text.replace('text_align: TextAlign::Left,', 'nrr_symbols: 0,\n            nrr_classic_mac: false,\n            nrr_rtl: None,\n            text_align: TextAlign::Left,'))
     element = dest / "src/input/base/element.rs"
     text = element.read_text()
     start = text.index('    fn layout_lines(')
     body = text.index('        let is_single_line = state.is_single_line();', start)
     end = text.index('\n    }', body)
-    element.write_text(text[:body] + '        gpui::nrr_with_direction(state.nrr_rtl, || {\n'
-                       + text[body:end] + '\n        })' + text[end:])
+    text = (text[:body] + '        gpui::nrr_with_direction(state.nrr_rtl, || {\n'
+            + text[body:end] + '\n        })' + text[end:])
+    for name in ['paint', 'markers']:
+        shutil.copyfile(symbols / f"{name}.rs", element.with_name(f"nrr_{name}.rs"))
+    for old, new in [
+        ("text_width - RIGHT_MARGIN)\n    }",
+         "text_width - nrr_paint::margin(state.nrr_symbols))\n    }"),
+        ("longest_line_width + reserved_width + RIGHT_MARGIN > bounds.size.width",
+         "longest_line_width + reserved_width + nrr_paint::margin(state.nrr_symbols) > bounds.size.width"),
+        ("longest_line_width + reserved_width + RIGHT_MARGIN\n",
+         "longest_line_width + reserved_width + nrr_paint::margin(state.nrr_symbols)\n"),
+        ("        // Paint multi line text\n", """
+        let mut nrr_symbols = {
+            let state = self.state.read(cx);
+            (state.nrr_symbols != 0 && !state.masked && state.text.len() != 0).then(|| {
+                let color = editor_style.editor_invisible.unwrap_or(editor_style.muted_foreground);
+                nrr_paint::Painter::new(state.nrr_symbols, state.nrr_classic_mac, state.text.lines_len(), color)
+            })
+        };
+        // Paint multi line text
+"""),
+        ("                if Some(row) == prepaint.current_row {", """
+                if let Some(painter) = &mut nrr_symbols {
+                    painter.paint(line, row, p, line_height, prepaint.last_layout.content_width, window, cx);
+                }
+                if Some(row) == prepaint.current_row {"""),
+    ]:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    element.write_text('#[path = "nrr_paint.rs"]\nmod nrr_paint;\n' + text)
     movement = dest / "src/input/base/movement.rs"
     text = movement.read_text()
     key = '    pub(super) fn arrows_mirrored(&self, cx: &App) -> bool {'

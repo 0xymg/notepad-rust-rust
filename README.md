@@ -33,6 +33,14 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.29
+
+- **Settings → Style Configurator** lets you change colors and text styles by language or import supported styles from a Notepad++ XML theme.
+- **Settings → Shortcut Mapper** can replace, clear or restore shortcuts, including language and encoding commands.
+- **Search → Find in Search Results** searches the documents from a previous search or just the matching lines. Step back with **Previous results**.
+- **View → Show Symbol** reveals line endings, invisible characters and wrap points without changing your document.
+- Select a word to highlight occurrences in both views. Place the caret in an HTML or XML tag to locate its partner. Adjust both features under **Preferences → Highlighting**.
+
 ## Large files, hidden lines and Paste Special in 0.9.28
 
 - Jump to a line or search across pages in a classic Mac log. The viewer recognizes CR, LF and CRLF, including files that mix them. Byte offsets still refer to the original file.

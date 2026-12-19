@@ -14,6 +14,7 @@ impl TabKind {
             Mark => "Mark",
             Incremental => "Incremental Search",
             Self::CharacterRange => "Find Characters in Range",
+            Self::Results => "Find in Search Results",
         }
     }
 }
@@ -40,8 +41,12 @@ impl Panel {
             );
         }
         let width = px(656.).min(viewport.width - px(16.));
-        let height =
-            px(if self.tab == Projects { 444. } else { 412. }).min(viewport.height - px(16.));
+        let height = px(match self.tab {
+            Projects => 444.,
+            TabKind::Results => 326.,
+            _ => 412.,
+        })
+        .min(viewport.height - px(16.));
         let max_x = viewport.width - width - px(8.);
         let max_y = viewport.height - height - px(8.);
         let origin = self.position.unwrap_or(point(max_x - px(12.), px(114.)));
@@ -395,6 +400,7 @@ impl Pad {
             .and_then(Source::page)
             .is_some();
         let tab = panel.tab;
+        let refining = tab == TabKind::Results;
         let selection = panel.scope == Scope::Selection;
         let can_step = !selection
             && ((!paged && matches!(tab, Find | Replace))
@@ -471,16 +477,21 @@ impl Pad {
                             .on_click(cx.listener(move |p, _, w, cx| p.show_find(kind, w, cx)))
                     }),
             );
-        let mut fields = div().flex().flex_col().min_h(px(74.)).gap_1().child(field(
-            tr("Find what:"),
-            Input::new(&panel.needle)
-                .when(self.settings.prefs.find_mono, |i| {
-                    i.font_family(self.settings.prefs.font.name())
-                })
-                .aria_label(tr("Find what"))
-                .cleanable(true),
-            narrow,
-        ));
+        let mut fields = div()
+            .flex()
+            .flex_col()
+            .min_h(px(if refining { 36. } else { 74. }))
+            .gap_1()
+            .child(field(
+                tr("Find what:"),
+                Input::new(&panel.needle)
+                    .when(self.settings.prefs.find_mono, |i| {
+                        i.font_family(self.settings.prefs.font.name())
+                    })
+                    .aria_label(tr("Find what"))
+                    .cleanable(true),
+                narrow,
+            ));
         if matches!(tab, Replace | Files | Projects) {
             fields = fields.child(field(
                 tr("Replace with:"),
@@ -604,6 +615,16 @@ impl Pad {
             .justify_end()
             .min_h(px(if disk { 44. } else { 92. }))
             .pl_1();
+        if refining {
+            options = options.child(option(
+                tr("Search only in found lines"),
+                panel.only_found,
+                false,
+                colors,
+                |s| s.only_found = !s.only_found,
+                cx,
+            ));
+        }
         if tab == Mark {
             options = options
                 .child(option(
@@ -692,7 +713,7 @@ impl Pad {
                 ));
             }
         }
-        if !disk {
+        if !disk && !refining {
             checks = checks.child(option(
                 tr("In selection"),
                 selection,
@@ -825,6 +846,9 @@ impl Pad {
                 ));
             }
             match tab {
+                TabKind::Results => {
+                    right = right.child(run("Find All", true, SearchAction::Find));
+                }
                 Find => {
                     if !paged || panel.scope != Scope::Document {
                         right = right.child(run("Count", false, SearchAction::Count));
@@ -942,7 +966,9 @@ impl Pad {
             button(tr("Close"), false, colors)
                 .on_click(cx.listener(|p, _, w, cx| p.hide_find(w, cx))),
         );
-        right = right.child(transparency);
+        if !refining {
+            right = right.child(transparency);
+        }
         let fade = panel.transparency
             && (panel.always || self.tabs[self.active].editor.focus_handle(cx).is_focused(w));
         let hint = match tab {
@@ -953,6 +979,8 @@ impl Pad {
                 "Add files or folders on the left. Check the panels to include on the right."
             }
             Mark => "Highlight matching text in the active document.",
+            TabKind::Results if panel.only_found => "Search the full lines in these results.",
+            TabKind::Results => "Search all text in the listed documents.",
             Incremental | TabKind::CharacterRange => unreachable!(),
         };
         let message = if panel.message.is_empty() {
@@ -968,7 +996,7 @@ impl Pad {
             .child(
                 div()
                     .flex()
-                    .min_h(px(311.))
+                    .min_h(px(if refining { 250. } else { 311. }))
                     .p_3()
                     .gap_3()
                     .child(left)
@@ -1020,7 +1048,7 @@ impl Pad {
                     }),
                 )
                 .child(title)
-                .child(tabs)
+                .when(!refining, |s| s.child(tabs))
                 .child(content)
                 .child(
                     div()

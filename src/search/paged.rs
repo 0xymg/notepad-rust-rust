@@ -76,6 +76,18 @@ impl Query {
         limit: usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<Hit>, String> {
+        self.paged_where(source, limit, |_| true, cancelled)
+    }
+
+    /// Apply a result-line filter before truncation, using physical offsets
+    /// and the same bounded streaming scan as a regular paged search.
+    pub fn paged_where(
+        &self,
+        source: &Source,
+        limit: usize,
+        include: impl Fn(usize) -> bool,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<Hit>, String> {
         if self.regex.regular().is_none() {
             return Err(
                 "Lookaround and backreferences require Page or an editable document".into(),
@@ -84,7 +96,7 @@ impl Query {
         let width = self
             .paged_width()
             .ok_or("Use a bounded pattern for paged files, e.g. .{0,80} instead of .*")?;
-        self.scan_pages(source, limit, width, false, cancelled)
+        self.scan_pages_where(source, limit, width, false, include, cancelled)
     }
 
     pub(super) fn paged_width(&self) -> Option<usize> {
@@ -108,6 +120,18 @@ impl Query {
         limit: usize,
         width: usize,
         one_per_line: bool,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<Hit>, String> {
+        self.scan_pages_where(source, limit, width, one_per_line, |_| true, cancelled)
+    }
+
+    fn scan_pages_where(
+        &self,
+        source: &Source,
+        limit: usize,
+        width: usize,
+        one_per_line: bool,
+        include: impl Fn(usize) -> bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<Hit>, String> {
         let regex = self.regex.regular().ok_or("Expected a bounded pattern")?;
@@ -173,7 +197,9 @@ impl Query {
                 line += memchr::memchr_iter(b'\n', &text.as_bytes()[scanned..m.start()]).count();
                 scanned = m.start();
                 last_end = Some(end);
-                if one_per_line && hits.last().is_some_and(|h: &Hit| h.line == line) {
+                if !include(line)
+                    || (one_per_line && hits.last().is_some_and(|h: &Hit| h.line == line))
+                {
                     continue;
                 }
                 let from = text.ceil_char_boundary(m.start().saturating_sub(45));
@@ -221,6 +247,40 @@ mod tests {
         let source = Source::open_editor(&path).unwrap().0;
         assert!(source.page().is_some());
         (dir, source)
+    }
+
+    #[test]
+    fn result_line_filter_runs_before_the_limit_on_pages_and_in_buffers() {
+        let text = format!(
+            "{}\n{}\r\n🦀 key KEY\nKEY",
+            "x".repeat(300_000),
+            "key ".repeat(6000)
+        );
+        let (_d, source) = fixture(&text);
+        let q = Query::new("key", Mode::Literal, false, true).unwrap();
+        let wanted = |n| n == 3;
+        let paged = q.paged_where(&source, 2, wanted, || false).unwrap();
+        let buffer = q
+            .try_hits_where(&text, 0..text.len(), 2, wanted, || false)
+            .unwrap();
+        assert_eq!(paged.len(), 2);
+        assert_eq!(buffer.len(), 2);
+        for (page, hit) in paged.iter().zip(buffer) {
+            assert_eq!(page.line, 3);
+            assert_eq!(hit.line, 3);
+            assert_eq!(page.range, hit.range);
+            let loaded = source.read_match(page).unwrap();
+            assert_eq!(&loaded.text[loaded.range], &text[hit.range]);
+        }
+        let q = Query::new(r"KEY\nKEY", Mode::Escaped, true, false).unwrap();
+        assert_eq!(
+            q.paged_where(&source, 2, wanted, || false).unwrap().len(),
+            1
+        );
+        assert!(
+            q.try_hits_where(&text, 0..text.len(), 2, |_| false, || true)
+                .is_err()
+        );
     }
 
     #[test]

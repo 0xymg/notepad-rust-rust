@@ -2,7 +2,11 @@
 //! Row indices are stable across folds and still point to revision-checked hits.
 use super::*;
 use chrome::Colors;
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{
+    menu::{ContextMenuExt, PopupMenuItem},
+    tooltip::Tooltip,
+};
+mod refine;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Entry {
@@ -24,12 +28,24 @@ pub(in crate::editor) struct Results {
     view: Vec<Entry>,
     current: Option<usize>,
     summary: String,
+    limited: bool,
+    previous: Option<Box<Results>>,
     folded: bool,
     scroll: UniformListScrollHandle,
 }
 
 impl Results {
     pub(super) fn new(rows: Vec<Row>, needle: String, limited: bool, scan_summary: &str) -> Self {
+        Self::build(rows, needle, limited, scan_summary, true)
+    }
+
+    fn build(
+        rows: Vec<Row>,
+        needle: String,
+        limited: bool,
+        scan_summary: &str,
+        original: bool,
+    ) -> Self {
         let mut groups = Vec::new();
         let mut start = 0;
         // Both the project search and tab search return contiguous file runs.
@@ -42,7 +58,7 @@ impl Results {
         }
         let count = rows.len();
         let files = groups.len();
-        let unit = if matches!(rows.first().map(|r| &r.target), Some(Target::Disk(_))) {
+        let unit = if original && matches!(rows.first().map(|r| &r.target), Some(Target::Disk(_))) {
             if count == 1 {
                 "matching line"
             } else {
@@ -63,6 +79,7 @@ impl Results {
             rows,
             groups,
             summary,
+            limited,
             visible: count > 0,
             ..Default::default()
         };
@@ -112,6 +129,7 @@ impl Results {
 impl Pad {
     pub(in crate::editor) fn toggle_results(&mut self, cx: &mut Context<Self>) {
         self.reveal_panels();
+        self.restore_find_after_refine();
         self.results.visible = !self.results.visible;
         if !self.results.visible && self.find.as_ref().is_some_and(|p| p.collapsed) {
             self.close_search(cx);
@@ -127,7 +145,7 @@ impl Pad {
         if let Some(i) = self.results.adjacent(back) {
             self.jump(i, w, cx);
         } else {
-            self.status = "No search results".into();
+            self.status = i18n::labels(self.settings.prefs.turkish)("No search results").into();
             cx.notify();
         }
     }
@@ -225,6 +243,18 @@ impl Pad {
         if !results.visible {
             return None;
         }
+        let tr = i18n::labels(self.settings.prefs.turkish);
+        let target = cx.weak_entity();
+        let action = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(tr(label))
+                .cursor_pointer()
+                .px_1()
+                .hover(move |d| d.bg(rgb(c.line)))
+                .child(tr(label))
+        };
         let header = div()
             .flex()
             .items_center()
@@ -238,20 +268,27 @@ impl Pad {
                 div()
                     .flex_1()
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Search results"),
+                    .min_w_0()
+                    .truncate()
+                    .child(tr("Search results")),
             )
+            .when(results.previous.is_some(), |s| {
+                s.child(
+                    action("back-results", "Previous results")
+                        .on_click(cx.listener(|p, _, _, cx| p.previous_results(cx))),
+                )
+            })
+            .when(!results.rows.is_empty(), |s| {
+                s.child(
+                    action("find-results", "Find in results…")
+                        .on_click(cx.listener(|p, _, w, cx| p.find_in_results(w, cx))),
+                )
+            })
             .when_some(
                 self.find.as_ref().filter(|s| s.collapsed).map(|p| p.tab),
                 |s, tab| {
                     s.child(
-                        div()
-                            .id("edit-search")
-                            .role(Role::Button)
-                            .aria_label("Edit search")
-                            .cursor_pointer()
-                            .px_1()
-                            .hover(move |d| d.bg(rgb(c.line)))
-                            .child("Edit search")
+                        action("edit-search", "Edit search")
                             .on_click(cx.listener(move |p, _, w, cx| p.show_find(tab, w, cx))),
                     )
                 },
@@ -260,7 +297,7 @@ impl Pad {
                 div()
                     .id("close-results")
                     .role(Role::Button)
-                    .aria_label("Close results")
+                    .aria_label(tr("Close results"))
                     .cursor_pointer()
                     .px_1()
                     .hover(move |d| d.bg(rgb(c.line)))
@@ -289,6 +326,16 @@ impl Pad {
                 .bg(rgb(c.bg))
                 .child(header)
                 .child(body)
+                .context_menu(move |menu, _, _| {
+                    let view = target.clone();
+                    menu.item(
+                        PopupMenuItem::new(tr("Find in these search results…")).on_click(
+                            move |_, w, cx| {
+                                let _ = view.update(cx, |pad, cx| pad.find_in_results(w, cx));
+                            },
+                        ),
+                    )
+                })
                 .into_any_element(),
         )
     }

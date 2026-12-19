@@ -232,7 +232,17 @@ Choose **Settings → Preferences → General → Interface language → Türkç
 
 Open Settings → Preferences… (⌘,) or click the toolbar gear. Select a category on the left. Most changes apply immediately. **New Document** sets the encoding and word wrap for future blank tabs. It leaves open files and restored drafts alone. Click Close or press Escape to return. **General → Reset preferences** restores the defaults, including the recent file limit. Reducing the limit trims the list immediately. Recovery and custom shortcuts are managed separately.
 
-Settings → Style Configurator… previews the selected theme, font and size. Settings → Shortcut Mapper… lets you add an unused Command or Control combination to a listed command. The original bindings remain available. Additional shortcuts are saved in `shortcuts-v1.json` in the GPUI profile.
+**Settings → Style Configurator…** lets you choose Global Styles or a built-in language, then Default Style or a token such as Comment. Enter six hex digits for each color, or leave a color blank to inherit it. Preview bold, italic and underline. **Apply styles** writes `styles-v1.json` and refreshes the other windows. Closing the dialog discards pending style edits. Theme, font and size changes take effect immediately.
+
+**Import theme XML…** reads Notepad++ XML themes up to 2 MiB in UTF-8 or UTF-16 with a byte order mark. It maps the default style and recognized lexer styles into the available token categories. Several source styles can map to one category. Fonts and other interface colors are skipped. Check the preview before applying, as applying an import replaces your saved styles.
+
+**Settings → Shortcut Mapper…** filters commands by name or key. Click a command to replace its bindings or choose **Add** to keep the defaults and assign an alternate. Use a Command or Control combination or a function key from F1 through F24. Escape cancels capture. Clear a conflicting assignment before reusing a shortcut. **Clear** removes the bindings and **Reset** restores the defaults. Mappings persist in `shortcuts-v1.json`. Saved macros use their own shortcut controls. Dynamic entries such as open tabs and named Run commands are outside the mapper.
+
+**View → Show Symbol** lets you display spaces and tabs, line endings, nonprinting characters, control characters and Unicode line separators. **Show All Characters** toggles those groups together. Indent guides and wrap symbols have independent switches. These marks leave saved and copied text unchanged. Paged files display classic Mac line breaks as LF.
+
+**Settings → Preferences → Highlighting** controls selection and tag matching. Select a word to highlight occurrences in both views. You can restrict this to one view, change case and whole-word matching, or use the Find dialog settings. Automatic selection highlighting accepts one nonblank line of up to 1,024 UTF-8 bytes. It skips loaded views over 2 MiB and suppresses results over 10,000 hits. Use Find for longer searches.
+
+In HTML and XML, move the caret into a tag to see the matching tag. Enable **Highlight tag attributes** to include attributes and their values. The matcher skips comments and CDATA and treats HTML script and style bodies as raw text.
 
 | Setting | Options | Default |
 |---|---|---|
@@ -427,6 +437,8 @@ Choose Normal for literal text, Extended for escaped line endings and tabs, or R
 For example, find `^(\w+)\h+(\w+)$` and replace with `\U\2\E, \1` to turn *Ada Lovelace* into *LOVELACE, Ada*. Unknown capture references stop replacement. In loaded text, use positive or negative lookahead, fixed-length lookbehind and numbered or named backreferences. For example, `(?<=user=)\w+` matches the value after `user=`, and `(\w+)\h+\1` finds a repeated word. Patterns that exceed the backtracking limit stop with an error.
 
 **Search results.** Find All groups matches by file in the bottom panel. Click the search heading or a file heading to collapse or expand it. Click a line to jump to the match. **F4** moves to the next hit and **⇧F4** to the previous one, reopening folded groups as needed. Both commands wrap around. **Search → Search Results Window** hides or shows the last result set. It stays in memory until another Find All or the end of the session.
+
+**Search → Find in Search Results…** opens a second search on the listed documents. Enable **Search only in found lines** to search the complete lines containing the earlier hits. For example, find `ERROR` across a folder and then look for `timeout` on those lines. Normal, Extended and regular expression modes are available within the existing limits for each file type. A zero-hit search keeps the current results. **Previous results** returns through up to eight earlier sets. If a source changed or the original results were truncated, rerun the original search with the desired limit.
 
 **Preferences → Searching** can fill a new dialog from a single-line selection or the word at the caret, up to 1,024 UTF-8 bytes. The directory option fills an empty directory field from the current file. Opening Find in Files from the folder tree uses the folder you clicked. You can also keep Find open above the results and use a monospaced font for search and replacement text.
 

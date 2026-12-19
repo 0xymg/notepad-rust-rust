@@ -27,6 +27,7 @@ pub(super) enum TabKind {
     Mark,
     Incremental,
     CharacterRange,
+    Results,
 }
 
 use rspad::recovery::macros::{SearchOperation, SearchStep};
@@ -55,6 +56,8 @@ struct Row {
 
 pub(super) struct Panel {
     tab: TabKind,
+    previous: Option<Box<Panel>>,
+    only_found: bool,
     transparency: bool,
     always: bool,
     purge: bool,
@@ -84,6 +87,9 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub(super) fn smart_options(&self) -> (bool, bool) {
+        (self.case, self.word)
+    }
     pub(super) fn project_changed(&mut self, slot: usize, checked: bool) {
         if self.tab == TabKind::Projects {
             self.reset();
@@ -193,6 +199,9 @@ impl Pad {
         if self.tabs.is_empty() {
             return;
         }
+        if tab != TabKind::Results {
+            self.restore_find_after_refine();
+        }
         if self
             .find
             .as_ref()
@@ -217,6 +226,8 @@ impl Pad {
                 InputState::new(w, cx).placeholder("Find").default_value(
                     if tab == TabKind::CharacterRange {
                         "0".into()
+                    } else if tab == TabKind::Results {
+                        String::new()
                     } else {
                         seed
                     },
@@ -258,6 +269,8 @@ impl Pad {
                 .collect();
             self.find = Some(Panel {
                 tab,
+                previous: None,
+                only_found: true,
                 transparency: false,
                 always: false,
                 purge: false,
@@ -328,6 +341,7 @@ impl Pad {
             .and_then(Source::page)
             .is_some();
         let action = match panel.tab {
+            TabKind::Results => return self.refine_results(w, cx),
             TabKind::Mark => SearchAction::Mark,
             TabKind::Files | TabKind::Projects => SearchAction::Find,
             _ if panel.scope == Scope::Selection || (paged && panel.scope == Scope::Document) => {
@@ -339,10 +353,12 @@ impl Pad {
     }
 
     pub(super) fn hide_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.find.as_ref().is_some_and(|s| s.collapsed) {
-            self.results.visible = false;
+        if !self.restore_find_after_refine() {
+            if self.find.as_ref().is_some_and(|s| s.collapsed) {
+                self.results.visible = false;
+            }
+            self.close_search(cx);
         }
-        self.close_search(cx);
         if let Some(tab) = self.tabs.get(self.active) {
             tab.editor.focus_handle(cx).focus(w, cx);
         }
@@ -393,6 +409,13 @@ impl Pad {
     }
 
     fn search(&mut self, action: SearchAction, w: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .find
+            .as_ref()
+            .is_some_and(|p| p.tab == TabKind::Results)
+        {
+            return self.refine_results(w, cx);
+        }
         let loading = self.loading();
         let open = if action == SearchAction::ReplaceDisk {
             replace::open_paths(self, cx)

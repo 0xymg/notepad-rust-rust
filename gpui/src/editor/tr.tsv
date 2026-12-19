@@ -590,3 +590,82 @@ Convert to CR (Classic Mac)	CR’ye Dönüştür (Klasik Mac)
 Help	Yardım
 About NotepadRR	NotepadRR Hakkında
 Debug Info…	Hata Ayıklama Bilgileri…
+Highlighting	Vurgulama
+Highlight Matching Tags	Eşleşen Etiketleri Vurgula
+Smart Highlighting	Akıllı Vurgulama
+Use Find dialog settings	Bul penceresindeki ayarları kullan
+Find in Search Results…	Arama Sonuçlarında Bul…
+Find in Search Results	Arama Sonuçlarında Bul
+Search results	Arama sonuçları
+Find in these search results…	Bu arama sonuçlarında bul…
+Find in results…	Sonuçlarda bul…
+Search only in found lines	Yalnızca bulunan satırlarda ara
+Search the full lines in these results.	Bu sonuçlardaki satırların tamamında ara.
+Search all text in the listed documents.	Listelenen belgelerin tamamında ara.
+No search results	Arama sonucu yok
+Close results	Sonuçları kapat
+Previous results	Önceki sonuçlar
+Edit search	Aramayı düzenle
+Enter a search term	Aranacak bir ifade girin
+No match found	Eşleşme bulunamadı
+Searching…	Aranıyor…
+ · previous results limited	 · önceki sonuçlar sınırlı
+Results changed. Run the original search again.	Sonuçlar değişti. İlk aramayı yeniden çalıştırın.
+File changed. Run the original search again.	Dosya değişti. İlk aramayı yeniden çalıştırın.
+Quit NotepadRR	NotepadRR’dan Çık
+Settings store unavailable	Ayar deposuna erişilemiyor
+Shortcut conflict. Clear the other assignment first.	Kısayol çakışıyor. Önce diğer atamayı kaldırın.
+Shortcut already used by a macro	Bu kısayolu bir makro kullanıyor
+Could not save shortcut	Kısayol kaydedilemedi
+Press a shortcut or Escape to cancel	Kısayola basın veya Escape ile iptal edin
+Use Command, Control or F1–F24. Escape cancels.	Command, Control veya F1–F24 kullanın. Escape ile iptal edebilirsiniz.
+Click a name to set or replace its shortcuts. Add keeps the defaults.	Kısayol atamak veya değiştirmek için ada tıklayın. Ekle, varsayılanları korur.
+Add	Ekle
+Reset	Sıfırla
+Filter commands or shortcuts	Komut veya kısayol filtrele
+Enable smart highlighting	Akıllı vurgulamayı etkinleştir
+Highlight another view	Diğer görünümde de vurgula
+Highlight matching tags	Eşleşen etiketleri vurgula
+Highlight tag attributes	Etiket niteliklerini vurgula
+Keyword	Anahtar sözcük
+Comment	Yorum
+String	Metin dizisi
+Number	Sayı
+Constant	Sabit
+Function	İşlev
+Type	Tür
+Variable	Değişken
+Operator	İşleç
+Property	Özellik
+Attribute	Öznitelik
+Tag	Etiket
+Punctuation	Noktalama
+Label	Etiket adı
+Preprocessor	Ön işlemci
+Heading	Başlık
+Foreground	Ön plan
+Background	Arka plan
+Bold	Kalın
+Italic	İtalik
+Underline	Altı çizili
+Reset style	Stili sıfırla
+Reset all styles	Tüm stilleri sıfırla
+Import theme XML…	Tema XML'i içe aktar…
+Apply styles	Stilleri uygula
+Styles changed in another window. Reopen this dialog.	Stiller başka pencerede değişti. Pencereyi yeniden açın.
+Could not save styles.	Stiller kaydedilemedi.
+Styles saved.	Stiller kaydedildi.
+Theme imported. Apply to replace saved styles.	Tema içe aktarıldı. Kayıtlı stilleri değiştirmek için uygulayın.
+Apply to restore built-in colors.	Yerleşik renklere dönmek için uygulayın.
+Enter six hex digits or leave blank.	Altı onaltılık basamak girin veya boş bırakın.
+Blank colors inherit the theme.	Boş renk alanlarında temanın renkleri kullanılır.
+Invalid or unsupported style theme.	Geçersiz veya desteklenmeyen stil teması.
+Choose a theme XML file up to 2 MiB.	En fazla 2 MiB boyutunda bir tema XML'i seçin.
+Show Symbol	Sembolleri Göster
+Show Space and Tab	Boşluk ve Sekmeleri Göster
+Show End of Line	Satır Sonlarını Göster
+Show Non-Printing Characters	Yazdırılmayan Karakterleri Göster
+Show Control Characters & Unicode EOL	Denetim Karakterlerini ve Unicode Satır Sonlarını Göster
+Show All Characters	Tüm Karakterleri Göster
+Show Indent Guide	Girinti Kılavuzunu Göster
+Show Wrap Symbol	Satır Kaydırma Sembolünü Göster

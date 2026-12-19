@@ -437,6 +437,9 @@ impl Pad {
             last.output_encoding = tab.output_encoding;
             if dirty {
                 last.classic_mac |= tab.classic_mac;
+                last.editor.update(cx, |state, cx| {
+                    state.nrr_set_classic_mac(last.classic_mac, cx)
+                });
             }
             last.rtl = tab.rtl;
             if last.rtl.is_some() {

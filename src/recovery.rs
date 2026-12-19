@@ -4,6 +4,7 @@ pub mod macros;
 pub mod portable;
 pub mod preferences;
 pub mod projects;
+pub mod styles;
 use crate::document::Source;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};

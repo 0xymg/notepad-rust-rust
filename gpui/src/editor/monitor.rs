@@ -327,10 +327,12 @@ impl Tab {
             Change::Rewritten => "Log updated".into(),
         };
         self.file = Some(tail.source);
+        self.classic_mac = false;
         self.revision += 1;
         self.saved = self.revision;
         self.highlights.clear_for_buffer_replacement(cx);
         self.editor.update(cx, |s, cx| {
+            s.nrr_set_classic_mac(false, cx);
             s.set_value(tail.text, w, cx);
             reveal_tail(s, cx);
         });
