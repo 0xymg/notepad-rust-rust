@@ -851,7 +851,11 @@ impl Pad {
     }
 
     fn confirm_quit(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.writing_files || self.library.busy || self.tabs.iter().any(|t| t.saving) {
+        if self.projects.slots.iter().any(|s| s.busy)
+            || self.writing_files
+            || self.library.busy
+            || self.tabs.iter().any(|t| t.saving)
+        {
             self.status = "Wait for saving to finish".into();
             cx.notify();
             return false;
@@ -861,7 +865,10 @@ impl Pad {
             cx.notify();
             return false;
         }
-        if self.flush(cx) || self.tabs.iter().all(|t| !t.dirty()) {
+        if self.flush(cx)
+            || (self.tabs.iter().all(|t| !t.dirty())
+                && self.projects.slots.iter().all(|s| !s.workspace.dirty))
+        {
             return true;
         }
         let dialog = w.prompt(
@@ -1124,7 +1131,9 @@ impl Render for Pad {
                     .on_action(cx.listener(|p, _: &Wrap, w, cx| p.toggle_wrap(w, cx)))
             })
             .capture_action(cx.listener(|p, _: &input::Escape, w, cx| {
-                if p.panes.comparing() {
+                if p.cancel_project_name(w, cx) {
+                    cx.stop_propagation();
+                } else if p.panes.comparing() {
                     p.exit_review(w, cx);
                     cx.stop_propagation();
                 } else if p.manager.is_some()

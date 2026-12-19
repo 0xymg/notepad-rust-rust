@@ -29,6 +29,8 @@ assets::icon_assets!(
         FileCode,
         Braces,
         ListOrdered,
+        FolderTree,
+        Package,
     ]
 );
 

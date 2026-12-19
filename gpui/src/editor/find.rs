@@ -181,7 +181,7 @@ impl Pad {
                 word: false,
                 folder,
                 hidden: false,
-                projects: std::array::from_fn(|i| !self.projects.groups[i].is_empty()),
+                projects: std::array::from_fn(|i| !self.projects.slots[i].is_empty()),
                 job: None,
                 rows: vec![],
                 message: String::new(),
@@ -289,30 +289,32 @@ impl Pad {
         let word = panel.word;
         let projects = panel.tab == TabKind::Projects;
         let folder = PathBuf::from(panel.folder.read(cx).value().as_ref());
+        let mut linked = Vec::new();
         let paths = if projects {
             let mut paths = Vec::new();
             for (i, selected) in panel.projects.iter().enumerate() {
                 if *selected {
-                    if self.projects.groups[i].is_empty() {
+                    if self.projects.slots[i].is_empty() {
                         panel.message =
                             format!("Add files or folders to {} first", projects::NAMES[i]);
                         return;
                     }
-                    paths.extend(self.projects.groups[i].iter().cloned());
+                    paths.extend(self.projects.slots[i].files.iter().cloned());
+                    linked.extend(self.projects.slots[i].directories.iter().cloned());
                 }
             }
             paths
         } else {
             vec![folder.clone()]
         };
-        let files = FileScope {
+        let mut files = FileScope {
             paths,
             filters: panel.filters.read(cx).value().to_string(),
             recursive: projects || panel.recursive,
             hidden: !projects && panel.hidden,
         };
         let open = if action == SearchAction::ReplaceDisk {
-            replace::open_paths(&self.tabs)
+            replace::open_paths(&self.tabs, &self.projects)
         } else {
             Vec::new()
         };
@@ -321,6 +323,7 @@ impl Pad {
             SearchAction::ReplaceTabs | SearchAction::ReplaceDisk
         ) && (self.writing_files
             || loading
+            || self.projects.slots.iter().any(|slot| slot.busy)
             || self.tabs.iter().any(|t| t.saving || t.reading)
             || self.panes.comparing())
         {
@@ -426,6 +429,24 @@ impl Pad {
                     return Err("Choose an absolute directory path".into());
                 }
                 let cancelled = || check.load(Ordering::Relaxed);
+                if projects {
+                    // A File node must never turn into a recursive directory search.
+                    for path in &files.paths {
+                        if cancelled() {
+                            return Err("Cancelled".into());
+                        }
+                        if !path.is_absolute()
+                            || path.to_string_lossy().starts_with("//")
+                            || !path.is_file()
+                        {
+                            return Err(format!(
+                                "Relink the missing project file: {}",
+                                path.display()
+                            ));
+                        }
+                    }
+                    files.paths.extend(linked);
+                }
                 if action == SearchAction::ReplaceDisk {
                     return query
                         .plan_replacement(&files, &replacement, &open, cancelled)

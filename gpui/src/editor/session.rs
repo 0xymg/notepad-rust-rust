@@ -41,6 +41,14 @@ impl Pad {
             let home = std::env::var_os("HOME").ok_or("Home directory unavailable")?;
             let dir = PathBuf::from(home).join("Library/Application Support/sh.312.rspad.gpui");
             let mut restored = Store::open(dir).map_err(|e| e.to_string())?;
+            for (i, paths) in std::mem::take(&mut restored.session.projects)
+                .into_iter()
+                .enumerate()
+            {
+                if !paths.is_empty() && restored.session.workspaces[i].items.is_empty() {
+                    restored.session.workspaces[i] = projects::migrate(paths);
+                }
+            }
             let mut records = vec![];
             let mut skipped = 0;
             for (index, mut tab) in std::mem::take(&mut restored.session.tabs)
@@ -116,17 +124,13 @@ impl Pad {
                     Ok(defs) => pad.apply_definitions(defs, None, cx),
                     Err(e) => pad.language_error = Some(e),
                 }
-                for (i, group) in restored.session.projects.into_iter().enumerate() {
-                    if pad.projects.groups[i].is_empty() {
-                        pad.projects.groups[i] = group
-                            .into_iter()
-                            .filter(|path| path.is_absolute())
-                            .collect();
-                        if let Some(panel) = &mut pad.find
-                            && !pad.projects.groups[i].is_empty()
-                        {
-                            panel.project_changed(i, true);
-                        }
+                for (i, workspace) in restored.session.workspaces.into_iter().enumerate() {
+                    let slot = &mut pad.projects.slots[i];
+                    slot.restore(workspace);
+                    if let Some(panel) = &mut pad.find
+                        && !slot.is_empty()
+                    {
+                        panel.project_changed(i, true);
                     }
                 }
                 for entry in restored.session.recent {
@@ -232,7 +236,8 @@ impl Pad {
     fn snapshot(&self, cx: &App) -> Session<input::Rope> {
         Session {
             recent: self.workspace.recent.clone(),
-            projects: self.projects.groups.clone(),
+            projects: Default::default(),
+            workspaces: std::array::from_fn(|i| self.projects.slots[i].workspace.clone()),
             active: self.active,
             tabs: self
                 .tabs

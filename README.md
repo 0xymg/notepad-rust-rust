@@ -32,9 +32,17 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
 
+## Open a Notepad++ workspace in 0.9.7
+
+1. Choose **View → Project → Project Panel 1**, then **Workspace → Open Workspace…**. To try the [example workspace](docs/examples/workspace.xml), open it from a local checkout.
+2. Expand a project or folder and double-click a file. Right-click a folder to add files or move it within the tree. Each panel can hold a separate workspace.
+3. Choose **Workspace → Find in Projects…** to search that panel, or **Workspace → Save As…** to write a new XML file.
+
+The [workspace guide](docs/guide.md#project-panels-and-workspace-xml) explains Windows paths, virtual folders and importing a directory.
+
 ## Search across projects in 0.9.6
 
-1. Choose **View → Project → Project Panel 1**. Add the files or folders you want to search. You can group related code in up to three panels.
+1. Use **Workspace → Add New Project** and give your project a name. Select it, then use **Edit → Add Files…** or **Add Files from Directory…**.
 2. Open **Search → Find in Projects…**, check the panels to include and enter a filter such as `*.rs;*.toml`. **Find All** lists matching lines below the editor.
 3. Choose **Replace in Projects** to review the number of replacements before saving. The editor skips open files and checks for external edits before it writes.
 

@@ -7,9 +7,16 @@ pub(super) struct Edit {
     pub count: usize,
 }
 
-pub(super) fn open_paths(tabs: &[Tab]) -> Vec<PathBuf> {
+pub(super) fn open_paths(tabs: &[Tab], projects: &projects::Projects) -> Vec<PathBuf> {
     tabs.iter()
-        .filter_map(|t| t.file.as_ref().map(|f| f.path().to_owned()))
+        .filter_map(|t| t.file.as_ref())
+        .chain(
+            projects
+                .slots
+                .iter()
+                .filter_map(|s| s.workspace.source.as_ref()),
+        )
+        .map(|s| s.path().to_owned())
         .collect()
 }
 
@@ -78,7 +85,8 @@ impl Pad {
                     return;
                 }
                 if pad.writing_files
-                    || open_paths(&pad.tabs) != open
+                    || open_paths(&pad.tabs, &pad.projects) != open
+                    || pad.projects.slots.iter().any(|slot| slot.busy)
                     || pad.tabs.iter().any(|t| t.saving || t.reading)
                 {
                     pad.finish_batch(&job, "Open files changed. Try again.".into(), cx);

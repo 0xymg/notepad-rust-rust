@@ -1,6 +1,7 @@
 //! Private, atomic checkpoints shared by native Rust editor views.
 pub mod macros;
 pub mod preferences;
+pub mod projects;
 use crate::document::Source;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -35,6 +36,8 @@ pub struct Session<T> {
     pub recent: Vec<Recent>,
     #[serde(default)]
     pub projects: [Vec<PathBuf>; 3],
+    #[serde(default)]
+    pub workspaces: [projects::Workspace; 3],
     pub active: usize,
     pub tabs: Vec<Record<T>>,
 }
@@ -158,6 +161,7 @@ impl Store {
         let state = Session {
             recent: state.recent,
             projects: state.projects,
+            workspaces: state.workspaces,
             active: state.active,
             tabs: state
                 .tabs
@@ -225,6 +229,7 @@ mod tests {
         Session {
             recent: vec![],
             projects: Default::default(),
+            workspaces: Default::default(),
             active: 1,
             tabs: vec![
                 Record {

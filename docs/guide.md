@@ -150,13 +150,30 @@ On paged tabs, Find All in All Pages streams the entire file in the background. 
 
 All Pages supports literal and escaped queries, case and word filters, and regular expressions with a finite maximum length of 65,528 UTF-8 bytes. Use a bounded repetition such as `.{0,80}` for a variable-length gap. Page and Selection accept unbounded regex. Find All stops at 500 results. The viewer checks file identity and version before jumping to a result.
 
+### Project panels and workspace XML
+
+Open **View → Project → Project Panel 1**. The bottom tabs switch between three independent workspaces. Closing the sidebar keeps its contents. With local recovery enabled, the editor remembers the workspace trees and unsaved changes in its private session. Use **Workspace → Save** to update the XML file itself.
+
+| Task | Steps |
+| --- | --- |
+| Open an existing workspace | Choose **Workspace → Open Workspace…**. Try [workspace.xml](examples/workspace.xml) inside the repository. Double-click a file to open it. |
+| Build a tree | Choose **Workspace → Add New Project**. Enter a name and press Return. Select a project or folder and choose **Edit → Add Folder** for a virtual folder. Escape cancels a name edit. |
+| Add files | Use **Edit → Add Files…** for individual files or **Add Files from Directory…** to import the current folder structure. Directory imports skip hidden entries, symbolic links and common build directories. The imported list is a snapshot. Add new files explicitly. |
+| Organize items | Select an item and use **Edit** or its context menu. **Move Up** and **Move Down** move whole branches among siblings. **Rename** changes a project or virtual folder name. **Remove** only removes references from the workspace. |
+| Relink a file | Choose **Edit → Modify File Path…** and select its local copy. Windows drive letters and UNC paths stay in the XML until you relink them. A missing file blocks search in its panel until relinked or removed. |
+| Save a copy | **Save As…** switches to a new file. **Save a Copy As…** leaves the original workspace active. Choose an unused filename for either operation. **Reload Workspace** reads the original from disk. |
+
+Workspaces use the Notepad++ XML structure with a `NotepadPlus` root and named `Project`, `Folder` and `File` elements. Relative paths start at the XML file’s directory. Both slash styles work. The editor writes UTF-8 XML, using relative paths for files under the workspace directory. It preserves tree order and virtual folders. Comments, formatting and custom XML attributes are not preserved. The limits are 4 MiB of XML, 20,000 items and 24 levels.
+
+Folders restored from 0.9.6 carry a **↗** marker. They continue to search the live directory. **Edit → Import Folder Contents** converts a live folder to an explicit tree. An XML export snapshots its contents while the local live folder stays linked.
+
 ### Replacing across documents
 
 **Open tabs.** On the Replace tab, clear **In selection** and choose **Replace All in All Opened Documents**. Confirm the count to edit each matching document in one undo step. Switch to a tab and press **⌘Z** to undo its change. The editor leaves the documents unsaved and skips paged tabs and tabs with multiple selections.
 
-**Project panels.** Choose **View → Project** to show the left sidebar. Switch between panels 1, 2 and 3 along the bottom. **+ Add…** accepts multiple files and folders. The minus button removes an item from the panel and leaves the original on disk. Local session recovery remembers each panel’s paths. Each panel holds a list of files and recursive folder roots. Importing Notepad++ workspace XML is not supported.
+**Project panels.** Open [a workspace](#project-panels-and-workspace-xml) or choose **+** on the Find in Projects tab to add files and folders to the first project in a panel. A new panel starts with a project named Project. The checkboxes on the right determine the search scope. Collapsing a folder leaves its files in scope.
 
-**Files on disk.** Find in Files and Find in Projects use the version on disk. **Find All** shows the first match starting on each line, up to 500 rows. **Replace in Files** and **Replace in Projects** count every match, including repeated matches on the same line. Overlapping folders are scanned once. Open files and protected files are skipped during disk replacement. To change open files, use the Replace tab.
+**Files on disk.** Find in Files and Find in Projects use the version on disk. **Find All** shows the first match starting on each line, up to 500 rows. **Replace in Files** and **Replace in Projects** count every match, including repeated matches on the same line. Overlapping folders are scanned once. Open files, loaded workspace XML files and protected files are skipped during disk replacement. To change open files, use the Replace tab.
 
 Review the count and sample paths in the confirmation dialog. **Cancel** leaves every file untouched. **Replace** saves directly to disk and cannot be undone in the editor. The app checks all file versions before starting, then checks each again during its individual atomic save. If a later save fails, earlier saves stay in place. The error reports how many files were saved.
 

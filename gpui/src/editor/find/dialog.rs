@@ -322,18 +322,18 @@ impl Pad {
         }
         if tab == Projects {
             let mut list = div().flex().flex_col().pl_1().gap_1().mt_1();
-            for (i, group) in self.projects.groups.iter().enumerate() {
-                let name = group
-                    .first()
-                    .map(|path| {
-                        path.file_name()
-                            .unwrap_or(path.as_os_str())
-                            .to_string_lossy()
-                            .to_string()
-                    })
-                    .unwrap_or_else(|| "Add files or folders…".into());
-                let extra = if group.len() > 1 {
-                    format!("+{}", group.len() - 1)
+            for (i, slot) in self.projects.slots.iter().enumerate() {
+                let name = if slot.workspace.source.is_some() {
+                    slot.title()
+                } else if let Some(rspad::recovery::projects::Item::Group { name, .. }) =
+                    slot.workspace.items.first()
+                {
+                    name.clone()
+                } else {
+                    "Add files or folders…".into()
+                };
+                let extra = if slot.workspace.items.len() > 1 {
+                    format!("{} projects", slot.workspace.items.len())
                 } else {
                     String::new()
                 };

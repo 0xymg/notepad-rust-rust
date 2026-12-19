@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<NotepadPlus>
+  <Project name="notepad-rust-rust">
+    <Folder name="Documentation">
+      <File name="../../README.md" />
+      <File name="../guide.md" />
+    </Folder>
+    <Folder name="Editor">
+      <File name="../../gpui/src/editor.rs" />
+      <File name="../../gpui/src/editor/projects.rs" />
+    </Folder>
+  </Project>
+  <Project name="Search">
+    <File name="../../src/search.rs" />
+    <File name="../../src/search/batch.rs" />
+  </Project>
+</NotepadPlus>
