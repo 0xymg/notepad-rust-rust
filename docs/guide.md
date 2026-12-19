@@ -302,6 +302,23 @@ AutoIt, COBOL, VHDL, Inno Setup and Intel HEX use line-based folding and outline
 
 The [language registry](../gpui/src/editor/languages.rs) lists all 171 modes and their file extensions. Automatic and Plain Text are separate controls. The 35 Tree-sitter languages include Astro, CMake, Diff, EJS, Elixir, ERB, GraphQL, Kotlin, Lua, Makefile, PHP, Protocol Buffers, Scala and Zig, which previously used local rules. Syntect adds AppleScript, Assembly (x86), Fish, Fortran, F#, Groovy, Julia, MATLAB, Sass, SCSS, Solidity, Vue and more.
 
+### Selection and window controls in 0.9.26
+
+**Edit → Begin/End Select** stores the cursor position in the current tab. Navigate to the other end and repeat the same command. The checkmark indicates which mode is waiting for its second endpoint. Editing or reloading the document clears the start position.
+
+Use **Begin/End Select in Column Mode** to select a rectangle in either direction. A tab counts up to its next tab stop and a combined character counts as one column. The selection includes whole tabs at the edges, stops at the end of short lines and never pads the text. Equal columns place one caret per row. The limit is 5,000 lines and 32 MiB of source text.
+
+**Edit → Redact Selection** replaces every selected Unicode code point except CR and LF with `█`. Hold Shift for `●`. Legacy encodings use `#` and `.` so the result remains encodable. One undo restores all affected selections. The command accepts up to 10,000 ranges and 16 MiB of selected text. **Redaction is reversible.** The original may remain in undo history, recovery data, backups, clipboard history or earlier file versions.
+
+**View → Summary…** also opens from the length and line count in the status bar. It reports the file path, available disk metadata, output encoding, characters excluding line endings, Unicode words, lines and UTF-8 bytes. Selection totals cover all nonempty ranges. For a paged file, the text and selection counts cover only the loaded page. The size on disk covers the whole file. **Copy to Clipboard** includes the path.
+
+| View command | Behavior |
+| --- | --- |
+| Hide Lines (⌃⌥H) | Collapse the current line or selected lines, including the row containing the end of the selection. The first and last document lines stay visible. Expand overlapping folds first. |
+| Show All Lines | Expand hidden lines and syntax folds. Hiding lines changes the view only. Edits and refreshed highlighting can reveal hidden lines. |
+| Always on Top | Toggle floating level for the current macOS window. Other NotepadRR windows keep their own settings. |
+| Post-It Mode (F12) | Float the editor with a thin draggable title strip. Use the exit control, F12 or Escape to return to the previous layout and pin setting. Close an open dialog first if it handles Escape. |
+
 ### Editing commands in 0.9.25
 
 **Edit → Copy to Clipboard** lists the current filename, full path and containing directory. **Copy All Filenames** includes untitled tabs. **Copy All File Paths** includes only saved documents. The list follows tab order in this window, with a newline between entries. A clone shares its source entry. A missing path leaves the clipboard unchanged.

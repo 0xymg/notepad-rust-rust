@@ -593,3 +593,136 @@ mod tests {
         assert!(columns(&text, 0..1).is_err());
     }
 }
+
+// Both endpoints are inclusive by row. Snap to complete graphemes and tabs.
+// Short rows end at their actual line end, without inserting padding.
+fn rectangle(
+    text: &Rope,
+    anchor: usize,
+    end: usize,
+    tab_size: usize,
+) -> Result<Vec<(Range<usize>, bool)>, &'static str> {
+    let a = text.offset_to_point(anchor).row;
+    let b = text.offset_to_point(end).row;
+    let (top, bottom) = (a.min(b), a.max(b));
+    if bottom - top >= MAX_COLUMN_ROWS
+        || content_end(text, bottom) - text.line_start_offset(top) > MAX_COLUMN_BYTES
+    {
+        return Err("Select a smaller rectangle (up to 5,000 lines and 32 MiB)");
+    }
+    let x = column_at(text, a, anchor, tab_size);
+    let y = column_at(text, b, end, tab_size);
+    let mut selections = Vec::with_capacity(bottom - top + 1);
+    for row in top..=bottom {
+        let target = target_at_columns(text, row, x.min(y), x.max(y), tab_size);
+        let range = if x == y {
+            target.range.start..target.range.start
+        } else {
+            target.range
+        };
+        selections.push((range, y < x));
+    }
+    if b > a {
+        selections.reverse();
+    }
+    Ok(selections)
+}
+
+impl Pad {
+    pub(super) fn begin_end_select(
+        &mut self,
+        column: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panes.comparing() {
+            return;
+        }
+        let tab = &mut self.tabs[self.active];
+        let state = tab.editor.read(cx);
+        let end = state.cursor();
+        if tab.reading
+            || tab.monitor.is_some()
+            || state.is_composing()
+            || tab.file.as_ref().and_then(Source::page).is_some()
+        {
+            self.status = "Use a fully loaded document for Begin/End Select".into();
+        } else if let Some((anchor, mode)) = tab.selection_anchor {
+            if anchor > state.text().len() || !state.text().is_char_boundary(anchor) {
+                tab.selection_anchor = None;
+                self.status = "Document changed. Start the selection again.".into();
+            } else if mode != column {
+                self.status = "Finish the current selection mode first".into();
+            } else {
+                let selections = if column {
+                    rectangle(state.text(), anchor, end, self.settings.tab_size().tab_size)
+                } else {
+                    Ok(vec![(anchor.min(end)..anchor.max(end), end < anchor)])
+                };
+                match selections {
+                    Ok(ranges) => {
+                        tab.editor.update(cx, |state, cx| {
+                            state.set_selections(ranges, cx);
+                            state.focus(w, cx);
+                        });
+                        self.status.clear();
+                    }
+                    Err(message) => self.status = message.into(),
+                }
+                tab.selection_anchor = None;
+            }
+        } else {
+            tab.selection_anchor = Some((end, column));
+            self.status = if column {
+                "Column start set · run Begin/End Select in Column Mode again to finish"
+            } else {
+                "Selection start set · run Begin/End Select again to finish"
+            }
+            .into();
+        }
+        self.frame.dirty = true;
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod rectangle_tests {
+    use super::{Rope, rectangle};
+    #[test]
+    fn both_corners_work_and_short_rows_keep_their_endings() {
+        let s = "a🦀c\r\nx\r\ndéz";
+        let rope = Rope::from(s);
+        let end = s.len() - 1;
+        let selected = |a, b| {
+            rectangle(&rope, a, b, 4)
+                .unwrap()
+                .into_iter()
+                .map(|(r, back)| (&s[r], back))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(selected(1, end), [("é", false), ("", false), ("🦀", false)]);
+        assert_eq!(selected(end, 1), [("🦀", true), ("", true), ("é", true)]);
+    }
+
+    #[test]
+    fn rectangle_respects_tabs_graphemes_and_equal_columns() {
+        let s = "ab\n\tb\ne\u{301}x";
+        let t = Rope::from(s);
+        let ranges = rectangle(&t, 1, s.len(), 4).unwrap();
+        assert_eq!(
+            ranges
+                .iter()
+                .map(|(r, _)| &s[r.clone()])
+                .collect::<Vec<_>>(),
+            ["x", "\t", "b"]
+        );
+        assert!(
+            rectangle(&t, 1, s.len() - 1, 4)
+                .unwrap()
+                .iter()
+                .all(|(r, _)| r.is_empty())
+        );
+        let many = Rope::from("\n".repeat(5000).as_str());
+        assert!(rectangle(&many, 0, many.len(), 4).is_err());
+    }
+}

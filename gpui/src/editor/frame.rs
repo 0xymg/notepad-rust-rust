@@ -44,8 +44,10 @@ impl Pad {
             let menus = if self.tabs.is_empty() {
                 vec![
                     file_menu(false, false),
-                    Menu::new("View")
-                        .items([MenuItem::action("Folder as Workspace", ToggleFolders)]),
+                    Menu::new("View").items([
+                        MenuItem::action("Always on Top", AlwaysOnTop).checked(checks.views.top),
+                        MenuItem::action("Folder as Workspace", ToggleFolders),
+                    ]),
                     tools::menu(),
                     tools::run_menu(&self.commands),
                     settings_menu(),
@@ -70,6 +72,41 @@ impl Pad {
                 native_menus(menus, turkish, cx)
             }
         });
+    }
+
+    pub(super) fn post_it_grip(
+        &self,
+        colors: Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(px(22.))
+            .px_2()
+            .bg(rgb(colors.soft))
+            .text_color(rgb(colors.muted))
+            .text_size(px(11.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(self.tabs[self.active].title.clone())
+                    .on_mouse_down(MouseButton::Left, |_, w, _| w.start_window_move()),
+            )
+            .child(
+                div()
+                    .id("exit-post-it")
+                    .cursor_pointer()
+                    .px_2()
+                    .child(i18n::labels(self.settings.prefs.turkish)(
+                        "Exit Post-It Mode  ·  Esc",
+                    ))
+                    .hover(move |s| s.text_color(rgb(colors.ink)))
+                    .on_click(cx.listener(|p, _, w, cx| p.toggle_post_it(w, cx))),
+            )
     }
 
     pub(super) fn title_row(

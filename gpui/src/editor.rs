@@ -1,5 +1,6 @@
 mod column;
 mod edit_extras;
+mod inspection;
 use edit_extras::{Binary, Format, Paths, Stamp};
 mod desktop;
 mod file_actions;
@@ -75,6 +76,14 @@ actions!(
         CutBinary,
         PasteBinary,
         CopyHexBinary,
+        BeginSelect,
+        BeginColumnSelect,
+        Redact,
+        Summary,
+        HideLines,
+        ShowAllLines,
+        AlwaysOnTop,
+        PostIt,
         ToggleReadOnly,
         LockAllTabs,
         UnlockAllTabs,
@@ -235,6 +244,8 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("cmd-shift-c", ColumnEditor, None),
         KeyBinding::new("cmd-alt-i", SignatureHint, Some("Input && mode == editor")),
         KeyBinding::new("cmd-shift-f11", views::FocusMode, None),
+        KeyBinding::new("f12", PostIt, None),
+        KeyBinding::new("ctrl-alt-h", HideLines, Some("Input && mode == editor")),
         KeyBinding::new(
             "cmd-/",
             transform::Edit(transform::Op::ToggleLineComment),
@@ -462,6 +473,15 @@ fn document_menus(
                 MenuItem::action("Copy", input::Copy),
                 MenuItem::action("Paste", input::Paste),
                 MenuItem::action("Select All", input::SelectAll),
+                MenuItem::action("Begin/End Select", BeginSelect).checked(
+                    tabs.get(active)
+                        .is_some_and(|t| matches!(t.selection_anchor, Some((_, false)))),
+                ),
+                MenuItem::action("Begin/End Select in Column Mode", BeginColumnSelect).checked(
+                    tabs.get(active)
+                        .is_some_and(|t| matches!(t.selection_anchor, Some((_, true)))),
+                ),
+                MenuItem::action("Redact Selection █ (Shift: ●)", Redact),
                 MenuItem::Separator,
                 MenuItem::submenu(edit_extras::insert_menu()),
                 MenuItem::submenu(edit_extras::paths_menu()),
@@ -508,6 +528,13 @@ fn document_menus(
             .chain(find::search_mark_menus()),
         ),
         Menu::new("View").items([
+            MenuItem::action("Always on Top", AlwaysOnTop).checked(checks.views.top),
+            MenuItem::action("Post-It Mode", PostIt).checked(checks.views.post_it),
+            MenuItem::action("Summary…", Summary),
+            MenuItem::Separator,
+            MenuItem::action("Hide Lines", HideLines),
+            MenuItem::action("Show All Lines", ShowAllLines),
+            MenuItem::Separator,
             MenuItem::action("Increase Font Size", ZoomIn),
             MenuItem::action("Decrease Font Size", ZoomOut),
             MenuItem::action("Reset Font Size", ResetZoom),
@@ -637,6 +664,7 @@ struct Tab {
     tab_color: Option<u8>,
     read_only: bool,
     history: history::History,
+    selection_anchor: Option<(usize, bool)>,
     occurrence_session: Option<transform::OccurrenceSession>,
     highlights: find::Highlights,
     revision: u64,
@@ -896,6 +924,7 @@ impl Pad {
             tab_color: None,
             read_only: false,
             history: Default::default(),
+            selection_anchor: None,
             occurrence_session: None,
             highlights,
             revision: 0,
@@ -954,6 +983,9 @@ impl Pad {
                     return;
                 }
                 t.revision += 1;
+                if t.selection_anchor.take().is_some() {
+                    this.frame.dirty = true;
+                }
                 if !t.read_only
                     && this
                         .tabs
@@ -1418,7 +1450,9 @@ impl Render for Pad {
         self.refresh_page_line(cx);
         self.sync_clone(cx);
         self.prepare_views(cx);
-        let focus_mode = self.views.options.focus && !self.tabs.is_empty();
+        self.end_empty_post_it(w);
+        let post_it = self.views.options.post_it;
+        let focus_mode = (self.views.options.focus || post_it) && !self.tabs.is_empty();
         self.update_menus(w, cx);
         let colors = chrome::Colors::current(cx);
         let chrome::Colors {
@@ -1494,7 +1528,9 @@ impl Render for Pad {
                     cx.quit()
                 }
             }))
-            .child(self.title_row(colors, w, cx))
+            .on_action(cx.listener(|p, _: &AlwaysOnTop, w, cx| p.toggle_top(w, cx)))
+            .when(!post_it, |s| s.child(self.title_row(colors, w, cx)))
+            .when(post_it, |s| s.child(self.post_it_grip(colors, cx)))
             .children(self.update_banner(colors, cx))
             .when(
                 !focus_mode && !self.tabs.is_empty() && self.settings.prefs.toolbar,
@@ -1537,6 +1573,15 @@ impl Render for Pad {
             .capture_action(
                 cx.listener(|p, _: &input::Cut, w, cx| p.collect_editor_clipboard(true, w, cx)),
             )
+            .on_action(cx.listener(|p, _: &BeginSelect, w, cx| p.begin_end_select(false, w, cx)))
+            .on_action(
+                cx.listener(|p, _: &BeginColumnSelect, w, cx| p.begin_end_select(true, w, cx)),
+            )
+            .on_action(cx.listener(|p, _: &Redact, w, cx| p.redact(w, cx)))
+            .on_action(cx.listener(|p, _: &Summary, w, cx| p.summary(w, cx)))
+            .on_action(cx.listener(|p, _: &PostIt, w, cx| p.toggle_post_it(w, cx)))
+            .on_action(cx.listener(|p, _: &HideLines, w, cx| p.hide_lines(w, cx)))
+            .on_action(cx.listener(|p, _: &ShowAllLines, _, cx| p.show_all_lines(cx)))
             .on_action(cx.listener(|p, _: &views::FocusMode, _, cx| p.toggle_focus_mode(cx)))
             .on_action(cx.listener(|p, op: &views::Sync, _, cx| p.toggle_sync(*op, cx)))
             .on_action(cx.listener(|p, op: &views::Level, _, cx| p.fold_level(*op, cx)))
@@ -1861,6 +1906,9 @@ impl Render for Pad {
                     cx.stop_propagation();
                 } else if p.find.is_some() {
                     p.hide_find(w, cx);
+                    cx.stop_propagation();
+                } else if p.views.options.post_it {
+                    p.toggle_post_it(w, cx);
                     cx.stop_propagation();
                 } else if p.views.options.focus {
                     p.toggle_focus_mode(cx);

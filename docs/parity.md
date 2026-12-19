@@ -1,21 +1,28 @@
 # Notepad++ compatibility checklist
 
-Reference snapshot for NotepadRR 0.9.25, build 45, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.26, build 46, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
-The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). Version 0.9.25 covers file names and paths, date insertion, format-specific clipboard operations, volatile search and bulk editing locks. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.
+The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). Version 0.9.26 adds selection, redaction, document statistics and window controls. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.
 
 ### Gaps a tester can reproduce
 
 | Area | How to check | Current difference |
 | --- | --- | --- |
-| Selection | Inspect Edit with a selection. | Begin/End Select and redaction remain open. |
 | Printing | Open File → Print. | Print opens a panel. A separate Print Now command is missing. |
 | Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. HTML and RTF paste require UTF-8 source. |
-| View | Inspect View and compare the status bar with the original Summary dialog. | The status bar reports lengths and counts. No dedicated Summary, Hide Lines, Post-It, Always on Top or explicit RTL/LTR switching. |
+| View | Open mixed Arabic and Latin text. | The editor lacks explicit RTL/LTR switching. Hidden lines use temporary folds, which can expand when highlighting refreshes. |
 | File formats | Compare the character set and line-ending choices. | Classic Mac CR-only conversion is missing. GB18030 and Windows-874 should be tested separately against GB2312 and TIS-620 files. |
 | Help and diagnostics | Look in the application and Settings menus. | Update checks are present. There is no dedicated About or copyable Debug Info dialog. |
+
+### Selection and view checks for 0.9.26
+
+- Start and end a selection in both directions. Try unequal line lengths, tabs, emoji and combining accents in column mode.
+- Redact multiple ranges across mixed line endings. Undo once. Repeat with Shift held and with a legacy encoding.
+- Compare Summary counts on disk and in a dirty tab. Check selection totals and the page-only label for a large file.
+- Hide a single interior line, then a group. Verify the first and last lines remain visible and Show All Lines expands the view.
+- Toggle Always on Top in one of two windows. Enter Post-It Mode, leave with Escape and check that each window retains its own pin setting.
 
 ### Editing checks for 0.9.25
 

@@ -19,6 +19,13 @@ static PDFDocument *check(NSString *input) {
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        assert(!nrr_set_floating(NULL, 1));
+        NSWindow *testWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 480, 320)
+            styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+        void *view = (__bridge void *)testWindow.contentView;
+        assert(nrr_set_floating(view, 1) && testWindow.level == NSFloatingWindowLevel);
+        assert(nrr_set_floating(view, 0) && testWindow.level == NSNormalWindowLevel);
+        NSLog(@"Window-level toggle passed");
         NSDate *now = NSDate.date;
         assert(stampString(now, 0, nil).length && stampString(now, 1, nil).length);
         assert(stampString(now, 2, @"yyyy-MM-dd HH:mm:ss").length == 19);

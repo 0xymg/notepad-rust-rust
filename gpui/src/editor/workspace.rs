@@ -453,6 +453,7 @@ impl Pad {
                         p.frame.dirty = true;
                         tab.wrap = wrap;
                         tab.wrap &= !paged;
+                        tab.selection_anchor = None;
                         tab.highlights.clear_for_buffer_replacement(cx);
                         editor.update(cx, |state, cx| {
                             state.set_value(text, w, cx);

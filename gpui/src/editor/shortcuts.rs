@@ -365,6 +365,14 @@ mod tests {
             "Paste Binary Content",
             "Cut Binary Content",
             "Copy Hex as Binary",
+            "Begin/End Select",
+            "Begin/End Select in Column Mode",
+            "Redact Selection █ (Shift: ●)",
+            "Summary…",
+            "Hide Lines",
+            "Show All Lines",
+            "Always on Top",
+            "Post-It Mode",
         ] {
             assert_eq!(
                 actions

@@ -5745,7 +5745,7 @@ dependencies = [
 
 [[package]]
 name = "rspad-gpui"
-version = "0.9.25"
+version = "0.9.26"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -5755,6 +5755,7 @@ dependencies = [
  "libc",
  "lsp-types",
  "md-5 0.10.6",
+ "raw-window-handle",
  "regex",
  "roxmltree",
  "rspad",

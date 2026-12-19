@@ -22,6 +22,8 @@ pub(super) struct Level {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Options {
     pub focus: bool,
+    pub top: bool,
+    pub post_it: bool,
     vertical: bool,
     horizontal: bool,
     zoom: bool,
@@ -31,6 +33,8 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             focus: false,
+            top: false,
+            post_it: false,
             vertical: false,
             horizontal: false,
             zoom: true,
@@ -284,5 +288,141 @@ mod tests {
         let pair = [at(-10., -95.25), at(-5., -12.5)];
         assert_eq!(at(-25., -100.).translated(pair), at(-20., -17.25));
         assert_eq!(at(0., 0.).translated(pair), at(0., 0.));
+    }
+}
+
+fn window_level(w: &Window, floating: bool) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    unsafe extern "C" {
+        fn nrr_set_floating(view: *mut std::ffi::c_void, floating: i32) -> i32;
+    }
+    let Ok(handle) = HasWindowHandle::window_handle(w) else {
+        return false;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return false;
+    };
+    // The content view belongs to this live window. AppKit does not retain the pointer.
+    unsafe { nrr_set_floating(handle.ns_view.as_ptr(), i32::from(floating)) != 0 }
+}
+
+fn hidden_range(
+    text: &input::Rope,
+    range: std::ops::Range<usize>,
+    existing: &[input::FoldRange],
+) -> Result<input::FoldRange, &'static str> {
+    use input::RopeExt;
+    let first = text.offset_to_point(range.start).row;
+    // GPUI keeps both boundary rows visible. As in Notepad++, clamp
+    // the requested selection to interior rows and include the end row.
+    let header = first.saturating_sub(1);
+    let footer = (text.offset_to_point(range.end).row + 1).min(text.lines_len() - 1);
+    if footer <= header + 1 {
+        return Err("The first and last lines must remain visible");
+    }
+    if existing
+        .iter()
+        .any(|r| r.start_line < footer && r.end_line > header)
+    {
+        return Err("Expand overlapping folds before hiding these lines");
+    }
+    Ok(input::FoldRange::new(header, footer))
+}
+
+impl Pad {
+    pub(super) fn hide_lines(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        use input::RopeExt;
+        let tab = &self.tabs[self.active];
+        let state = tab.editor.read(cx);
+        if self.panes.comparing()
+            || tab.reading
+            || tab.monitor.is_some()
+            || tab.file.as_ref().and_then(Source::page).is_some()
+            || state.selections().len() != 1
+        {
+            self.status = "Use one selection in a fully loaded, unmonitored document".into();
+        } else {
+            match hidden_range(
+                state.text(),
+                state.selected_range(),
+                state.display_map().folded_ranges(),
+            ) {
+                Ok(range) => {
+                    let caret = state.text().line_start_offset(range.start_line);
+                    tab.editor.update(cx, |state, cx| {
+                        state.set_selected_range(caret..caret, cx);
+                        state.nrr_hide_lines(range, cx);
+                        state.focus(w, cx);
+                    });
+                    self.status = "Lines hidden · View → Show All Lines to restore".into();
+                }
+                Err(message) => self.status = message.into(),
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn show_all_lines(&mut self, cx: &mut Context<Self>) {
+        self.tabs[self.active]
+            .editor
+            .update(cx, |state, cx| state.unfold_all(cx));
+        self.status.clear();
+        self.schedule(cx);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_top(&mut self, w: &Window, cx: &mut Context<Self>) {
+        let options = &mut self.views.options;
+        let next = !options.top;
+        if window_level(w, next || options.post_it) {
+            options.top = next;
+            self.frame.dirty = true;
+        } else {
+            self.status = "Window level unavailable".into();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn end_empty_post_it(&mut self, w: &Window) {
+        if self.tabs.is_empty() && self.views.options.post_it {
+            self.views.options.post_it = false;
+            self.frame.dirty = true;
+            if !window_level(w, self.views.options.top) {
+                self.status = "Window level unavailable".into();
+            }
+        }
+    }
+
+    pub(super) fn toggle_post_it(&mut self, w: &Window, cx: &mut Context<Self>) {
+        let options = &mut self.views.options;
+        let next = !options.post_it;
+        if window_level(w, next || options.top) {
+            options.post_it = next;
+            self.frame.dirty = true;
+        } else {
+            self.status = "Window level unavailable".into();
+        }
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod hiding_tests {
+    use super::{
+        hidden_range,
+        input::{FoldRange, Rope},
+    };
+    #[test]
+    fn hide_keeps_both_boundary_lines_and_includes_the_end_row() {
+        let text = Rope::from("a\r\nb\nc\nd");
+        assert_eq!(hidden_range(&text, 3..7, &[]), Ok(FoldRange::new(0, 3)));
+        assert_eq!(hidden_range(&text, 5..5, &[]), Ok(FoldRange::new(1, 3)));
+        assert_eq!(hidden_range(&text, 0..7, &[]), Ok(FoldRange::new(0, 3)));
+        assert!(hidden_range(&text, 0..1, &[]).is_err());
+        assert!(hidden_range(&text, 5..7, &[FoldRange::new(0, 2)]).is_err());
+        assert_eq!(hidden_range(&text, 3..3, &[]), Ok(FoldRange::new(0, 2)));
+        assert_eq!(hidden_range(&text, 3..5, &[]), Ok(FoldRange::new(0, 3)));
+        assert!(hidden_range(&text, 7..8, &[]).is_err());
+        assert!(hidden_range(&Rope::from("a\nb"), 0..3, &[]).is_err());
     }
 }

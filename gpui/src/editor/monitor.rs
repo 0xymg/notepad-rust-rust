@@ -96,6 +96,7 @@ impl Pad {
         self.close_search(cx);
         self.status.clear();
         let t = &mut self.tabs[self.active];
+        t.selection_anchor = None;
         t.monitor = Some(Monitor {
             at_tail: true,
             marks: t.marked_rows(cx),

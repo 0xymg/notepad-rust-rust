@@ -23,6 +23,18 @@ if not marker.exists() or marker.read_bytes() != signature:
     # Reuse the exact input hooks installed by new_in_mode. Keep the same
     # entity, history, decoration handles and selection when changing windows.
     methods = """
+    // Keep multi-range replacements in one native undo transaction.
+    pub fn nrr_replace_ranges(&mut self, edits: &[(Range<usize>, String)], window: &mut Window, cx: &mut Context<Self>) {
+        self.replace_text_in_ranges(edits, window, cx);
+    }
+
+    pub fn nrr_hide_lines(&mut self, range: crate::input::FoldRange, cx: &mut Context<Self>) {
+        if self.mode.is_folding() && range.end_line < self.text.lines_len() {
+            self.display_map.nrr_hide_lines(range);
+            cx.notify();
+        }
+    }
+
     pub fn nrr_move_to_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_mouse_gesture(cx);
         let focus_handle = self.focus_handle.clone();
@@ -62,6 +74,30 @@ if not marker.exists() or marker.read_bytes() != signature:
 
 """
     path.write_text(text[:start] + methods + text[start:])
+    # Manual folds are transient. Do not modify the language's fold candidates.
+    display = dest / "src/input/editor/display_map"
+    for file, anchor, method in [
+        ("fold_map.rs", "    /// Set a fold at the given start_line", """
+    pub(super) fn nrr_hide_lines(&mut self, range: FoldRange) {
+        self.folded.push(range);
+        self.folded.sort_by_key(|r| r.start_line);
+        self.needs_rebuild = true;
+        self.version = self.version.wrapping_add(1);
+    }
+
+"""),
+        ("display_map.rs", "    /// Set a fold at the given start_line", """
+    pub(crate) fn nrr_hide_lines(&mut self, range: FoldRange) {
+        self.fold_map.nrr_hide_lines(range);
+        self.rebuild_fold_projection();
+    }
+
+"""),
+    ]:
+        path = display / file
+        text = path.read_text()
+        start = text.index(anchor)
+        path.write_text(text[:start] + method + text[start:])
     with (dest / "Cargo.toml").open("a") as out:
         out.write("""
 [lints.rust]

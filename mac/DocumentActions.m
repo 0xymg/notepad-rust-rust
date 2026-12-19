@@ -226,3 +226,13 @@ void nrr_insert_date(int kind, void *context, void (*reply)(void *, const char *
     }];
     [field selectText:nil];
 }
+
+// The editor passes its own content view. A sheet or a second window may be key.
+int nrr_set_floating(void *contentView, int floating) {
+    NSView *view = (__bridge NSView *)contentView;
+    NSWindow *window = view.window;
+    if (!window) return 0;
+    NSWindowLevel level = floating ? NSFloatingWindowLevel : NSNormalWindowLevel;
+    window.level = level;
+    return window.level == level;
+}

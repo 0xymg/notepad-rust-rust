@@ -46,7 +46,8 @@ fn capture_view(state: &EditorState, pane: usize) -> ViewState {
             .filter_map(|fold| {
                 state
                     .display_map()
-                    .is_folded_at(fold.start_line)
+                    .folded_ranges()
+                    .contains(fold)
                     .then_some(fold.start_line)
             })
             .collect(),

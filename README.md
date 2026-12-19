@@ -33,6 +33,13 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## Selection and window controls in 0.9.26
+
+- Choose **Edit → Begin/End Select**, move the cursor and run the command again. The column variant selects a rectangle across lines.
+- **Redact Selection** replaces selected characters with blocks. Hold Shift for dots. Undo and backups can still contain the original text.
+- Open **View → Summary…** or click the length and line count in the status bar to copy document statistics.
+- **Hide Lines** temporarily collapses selected rows. **Always on Top** pins a window. **F12** switches to a floating Post-It view. [See the controls and limits](docs/guide.md#selection-and-window-controls-in-0926).
+
 ## Editing shortcuts in 0.9.25
 
 - Select text and press **⌃⌥F3** to find the next occurrence without changing the Find dialog. Add **Shift** to search backwards.

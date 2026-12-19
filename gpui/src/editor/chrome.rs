@@ -459,49 +459,56 @@ impl Pad {
                 )
             })
             .when(!self.panes.comparing(), |bar| {
-                bar.when(width >= px(780.), |s| s.child(cell().child(stats)))
-                    .child(
-                        item("Go to line")
-                            .child(cursor)
-                            .tooltip(|w, cx| Tooltip::new("Go to line  ⌘G").build(w, cx))
-                            .on_click(cx.listener(|p, _, w, cx| p.go_line(w, cx))),
+                bar.when(width >= px(780.), |s| {
+                    s.child(
+                        item("Summary")
+                            .child(stats)
+                            .tooltip(|w, cx| Tooltip::new("Summary").build(w, cx))
+                            .on_click(cx.listener(|p, _, w, cx| p.summary(w, cx))),
                     )
-                    .when(width >= px(960.), |s| {
-                        s.child(
-                            item("Indentation")
-                                .child(format!(
-                                    "{} {}",
-                                    if prefs.hard_tabs { "Tabs" } else { "Spaces" },
-                                    prefs.indent
-                                ))
-                                .on_click(cx.listener(|p, _, w, cx| {
-                                    p.open_settings(settings::Page::Indentation, w, cx)
-                                })),
-                        )
-                        .child(
-                            item("Word wrap")
-                                .child(if tab.wrap { "Wrap on" } else { "Wrap off" })
-                                .on_click(cx.listener(|p, _, w, cx| p.toggle_wrap(w, cx))),
-                        )
-                    })
-                    .when(width >= px(630.), |s| {
-                        s.child(cell().id("eol").child(first_ending(text)).tooltip(|w, cx| {
-                            Tooltip::new("First line ending in the loaded text").build(w, cx)
-                        }))
-                    })
-                    .child(cell().child(tab.encoding().to_owned()))
-                    .when(width >= px(860.), |s| {
-                        s.child(
-                            item("Font size")
-                                .child(format!("{} px", prefs.size))
-                                .on_click(cx.listener(|p, _, w, cx| {
-                                    p.open_settings(settings::Page::Style, w, cx)
-                                })),
-                        )
-                    })
-                    .when(width >= px(540.) || paged, |s| {
-                        s.child(cell().child(if paged { "RO" } else { "INS" }))
-                    })
+                })
+                .child(
+                    item("Go to line")
+                        .child(cursor)
+                        .tooltip(|w, cx| Tooltip::new("Go to line  ⌘G").build(w, cx))
+                        .on_click(cx.listener(|p, _, w, cx| p.go_line(w, cx))),
+                )
+                .when(width >= px(960.), |s| {
+                    s.child(
+                        item("Indentation")
+                            .child(format!(
+                                "{} {}",
+                                if prefs.hard_tabs { "Tabs" } else { "Spaces" },
+                                prefs.indent
+                            ))
+                            .on_click(cx.listener(|p, _, w, cx| {
+                                p.open_settings(settings::Page::Indentation, w, cx)
+                            })),
+                    )
+                    .child(
+                        item("Word wrap")
+                            .child(if tab.wrap { "Wrap on" } else { "Wrap off" })
+                            .on_click(cx.listener(|p, _, w, cx| p.toggle_wrap(w, cx))),
+                    )
+                })
+                .when(width >= px(630.), |s| {
+                    s.child(cell().id("eol").child(first_ending(text)).tooltip(|w, cx| {
+                        Tooltip::new("First line ending in the loaded text").build(w, cx)
+                    }))
+                })
+                .child(cell().child(tab.encoding().to_owned()))
+                .when(width >= px(860.), |s| {
+                    s.child(
+                        item("Font size")
+                            .child(format!("{} px", prefs.size))
+                            .on_click(cx.listener(|p, _, w, cx| {
+                                p.open_settings(settings::Page::Style, w, cx)
+                            })),
+                    )
+                })
+                .when(width >= px(540.) || paged, |s| {
+                    s.child(cell().child(if paged { "RO" } else { "INS" }))
+                })
             })
     }
 }
