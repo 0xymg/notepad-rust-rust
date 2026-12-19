@@ -1,6 +1,7 @@
 mod frame;
 mod shortcuts;
 mod toolbar;
+mod updates;
 mod welcome;
 mod windows;
 pub(super) use toolbar::EditorAssets;
@@ -44,6 +45,7 @@ actions!(
     rspad,
     [
         ShowSettings,
+        CheckUpdates,
         ShowWindows,
         FirstTab,
         LastTab,
@@ -196,6 +198,7 @@ pub fn register(cx: &mut App) {
 
 fn native_menus(items: Vec<Menu>, cx: &mut App) {
     let app_menu = Menu::new(PRODUCT.trim()).items([
+        MenuItem::action("Check for Updates…", CheckUpdates),
         MenuItem::action("Settings…", ShowSettings),
         MenuItem::Separator,
         MenuItem::action(format!("Quit {}", PRODUCT.trim()), Quit),
@@ -214,6 +217,7 @@ struct ViewChecks {
 fn settings_menu() -> Menu {
     Menu::new("Settings").items([
         MenuItem::action("Preferences…", ShowSettings),
+        MenuItem::action("Check for Updates…", CheckUpdates),
         MenuItem::action("Style Configurator…", ShowStyles),
         MenuItem::action("Shortcut Mapper…", ShowShortcuts),
         MenuItem::Separator,
@@ -388,6 +392,7 @@ pub struct Pad {
     status: String,
     open_request: u64,
     recovery: session::Recovery,
+    updates: updates::State,
     find: Option<find::Panel>,
     results: find::Results,
     projects: projects::Projects,
@@ -437,6 +442,7 @@ impl Pad {
             status: String::new(),
             open_request: 0,
             recovery: session::Recovery::default(),
+            updates: updates::State::default(),
             find: None,
             results: Default::default(),
             projects: projects::Projects::default(),
@@ -465,6 +471,9 @@ impl Pad {
         pad.show_welcome(window, cx);
         pad.restore(window, cx);
         Self::watch_file(cx);
+        if !cfg!(feature = "diagnostics") || !std::env::args_os().any(|arg| arg == "--probe-quit") {
+            cx.on_next_frame(window, |pad, _, cx| pad.check_updates(false, cx));
+        }
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |w, cx| {
             view.update(cx, |this, cx| this.confirm_quit(w, cx))
@@ -1013,6 +1022,7 @@ impl Render for Pad {
                 p.open_settings(settings::Page::Shortcuts, w, cx)
             }))
             .on_action(cx.listener(|p, _: &ShowSettings, w, cx| p.toggle_settings(w, cx)))
+            .on_action(cx.listener(|p, _: &CheckUpdates, _, cx| p.check_updates(true, cx)))
             .on_action(cx.listener(|p, _: &ToggleRecovery, w, cx| p.toggle_recovery(w, cx)))
             .on_action(cx.listener(|p, _: &NewTab, w, cx| p.insert(None, String::new(), w, cx)))
             .on_action(cx.listener(|p, _: &Open, w, cx| p.choose("", w, cx)))
@@ -1047,6 +1057,7 @@ impl Render for Pad {
                 }
             }))
             .child(self.title_row(colors, w, cx))
+            .children(self.update_banner(colors, cx))
             .when(
                 !self.tabs.is_empty() && self.settings.prefs.toolbar,
                 |root| root.child(self.toolbar(colors, w, cx)),

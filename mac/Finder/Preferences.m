@@ -73,8 +73,10 @@ static BOOL tryStartupCheck(void) {
     NSURL *extension = [plugins URLByAppendingPathComponent:@"NotepadRR.appex"];
     BOOL installed = extension && [NSBundle bundleWithURL:extension].executableURL != nil;
     BOOL completed = [NSUserDefaults.standardUserDefaults boolForKey:welcomeCompleted];
-    if (shouldShowWelcome(completed, installed, nrr_finder_enabled())) {
+    if (shouldShowWelcome(completed, installed, nrr_finder_enabled(), !completed && nrr_is_default_text())) {
         nrr_show_welcome(window, !completed, installed);
+    } else if (!completed) {
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:welcomeCompleted];
     }
     return YES;
 }

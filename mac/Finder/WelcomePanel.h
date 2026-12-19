@@ -7,8 +7,9 @@ void nrr_request_plain_text(void (^completion)(BOOL changed, NSError *error));
 
 static NSString *const welcomeCompleted = @"DidCompleteWelcome";
 
-static inline BOOL shouldShowWelcome(BOOL completed, BOOL installed, BOOL enabled) {
-    return !completed || !installed || !enabled;
+static inline BOOL shouldShowWelcome(BOOL completed, BOOL installed, BOOL enabled, BOOL isDefault) {
+    // A configured Mac can predate the first-run preference.
+    return !installed || !enabled || (!completed && !isDefault);
 }
 
 void nrr_show_welcome(NSWindow *parent, BOOL firstLaunch, BOOL installed);

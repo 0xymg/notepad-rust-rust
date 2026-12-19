@@ -2,15 +2,18 @@
 #import <assert.h>
 
 int main(void) {
-    // First launch always introduces both options, even after an upgrade.
-    assert(shouldShowWelcome(NO, YES, YES));
-    assert(shouldShowWelcome(NO, YES, NO));
-    assert(shouldShowWelcome(NO, NO, NO));
-    assert(shouldShowWelcome(NO, NO, YES));
-    // File association is optional. Only Finder can trigger another reminder.
-    assert(!shouldShowWelcome(YES, YES, YES));
-    assert(shouldShowWelcome(YES, YES, NO));
-    assert(shouldShowWelcome(YES, NO, NO));
-    assert(shouldShowWelcome(YES, NO, YES));
+    // A fully configured installation skips onboarding, even on first launch.
+    assert(!shouldShowWelcome(NO, YES, YES, YES));
+    assert(shouldShowWelcome(NO, YES, YES, NO));
+    // Once dismissed, changing the default editor never triggers a reminder.
+    assert(!shouldShowWelcome(YES, YES, YES, YES));
+    assert(!shouldShowWelcome(YES, YES, YES, NO));
+    for (int done = 0; done <= 1; ++done) {
+        for (int editor = 0; editor <= 1; ++editor) {
+            assert(shouldShowWelcome(done, YES, NO, editor));
+            assert(shouldShowWelcome(done, NO, NO, editor));
+            assert(shouldShowWelcome(done, NO, YES, editor));
+        }
+    }
     NSLog(@"First launch and Finder reminder checks passed");
 }

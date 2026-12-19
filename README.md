@@ -33,6 +33,10 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
 
+## Check for updates in 0.9.11
+
+NotepadRR checks [GitHub Releases](https://github.com/0xymg/notepadrr/releases) in the background on every launch. A newer stable version appears in a banner. Choose **View Release** to see the release notes and available downloads. You can also use **Settings → Check for Updates…** at any time.
+
 ## Open files from Finder in 0.9.10
 
 Select one or more text files in Finder, then right-click and choose **Open with NotepadRR**. The editor opens the selection in tabs, including CSV and TSV files. When updating, replace the entire app in Applications so Finder gets the matching extension. See [Finder integration](docs/guide.md#finder-integration) for setup.

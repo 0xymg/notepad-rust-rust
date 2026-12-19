@@ -12,11 +12,19 @@ Close the last tab with **⌘W** or its close button to return to the welcome sc
 
 Double-click the empty part of the tab bar, including on the welcome screen, to create a plain text tab. **New File**, **⌘N** and **+** do the same thing. The suggested name is `Untitled 1.txt`, then `Untitled 2.txt` and so on. Choose a location and name when you save. The double-click preference for closing a document applies only to the tab itself.
 
+## Updates
+
+After the first frame of each launch, NotepadRR checks the latest public release on GitHub over HTTPS. The request contains no document text, file paths or account credentials. Editing and session recovery continue while the request runs. Automatic checks stay quiet unless a newer stable release is available.
+
+Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings → Check for Updates…** inside the window to see the result. If a check is already running, the command shows its progress. Choose **Retry** after a connection error, **View Release** to open the matching GitHub page, or **Dismiss** to close the banner. Download and installation are manual.
+
+For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.12` and attach the corresponding DMG. The checker accepts tags with or without a leading `v` and ignores drafts and prereleases. Pushing a commit or a tag alone does not trigger a notification.
+
 ## Finder integration
 
 Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the package and Finder extension are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
 
-The first time you open a version with **Welcome to NotepadRR**, the editor shows your Mac’s current settings. Both options are independent.
+If Finder shortcuts are enabled and NotepadRR is already your default text editor, the setup sheet stays hidden, even on first launch. Otherwise **Welcome to NotepadRR** introduces two independent settings.
 
 - **Finder shortcuts → Open Settings…** opens the macOS extension controls. Enable NotepadRR under File Providers, then switch back to the editor. A green check appears when Finder reports that the extension is enabled.
 - **Default text editor → Set as Default** asks macOS to open plain text files with NotepadRR. Confirm if macOS asks. Leave this option alone to keep your current editor.

@@ -10,7 +10,9 @@ fn main() {
     println!("cargo:rerun-if-changed=../mac/Finder/WelcomePanel.m");
     println!("cargo:rerun-if-changed=../mac/Finder/Selection.h");
     println!("cargo:rerun-if-changed=../mac/Finder/Selection.m");
+    println!("cargo:rerun-if-changed=../mac/Updates.m");
     cc::Build::new()
+        .file("../mac/Updates.m")
         .file("../mac/Finder/Selection.m")
         .file("../mac/Finder/WelcomePanel.m")
         .file(source)
