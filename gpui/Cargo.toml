@@ -3,7 +3,7 @@ name = "rspad-gpui"
 version = "0.9.9"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/0xymg/notepad-rust-rust"
+repository = "https://github.com/0xymg/notepadrr"
 publish = false
 
 # Separate from the AppKit build until the new shell passes parity tests.

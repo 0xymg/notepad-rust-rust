@@ -50,10 +50,10 @@ codesign --verify --deep --strict "$copy"
 dmg="$stage/package.dmg"
 # DiscRecording's makehybrid adds FinderInfo to every bundle entry, which
 # breaks strict signature validation when the image is copied to Applications.
-hdiutil create -fs HFS+ -volname "NotepadRR $version ($build)" -format UDZO \
+hdiutil create -fs HFS+ -volname "$name $version ($build)" -format UDZO \
     -imagekey zlib-level=9 -srcfolder "$stage/volume" "$dmg"
 if [[ -n "$identity" ]]; then
-    codesign --force --timestamp --sign "$identity" --identifier sh.312.rspad.gpui.dmg "$dmg"
+    codesign --force --timestamp --sign "$identity" --identifier me.ymg.notepadrr.dmg "$dmg"
     codesign --verify --strict "$dmg"
 fi
 hdiutil verify "$dmg"

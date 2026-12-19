@@ -1,27 +1,31 @@
 # Editor guide
 
-Local development builds for Apple Silicon, macOS 14 or newer. Both use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle uses NotepadRR as its macOS display name. The identifiers remain stable.
+Local development builds for Apple Silicon, macOS 14 or newer. Both use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle displays **notepadrr** and uses **nrr** as its short name. The app identifier is `me.ymg.notepadrr`.
+
+Before switching from `notepad-rust-rust.app`, save any unsaved tabs, quit the old app and disable its Finder extension to prevent duplicate menus. Install `notepadrr.app` and enable its extension separately. The new app starts with fresh settings and session storage. Your previous profile stays on disk. If you used the old app as your default editor, select notepadrr again.
+
+To use the short name in your shell after installation, run `alias nrr='open -a notepadrr'`. Then `nrr README.md` opens that file in the editor.
 
 ## Finder integration
 
 Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the package and Finder extension are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
 
-**Open With** works independently of the extension. Select text files and choose NotepadRR from the standard Finder menu. A new launch waits for session recovery, then opens the files in tabs. Selecting a file already open activates its tab and keeps unsaved changes.
+**Open With** works independently of the extension. Select text files and choose notepadrr from the standard Finder menu. A new launch waits for session recovery, then opens the files in tabs. Selecting a file already open activates its tab and keeps unsaved changes.
 
 **Settings → Preferences → File Association → Set as default…** asks before changing the macOS handler for the plain text type associated with `.txt`. To choose another type or undo a change, select a representative file in Finder, press ⌘I, choose the app under **Open with** and click **Change All**.
 
-The Finder context menu section shows whether macOS enabled the extension. Click **Manage Finder Extensions…** to open System Settings. On macOS 27, go to **General → Login Items & Extensions → By App**, click ⓘ next to **notepad-rust-rust**, enable **File Provider** and click **Done**. Earlier versions may call this setting **Finder**. Switch back to NotepadRR to refresh the status, or click **Refresh**. The standard Open With menu and the default editor setting also work with the extension off.
+The Finder context menu section shows whether macOS enabled the extension. Click **Manage Finder Extensions…** to open System Settings. On macOS 27, go to **General → Login Items & Extensions → By App**, click ⓘ next to **notepadrr**, enable **File Provider** and click **Done**. Earlier versions may call this setting **Finder**. Switch back to notepadrr to refresh the status, or click **Refresh**. The standard Open With menu and the default editor setting also work with the extension off.
 
-Try the menu in a local folder. If it is missing, check that you launched the copy in Applications, ejected the installer and enabled that copy's extension. You can inspect registration with `pluginkit -mAvv -i sh.312.rspad.gpui.finder`.
+Try the menu in a local folder. If it is missing, check that you launched the copy in Applications, ejected the installer and enabled that copy's extension. You can inspect registration with `pluginkit -mAvv -i me.ymg.notepadrr.finder`.
 
 | Right-click target | Action |
 | --- | --- |
 | Empty space in a Finder folder | **New File → Text File** suggests `Untitled.txt`. |
 | Empty space in a Finder folder | **New File → Rich Text Document** creates a valid `.rtf` and opens it in your system RTF editor. |
 | Empty space in a Finder folder | **New File → Blank Document** suggests `Untitled` without an extension. |
-| One or more recognized text or source files | **Open with NotepadRR** opens the selection in tabs. |
+| One or more recognized text or source files | **Open with notepadrr** opens the selection in tabs. |
 
-The save dialog starts in the clicked folder. Choose an unused name and confirm to create the file. The editor will not overwrite an existing file from this menu. Text and blank files open in NotepadRR. The extension requests menus for folders under the filesystem root. It does not scan directories, read document contents or apply badges.
+The save dialog starts in the clicked folder. Choose an unused name and confirm to create the file. The editor will not overwrite an existing file from this menu. Text and blank files open in notepadrr. The extension requests menus for folders under the filesystem root. It does not scan directories, read document contents or apply badges.
 
 ## Notarizing a release
 
@@ -72,7 +76,7 @@ The first window prepares Metal pipelines in parallel with AppKit startup. If th
 
 - Use ⌘N/O/S/W, ⇧⌘S and Control-Tab for documents. Use ⌘F and ⌥⌘F for search and replacement. Toggle wrap with ⌥⌘W. Fold and unfold with ⌥⌘[ and ⌥⌘].
 - Save checks the original file revision. Save and Save As use the encoding shown in the status bar. Save As requires an unused filename. The AppKit bundle retains its original profile and recovery history.
-- Local recovery is on by default. Draft text is stored in plain text under `~/Library/Application Support/sh.312.rspad.gpui`, with a private directory and owner-only files. Normal checkpoints retain one older generation. File → Toggle Local Recovery removes both checkpoints when turned off. Damaged records moved aside during recovery may remain in the profile.
+- Local recovery is on by default. Draft text is stored in plain text under `~/Library/Application Support/me.ymg.notepadrr`, with a private directory and owner-only files. Normal checkpoints retain one older generation. File → Toggle Local Recovery removes both checkpoints when turned off. Damaged records moved aside during recovery may remain in the profile.
 - The editor schedules a checkpoint after 750 ms of inactivity or five seconds of continuous edits. Quitting with ⌘Q or closing the window flushes the current state. Closing a dirty tab and choosing Discard removes that draft. Keep a saved copy of important work. A crash can lose changes since the last completed write.
 - Restoring a draft retains its original encoding and on-disk revision. If another program changed the file, use Save As. Unmodified tabs reopen from disk. A second process cannot write the same recovery profile.
 - UTF-8 files of 10 MiB or more and files with lines reaching 256 KiB use a read-only viewer with 64 KiB pages. Use ⌘[ and ⌘] for previous and next, ⇧⌘B and ⇧⌘E for first and last. The gutter uses the loaded text. Choose Current page only in Find to restrict a search. Use File → Reload from Disk after an external change.
@@ -305,7 +309,7 @@ scripts/gpui.sh clippy --locked --all-targets -- -D warnings
 
 ## AppKit fallback
 
-The remaining sections describe the earlier AppKit build with bundle ID `sh.312.rspad`.
+The remaining sections describe the earlier AppKit build with bundle ID `me.ymg.notepadrr.appkit`.
 
 From this directory, with full Xcode, stable Rust 1.95 and Python 3 installed, run the following. On a new machine with an empty registry cache, first run `cargo fetch --locked --target aarch64-apple-darwin` with internet access.
 
@@ -325,7 +329,7 @@ The build produces a locally ad hoc signed app in dist. Open it in Finder. A cop
 - ⌘F opens Find, ⌥⌘F opens Replace. ⌘G and ⇧⌘G navigate. Select File, Selection, Open Tabs or Folder, then use All. ⇧⌘F selects Folder. Press Escape to cancel. Regex uses Rust regex with multiline anchors and Unicode, $1 and ${name} capture expansion. No Boost lookaround, backreferences in patterns or PCRE2. Escaped mode interprets backslash n, t and r.
 - The Encoding menu separates reopening from conversion. A BOM wins. Reopen discards edits only after confirmation and successful reading. Protected files can be edited in memory then saved elsewhere. If the status says Changed on disk, use Save As or reload. The status EOL is sampled on load.
 - Logs at or above 100 MiB and lines reaching 256 KiB open in a read-only 64 KiB page viewer. Use ⌘[ and ⌘] for pages, ⇧⌘E for the last page, ⇧⌘B for the first. Find advances by case-sensitive UTF-8 literal. Line numbers are page-local.
-- Private settings, manifest and drafts are under ~/Library/Application Support/sh.312.rspad. Drafts are local plaintext protected by filesystem permissions, with one prior generation. Recovery checkpoints after 750 ms idle, every five seconds and at quit. Turning off recovery stops new checkpoints. Use Clear recovery history to remove prior records. Quit prompts for unsaved work when recovery is off.
+- Private settings, manifest and drafts are under ~/Library/Application Support/me.ymg.notepadrr.appkit. Drafts are local plaintext protected by filesystem permissions, with one prior generation. Recovery checkpoints after 750 ms idle, every five seconds and at quit. Turning off recovery stops new checkpoints. Use Clear recovery history to remove prior records. Quit prompts for unsaved work when recovery is off.
 
 ## Engineering and verification
 

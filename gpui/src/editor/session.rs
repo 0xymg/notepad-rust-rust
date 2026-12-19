@@ -39,7 +39,7 @@ impl Pad {
             let home = crate::test_dir().into_os_string();
             #[cfg(not(feature = "diagnostics"))]
             let home = std::env::var_os("HOME").ok_or("Home directory unavailable")?;
-            let dir = PathBuf::from(home).join("Library/Application Support/sh.312.rspad.gpui");
+            let dir = PathBuf::from(home).join("Library/Application Support/me.ymg.notepadrr");
             let mut restored = Store::open(dir).map_err(|e| e.to_string())?;
             for (i, paths) in std::mem::take(&mut restored.session.projects)
                 .into_iter()

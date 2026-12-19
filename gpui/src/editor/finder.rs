@@ -87,7 +87,7 @@ fn parse(raw: &str) -> Option<Request> {
     }
     let request = match url.scheme() {
         "file" if url.host().is_none() => Request::Open(url.to_file_path().ok()?),
-        "notepadrr-new" => {
+        "nrr-new" => {
             let template = match url.host_str()? {
                 "text" => Template::Text,
                 "rich" => Template::Rich,
@@ -200,7 +200,7 @@ mod tests {
             Some(Request::Open(PathBuf::from("/tmp/İzmir #%20+.txt")))
         );
         assert_eq!(
-            parse("notepadrr-new://text/Users/a%20b/%23notes"),
+            parse("nrr-new://text/Users/a%20b/%23notes"),
             Some(Request::New(
                 Template::Text,
                 PathBuf::from("/Users/a b/#notes")
@@ -209,10 +209,10 @@ mod tests {
         for url in [
             "https://example.com/",
             "file://server/path",
-            "notepadrr-new://run/tmp",
-            "notepadrr-new://rich/tmp?x=y",
+            "nrr-new://run/tmp",
+            "nrr-new://rich/tmp?x=y",
             "file:///tmp/%00",
-            "notepadrr-new://blank/tmp#x",
+            "nrr-new://blank/tmp#x",
         ] {
             assert_eq!(parse(url), None);
         }

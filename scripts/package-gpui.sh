@@ -3,13 +3,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 name=$(cat PRODUCT_NAME)
 [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9.\ _-]*$ ]] || exit 1
-id="sh.312.rspad.gpui"
-display=NotepadRR
+id="me.ymg.notepadrr"
+short_name=nrr
 if [[ "${1:-}" == "--diagnostics" ]]; then
     directory=$(mktemp -d "$PWD/target/test-gpui-XXXXXX")
     id="$id.check.$(basename "$directory")"
     name="${name}Check"
-    display="$name"
+    short_name="$name"
     app="$directory/$name.app"
     scripts/gpui.sh build --locked --features diagnostics
 else
@@ -25,12 +25,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
-<key>CFBundleName</key><string>$name</string>
-<key>CFBundleDisplayName</key><string>$display</string>
+<key>CFBundleName</key><string>$short_name</string>
+<key>CFBundleDisplayName</key><string>$name</string>
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>20</string>
+<key>CFBundleVersion</key><string>23</string>
 <key>CFBundleShortVersionString</key><string>0.9.9</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -58,7 +58,7 @@ info["CFBundleDocumentTypes"] = [{
 }]
 info["CFBundleURLTypes"] = [{
     "CFBundleURLName": info["CFBundleIdentifier"] + ".new",
-    "CFBundleURLSchemes": ["notepadrr-new"],
+    "CFBundleURLSchemes": ["nrr-new"],
     "CFBundleTypeRole": "Editor",
 }]
 path.write_bytes(plistlib.dumps(info))

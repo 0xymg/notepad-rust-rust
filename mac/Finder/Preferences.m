@@ -21,11 +21,11 @@ void nrr_default_text(void) {
 
     NSAlert *prompt = [NSAlert new];
     if ([[workspace URLForApplicationToOpenContentType:type] isEqual:app]) {
-        prompt.messageText = @"NotepadRR is already the default for plain text.";
+        prompt.messageText = @"notepadrr is already the default for plain text.";
         [prompt beginSheetModalForWindow:window completionHandler:nil];
         return;
     }
-    prompt.messageText = @"Open plain text files with NotepadRR by default?";
+    prompt.messageText = @"Open plain text files with notepadrr by default?";
     prompt.informativeText = @"This applies to .txt and other files of the same macOS type. You can change it later in Finder → Get Info → Open with.";
     [prompt addButtonWithTitle:@"Set as Default"];
     [prompt addButtonWithTitle:@"Cancel"];
@@ -36,7 +36,7 @@ void nrr_default_text(void) {
                 if (!window.isVisible) return;
                 NSAlert *status = [NSAlert new];
                 BOOL changed = [[NSWorkspace.sharedWorkspace URLForApplicationToOpenContentType:type] isEqual:app];
-                status.messageText = changed ? @"NotepadRR is now the default for plain text." : @"The default app did not change.";
+                status.messageText = changed ? @"notepadrr is now the default for plain text." : @"The default app did not change.";
                 if (!changed) status.informativeText = error.localizedDescription ?: @"Try Get Info → Open with → Change All on a .txt file.";
                 [status beginSheetModalForWindow:window completionHandler:nil];
             });

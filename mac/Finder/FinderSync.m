@@ -31,9 +31,26 @@ static BOOL isText(NSURL *url) {
             containsObject:url.lastPathComponent];
 }
 
+static NSAppearance *menuAppearance(void) {
+    // Finder Sync can run without an NSApplication or a drawing view.
+    // In that case AppKit can report Aqua even on a dark desktop.
+    if (NSApp.effectiveAppearance) return NSApp.effectiveAppearance;
+    NSString *style = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"];
+    if ([style isEqualToString:@"Dark"]) return [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    return NSAppearance.currentDrawingAppearance;
+}
+
 static NSMenuItem *item(NSString *label, SEL action, NSString *symbol) {
     NSMenuItem *entry = [[NSMenuItem alloc] initWithTitle:label action:action keyEquivalent:@""];
-    entry.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
+    // Resolve the color before Finder serializes the icon. A template alone
+    // can arrive as black pixels without the information needed to tint it.
+    [menuAppearance() performAsCurrentDrawingAppearance:^{
+        NSImage *glyph = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
+        NSColor *ink = [NSColor.labelColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        NSImageSymbolConfiguration *palette =
+            [NSImageSymbolConfiguration configurationWithPaletteColors:@[ink, ink, ink]];
+        entry.image = [glyph imageWithSymbolConfiguration:palette];
+    }];
     return entry;
 }
 
@@ -52,7 +69,7 @@ static NSMenuItem *item(NSString *label, SEL action, NSString *symbol) {
         NSArray<NSURL *> *urls = controller.selectedItemURLs;
         if (!urls.count) return nil;
         for (NSURL *url in urls) if (!isText(url)) return nil;
-        [menu addItem:item(@"Open with NotepadRR", @selector(openText:), @"square.and.pencil")];
+        [menu addItem:item(@"Open with notepadrr", @selector(openText:), @"square.and.pencil")];
     } else {
         return nil;
     }
@@ -62,13 +79,13 @@ static NSMenuItem *item(NSString *label, SEL action, NSString *symbol) {
 - (void)deliver:(NSArray<NSURL *> *)urls {
     if (!urls.count) return;
     NSURL *app = NSBundle.mainBundle.bundleURL;
-    // NotepadRR.app/Contents/PlugIns/NotepadRR.appex
+    // notepadrr.app/Contents/PlugIns/NotepadRR.appex
     for (int i = 0; i < 3; i++) app = app.URLByDeletingLastPathComponent;
     if (![app.pathExtension isEqual:@"app"]) return;
     [NSWorkspace.sharedWorkspace openURLs:urls withApplicationAtURL:app
         configuration:[NSWorkspaceOpenConfiguration configuration]
         completionHandler:^(NSRunningApplication *running, NSError *error) {
-            if (error) NSLog(@"NotepadRR could not launch (%ld)", (long)error.code);
+            if (error) NSLog(@"notepadrr could not launch (%ld)", (long)error.code);
         }];
 }
 
@@ -76,7 +93,7 @@ static NSMenuItem *item(NSString *label, SEL action, NSString *symbol) {
     NSURL *folder = FIFinderSyncController.defaultController.targetedURL;
     if (!folder.isFileURL) return;
     NSURLComponents *request = [NSURLComponents new];
-    request.scheme = @"notepadrr-new";
+    request.scheme = @"nrr-new";
     request.host = kind;
     request.path = folder.path;
     if (request.URL) [self deliver:@[request.URL]];
