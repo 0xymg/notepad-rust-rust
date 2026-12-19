@@ -150,6 +150,7 @@ impl Pad {
         self.schedule(cx);
     }
     pub(super) fn dismiss_tools(&mut self) {
+        self.tool = None;
         self.shortcuts.cancel();
         self.manager = None;
         self.column = None;

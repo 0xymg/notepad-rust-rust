@@ -216,6 +216,14 @@ impl Store {
         self.read_options::<Preferences>(FILE)?.validate()
     }
 
+    pub fn commands(&self) -> io::Result<BTreeMap<String, String>> {
+        self.read_bounded("commands-v1.json", 64 * 1024)
+    }
+
+    pub fn save_commands(&self, commands: &BTreeMap<String, String>) -> io::Result<()> {
+        self.write_bounded("commands-v1.json", commands, 64 * 1024)
+    }
+
     pub fn shortcuts(&self) -> io::Result<BTreeMap<String, String>> {
         self.read_options("shortcuts-v1.json")
     }
@@ -330,6 +338,25 @@ mod tests {
             crate::files::encode("A", NewEncoding::Utf16Be.label()).unwrap(),
             [254, 255, 0, 65]
         );
+    }
+
+    #[test]
+    fn commands_are_local_and_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().to_owned()).unwrap().store;
+        let saved = BTreeMap::from([(
+            "Reveal".to_owned(),
+            "/usr/bin/open -R $(FULL_CURRENT_PATH)".to_owned(),
+        )]);
+        assert!(store.commands().unwrap().is_empty());
+        store.save_commands(&saved).unwrap();
+        assert!(
+            store
+                .save_commands(&BTreeMap::from([("Large".into(), "a".repeat(65536))]))
+                .is_err()
+        );
+        assert_eq!(store.commands().unwrap(), saved);
+        assert!(store.shortcuts().unwrap().is_empty());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Notepad++ compatibility checklist
 
-Reference snapshot for NotepadRR 0.9.21, build 41, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.22, build 42, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Keep working on macOS
 
@@ -11,6 +11,15 @@ Use these as regression checks whenever an upstream feature changes the editor.
 - [ ] Compare unsaved files in both unified and side-by-side modes. Verify Clone View, split layout, tab pins and draft recovery after reopening.
 - [ ] Pipe text to `nrr -`, open a folder, follow a rotating log and reopen a saved `.nrrsession`.
 - [ ] Confirm fast page navigation, bounded memory and cancellation on a large UTF-8 log. Preserve disk version checks, preview before bulk writes and protection for open files.
+
+## Tools and Run in 0.9.22
+
+The [upstream menus](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L1281-L1324) place Tools before Macro and Run after it.
+
+| Workflow | Implemented behavior and remaining checks |
+| --- | --- |
+| Tools | MD5, SHA-1, SHA-256 and SHA-512 for typed text, individual lines, file batches and selected text. Known-answer tests and binary stream tests cover computation. Check the live clipboard and file picker on macOS. |
+| Run | F5, program picker, named commands, seven document variables, per-window dialogs and shared local storage. Menu choices open for review. Check launching bundled apps and the physical F5 key with macOS function-key settings. Windows shortcut XML validation is outside the macOS command format. |
 
 ## Medium-priority workflows in 0.9.21
 
@@ -41,14 +50,6 @@ Use these as regression checks whenever an upstream feature changes the editor.
 - [x] Add Close All and the five [Close Multiple Documents](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L465-L474) filters. Keep pins grouped during ascending and descending sorts.
 - [x] Add case and length sorting, decimal commas, reverse order, adjacent deduplication, separate empty-line cleanup, trimming, proper and sentence case with blend options, and inverted case. See the [editor guide](guide.md) for selection and Unicode behavior.
 - [x] Search beyond the old 4 MiB cutoff in folders and projects. Report skips and open results at their page. Disk replacement retains the 4 MiB guard.
-
-## Remaining work by workflow
-
-Check each item with sample files, expected output and undo or cancellation where applicable. A visible menu item alone does not establish compatibility.
-
-| Priority | Workflow and reference | Remaining checks or implementation |
-| --- | --- | --- |
-| Platform | [Tools and Run](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L1281-L1323) | Add checksum tools and user-defined external commands. |
 
 ## Release verification
 

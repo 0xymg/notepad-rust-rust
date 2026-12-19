@@ -25,6 +25,38 @@ git diff | nrr -
 nrr --new-window --goto 42 gpui/src/main.rs
 ```
 
+## Checksums
+
+Choose **Tools** and then **MD5**, **SHA-1**, **SHA-256** or **SHA-512**. Each submenu offers the same three actions.
+
+| Action | Input and output |
+| --- | --- |
+| Generate… | Type or paste up to 4 MiB of text. The result changes as you type. **Each line separately** produces one digest per line, up to 10,000 lines. A final newline does not create another line. |
+| Generate from files… | Select up to 512 files. The editor reads their bytes in the background, including any BOM and original line endings. Each result includes the path. Close the dialog to stop reading. |
+| Generate from selection into clipboard | Copies the digest of selected text. Multiple selections are joined in document order with one newline between them. An empty selection leaves the clipboard unchanged. |
+
+Text and selections use UTF-8. To compare a download with the checksum published by its author, use **Generate from files…** and select the same algorithm. Unsaved edits are excluded from the file checksum.
+
+## External commands
+
+Open **Run → Run…** with **F5**. Enter the absolute path to the executable followed by arguments, or use **Browse…**. Enclose paths with spaces in quotes. Choose **Run** or press Return in the command field to launch it. The status bar reports completion or an error. Programs run without a terminal, with standard input and output disconnected.
+
+- Reveal the saved document in Finder with `/usr/bin/open -R $(FULL_CURRENT_PATH)`.
+- Open the saved file in TextEdit with `/usr/bin/open -a TextEdit $(FULL_CURRENT_PATH)`.
+- Open the containing folder with `/usr/bin/open $(CURRENT_DIRECTORY)`.
+
+| Variable | Value |
+| --- | --- |
+| `$(FULL_CURRENT_PATH)` | Full path of the saved file |
+| `$(CURRENT_DIRECTORY)` | Parent folder and working directory |
+| `$(FILE_NAME)` | Filename, including its extension |
+| `$(NAME_PART)`, `$(EXT_PART)` | Filename stem and final suffix, including the dot |
+| `$(CURRENT_LINE)`, `$(CURRENT_COLUMN)` | One-based editor position, relative to the visible page for paged files |
+
+NotepadRR splits the command into arguments before inserting these values. Spaces inside a filename stay in the same argument. There is no implicit shell, pipe, glob or environment expansion. File variables require a saved document. Save edits first if you want another application to see them.
+
+To keep a command, give it a unique name and click **Save**. It appears in the **Run** menu across windows. Selecting it opens the editable command for review. Choose **Save** to update it or **Remove** to delete it. Saving and loading a session never launch a program. Up to 32 templates are stored locally in `commands-v1.json` in the app profile, with a combined 64 KiB limit.
+
 ## Welcome and tabs
 
 Close the last tab with **⌘W** or its close button to return to the welcome screen. You can open a file or folder, pick one of the five most recent files, or reopen a closed file with **⇧⌘T**. The welcome screen also appears at launch when there are no documents to restore.

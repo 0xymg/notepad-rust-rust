@@ -33,6 +33,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## Checksums and external commands in 0.9.22
+
+Use **Tools → SHA-256 → Generate from files…** to check downloaded files, or copy a checksum directly from selected text. MD5, SHA-1 and SHA-512 are available in the same menu.
+
+Press **F5** to open **Run**. For a Finder shortcut, enter `/usr/bin/open -R $(FULL_CURRENT_PATH)`, name it **Reveal in Finder** and click **Save**. Choose it from **Run**, review the command and press Return. [See the command variables and examples](docs/guide.md#external-commands).
+
 ## Bring your workspace over in 0.9.21
 
 Open a Notepad++ session XML file with **File → Load Session…**. If the file contains Windows paths, update them to point to local files first. Use **File → Export Notepad++ Session…** to take your bookmarks, folds and view state back.

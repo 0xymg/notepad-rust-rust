@@ -10,6 +10,7 @@ pub(crate) use desktop::route_files;
 use file_actions::{SaveMode, SaveResult};
 mod shortcuts;
 mod toolbar;
+mod tools;
 mod updates;
 mod welcome;
 mod windows;
@@ -235,6 +236,7 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("cmd-alt-2", SplitView, None),
         KeyBinding::new("cmd-alt-o", SwitchPane, None),
         KeyBinding::new("cmd-alt-d", CompareTabs, None),
+        KeyBinding::new("f5", tools::RunCommand, None),
         KeyBinding::new("cmd-shift-m", SavedMacros, None),
         KeyBinding::new("cmd-alt-r", RecordMacro, None),
         KeyBinding::new("cmd-alt-p", PlayMacro, None),
@@ -419,6 +421,7 @@ fn document_menus(
     active: usize,
     defs: &[UserLanguage],
     checks: ViewChecks,
+    commands: &tools::Commands,
 ) -> Vec<Menu> {
     vec![
         file_menu(
@@ -574,6 +577,7 @@ fn document_menus(
             .into_iter()
             .chain(transform::line_items()),
         ),
+        tools::menu(),
         Menu::new("Macro").items([
             MenuItem::action("Start or Stop Recording", RecordMacro),
             MenuItem::action("Play Last Macro", PlayMacro),
@@ -581,6 +585,7 @@ fn document_menus(
             MenuItem::action("Saved Macros…", SavedMacros),
             MenuItem::action("Clear Recording", ClearMacro),
         ]),
+        tools::run_menu(commands),
         settings_menu(),
         windows::menu(tabs, active),
     ]
@@ -641,6 +646,8 @@ pub struct Pad {
     documents: documents::Documents,
     writing_files: bool,
     panes: panes::Panes,
+    tool: Option<tools::Tool>,
+    commands: tools::Commands,
     panels: panels::Panels,
     views: views::State,
     tape: macros::Tape,
@@ -699,6 +706,8 @@ impl Pad {
             documents: Default::default(),
             writing_files: false,
             panes: panes::Panes::default(),
+            tool: None,
+            commands: tools::Commands::new(),
             panels: panels::Panels::new(cx),
             views: Default::default(),
             tape: macros::Tape::default(),
@@ -727,6 +736,7 @@ impl Pad {
             pad.recovery = from.recovery.additional();
             pad.definitions = from.definitions.clone();
             pad.shortcuts = from.shortcuts.additional();
+            pad.commands = from.commands.clone();
             pad.workspace.recent = from.workspace.recent.clone();
             pad.counter = from.counter;
             pad.restore_settings(Ok(prefs), window, cx);
@@ -1406,6 +1416,11 @@ impl Render for Pad {
                 p.open_settings(settings::Page::Shortcuts, w, cx)
             }))
             .on_action(cx.listener(|p, _: &ShowSettings, w, cx| p.toggle_settings(w, cx)))
+            .on_action(cx.listener(|p, a: &tools::Generate, w, cx| p.generate(a, w, cx)))
+            .on_action(cx.listener(|p, _: &tools::RunCommand, w, cx| p.run_dialog(None, w, cx)))
+            .on_action(
+                cx.listener(|p, a: &tools::SavedCommand, w, cx| p.run_dialog(Some(&a.0), w, cx)),
+            )
             .on_action(cx.listener(|p, _: &CheckUpdates, _, cx| p.check_updates(true, cx)))
             .on_action(cx.listener(|p, _: &ToggleRecovery, w, cx| p.toggle_recovery(w, cx)))
             .on_action(cx.listener(|p, _: &NewWindow, _, cx| p.new_window(None, cx)))
@@ -1423,6 +1438,7 @@ impl Render for Pad {
                     || p.column.is_some()
                     || p.manager.is_some()
                     || p.designer.is_some()
+                    || p.tool.is_some()
                     || p.workspace.visible()
                 {
                     p.close_tools(w, cx);
@@ -1467,6 +1483,7 @@ impl Render for Pad {
                 .child(self.welcome(colors, w, cx))
                 .children(self.workspace_panel(soft, line, ink, cx))
                 .children(self.settings_panel(colors, cx))
+                .children(self.tools_panel(colors, cx))
                 .into_any_element();
         }
         self.refresh_outline(cx);
@@ -1532,6 +1549,7 @@ impl Render for Pad {
             .capture_any_mouse_down(cx.listener(|p, e: &MouseDownEvent, w, cx| {
                 if p.panes.review.is_some()
                     || p.find_contains(e.position, w)
+                    || p.tool.is_some()
                     || p.workspace.visible()
                     || p.library.visible()
                     || p.designer.is_some()
@@ -1748,6 +1766,7 @@ impl Render for Pad {
                     || p.settings.visible
                     || p.designer.is_some()
                     || p.picker.is_some()
+                    || p.tool.is_some()
                     || p.workspace.visible()
                 {
                     p.close_tools(w, cx);
@@ -1897,6 +1916,7 @@ impl Render for Pad {
             .children(self.windows_panel(colors, cx))
             .children(self.designer_panel(colors, cx))
             .children(self.column_dialog(w, cx))
+            .children(self.tools_panel(colors, cx))
             .into_any_element()
     }
 }

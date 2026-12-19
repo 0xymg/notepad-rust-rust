@@ -508,3 +508,39 @@ Zeros	Sıfırlar
 Zoom	Yakınlaştırma
 Zoom in  ⌘+	Yakınlaştır  ⌘+
 Zoom out  ⌘−	Uzaklaştır  ⌘−
+Tools	Araçlar
+Generate…	Oluştur…
+Generate from files…	Dosyalardan oluştur…
+Generate from selection into clipboard	Seçimin özetini panoya kopyala
+Run	Çalıştır
+Run…	Çalıştır…
+Select some text first.	Önce metin seçin.
+Copied to clipboard	Panoya kopyalandı
+Choose at most 512 files.	En fazla 512 dosya seçin.
+Reading files…	Dosyalar okunuyor…
+Select at most 10,000 lines.	En fazla 10.000 satır seçin.
+Paste up to 4 MiB or use a file.	En fazla 4 MiB yapıştırın veya bir dosya kullanın.
+Error	Hata
+Remove	Kaldır
+The program to run	Çalıştırılacak program
+Browse…	Göz at…
+Use an absolute program path. Quote paths with spaces.	Programın tam yolunu yazın. Boşluk içeren yolları tırnak içine alın.
+Text (UTF-8)	Metin (UTF-8)
+Each line separately	Her satır ayrı
+Result	Sonuç
+Copy to clipboard	Panoya kopyala
+Choose a unique name of 1–60 characters.	1–60 karakterlik benzersiz bir ad seçin.
+Save up to 32 commands.	En fazla 32 komut kaydedebilirsiniz.
+Settings unavailable.	Ayarlara erişilemiyor.
+Could not save commands. Check your settings file.	Komutlar kaydedilemedi. Ayar dosyanızı kontrol edin.
+Could not start the program.	Program başlatılamadı.
+Running command…	Komut çalıştırılıyor…
+Command completed.	Komut tamamlandı.
+Command failed.	Komut başarısız oldu.
+Use a single command of at most 4,096 bytes.	En fazla 4.096 baytlık tek bir komut girin.
+Check the quotation marks.	Tırnak işaretlerini kontrol edin.
+Enter the full path of a program.	Programın tam yolunu girin.
+Unknown command variable.	Bilinmeyen komut değişkeni.
+Save the document first.	Önce belgeyi kaydedin.
+Invalid file path.	Geçersiz dosya yolu.
+Command changed in another window. Reopen it.	Komut başka bir pencerede değişti. Yeniden açın.

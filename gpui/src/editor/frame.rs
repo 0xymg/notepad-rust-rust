@@ -46,10 +46,19 @@ impl Pad {
                     file_menu(false, false),
                     Menu::new("View")
                         .items([MenuItem::action("Folder as Workspace", ToggleFolders)]),
+                    tools::menu(),
+                    tools::run_menu(&self.commands),
                     settings_menu(),
                 ]
             } else {
-                document_menus(selected, &self.tabs, self.active, &self.definitions, checks)
+                document_menus(
+                    selected,
+                    &self.tabs,
+                    self.active,
+                    &self.definitions,
+                    checks,
+                    &self.commands,
+                )
             };
             i18n::menus(menus, turkish)
         };

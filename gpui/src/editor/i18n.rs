@@ -36,6 +36,7 @@ fn localize(menu: &mut Menu) {
             MenuItem::Submenu(sub) => localize(sub),
             MenuItem::Action { name, action, .. }
                 if !action.as_any().is::<syntax::SetLanguage>()
+                    && !action.as_any().is::<tools::SavedCommand>()
                     && !action.as_any().is::<windows::Activate>() =>
             {
                 if let Some(title) = lookup(name) {
@@ -110,7 +111,14 @@ mod tests {
         }
         let mut names = vec![];
         for menu in menus(
-            document_menus(languages::AUTO, &[], 0, &[], ViewChecks::default()),
+            document_menus(
+                languages::AUTO,
+                &[],
+                0,
+                &[],
+                ViewChecks::default(),
+                &Default::default(),
+            ),
             true,
         ) {
             walk(&menu, &mut names);

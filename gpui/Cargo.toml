@@ -1,6 +1,6 @@
 [package]
 name = "rspad-gpui"
-version = "0.9.21"
+version = "0.9.22"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/0xymg/notepadrr"
@@ -10,7 +10,7 @@ publish = false
 [features]
 diagnostics = []
 default = ["syntax"]
-editor = ["dep:semver", "dep:serde_json", "dep:async-channel", "dep:url", "dep:anyhow", "dep:lsp-types", "dep:roxmltree", "dep:regex", "dep:jiff", "dep:similar", "dep:unicode-segmentation", "gpui-kit/component", "gpui-kit/assets"]
+editor = ["dep:libc", "dep:md-5", "dep:sha1", "dep:sha2", "dep:shlex", "dep:semver", "dep:serde_json", "dep:async-channel", "dep:url", "dep:anyhow", "dep:lsp-types", "dep:roxmltree", "dep:regex", "dep:jiff", "dep:similar", "dep:unicode-segmentation", "gpui-kit/component", "gpui-kit/assets"]
 # Keep cc 1.2.67 in Cargo.lock. tree-sitter-sequel requires ~1.2.1
 # and tree-sitter 0.27.3 requires ^1.2.63.
 syntax = [
@@ -25,6 +25,11 @@ syntax = [
 cc = "~1.2.63"
 
 [dependencies]
+libc = { version = "0.2", optional = true }
+md-5 = { version = "0.10", optional = true }
+sha1 = { version = "0.10", optional = true }
+sha2 = { version = "0.10", optional = true }
+shlex = { version = "2", optional = true }
 semver = { version = "1", optional = true }
 serde_json = { version = "1", optional = true }
 async-channel = { version = "2", optional = true }

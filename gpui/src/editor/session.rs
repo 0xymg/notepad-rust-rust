@@ -217,6 +217,7 @@ impl Pad {
                 restored.store.preferences(),
                 restored.store.shortcuts(),
                 restored.store.languages(),
+                restored.store.commands(),
             );
             Ok::<_, String>((restored, primary, windows, settings))
         });
@@ -234,6 +235,10 @@ impl Pad {
                 };
                 pad.recovery.store = Some(Arc::new(restored.store));
                 pad.shortcuts.restore(settings.1, cx);
+                if let Ok(commands) = settings.3 {
+                    pad.commands = commands;
+                    pad.frame.dirty = true;
+                }
                 pad.load_macro_library(cx);
                 pad.restore_settings(settings.0, w, cx);
                 match settings

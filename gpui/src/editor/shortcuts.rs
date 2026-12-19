@@ -12,30 +12,37 @@ pub(super) struct Mapper {
 
 fn commands() -> Vec<(SharedString, Box<dyn Action>)> {
     let mut seen = std::collections::HashSet::new();
-    document_menus(languages::AUTO, &[], 0, &[], ViewChecks::default())
-        .into_iter()
-        .flat_map(|m| m.items)
-        .chain(bookmarks::menu().items)
-        .chain([
-            MenuItem::action("Open as Windows-1252…", OpenWestern),
-            MenuItem::action("Open as Windows-1254…", OpenTurkish),
-            MenuItem::action("Convert to Windows-1252", Encode4),
-            MenuItem::action("Convert to Windows-1254", Encode5),
-            MenuItem::action("Project Panel 1", ProjectOne),
-            MenuItem::action("Project Panel 2", ProjectTwo),
-            MenuItem::action("Project Panel 3", ProjectThree),
-        ])
-        .filter_map(|item| {
-            if let MenuItem::Action { name, action, .. } = item
-                && !action.as_any().is::<syntax::SetLanguage>()
-                && seen.insert(action.name())
-            {
-                Some((name, action))
-            } else {
-                None
-            }
-        })
-        .collect()
+    document_menus(
+        languages::AUTO,
+        &[],
+        0,
+        &[],
+        ViewChecks::default(),
+        &Default::default(),
+    )
+    .into_iter()
+    .flat_map(|m| m.items)
+    .chain(bookmarks::menu().items)
+    .chain([
+        MenuItem::action("Open as Windows-1252…", OpenWestern),
+        MenuItem::action("Open as Windows-1254…", OpenTurkish),
+        MenuItem::action("Convert to Windows-1252", Encode4),
+        MenuItem::action("Convert to Windows-1254", Encode5),
+        MenuItem::action("Project Panel 1", ProjectOne),
+        MenuItem::action("Project Panel 2", ProjectTwo),
+        MenuItem::action("Project Panel 3", ProjectThree),
+    ])
+    .filter_map(|item| {
+        if let MenuItem::Action { name, action, .. } = item
+            && !action.as_any().is::<syntax::SetLanguage>()
+            && seen.insert(action.name())
+        {
+            Some((name, action))
+        } else {
+            None
+        }
+    })
+    .collect()
 }
 
 impl Mapper {
@@ -332,6 +339,7 @@ mod tests {
             "Convert to UTF-16 BE",
             "Convert to Windows-1252",
             "Convert to Windows-1254",
+            "Run…",
             "Run a Macro Multiple Times…",
             "Document List",
             "Project Panel 1",
