@@ -32,6 +32,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
 
+## Switch files and follow search results in 0.9.9
+
+1. Open **View → Document List**. Click **Name** to sort open files without moving your tabs. Right-click the header to show paths.
+2. Press **⌘F** and choose **Find All in All Opened Documents**. Fold the files you have finished reading. Press **F4** or **⇧F4** to move between hits.
+3. In **Settings → Preferences → Searching**, choose whether the dialog should stay open after Find All. The [editor guide](docs/guide.md#appearance-and-editor-settings) also covers new document defaults, tab behavior and completion sources.
+
 ## Navigate a codebase in 0.9.8
 
 - Choose **File → Open Folder as Workspace…** to browse files on the left. Right-click a folder to search it, or use **Locate current file** to reveal the active document.

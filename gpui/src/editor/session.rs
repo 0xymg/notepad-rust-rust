@@ -135,7 +135,7 @@ impl Pad {
                 }
                 pad.restore_folders(restored.session.folders, cx);
                 for entry in restored.session.recent {
-                    if pad.workspace.recent.len() >= 20 {
+                    if pad.workspace.recent.len() >= usize::from(pad.settings.prefs.recent_limit) {
                         break;
                     }
                     if entry.path.is_absolute()
@@ -153,6 +153,9 @@ impl Pad {
                     && pad.tabs[0].file.is_none()
                     && pad.open_request == 0;
                 let mut active = pad.active;
+                if untouched && records.is_empty() {
+                    pad.apply_blank_defaults(w, cx);
+                }
                 if untouched && !records.is_empty() {
                     pad.stop_recording();
                     pad.tabs.clear();
@@ -192,9 +195,9 @@ impl Pad {
                         }
                         last.title = tab.title;
                     }
+                    last.output_encoding = tab.output_encoding;
                     if dirty {
                         last.revision = 1;
-                        last.output_encoding = tab.output_encoding;
                         drafts += 1;
                     }
                     last.wrap = tab.wrap && last.file.as_ref().and_then(Source::page).is_none();

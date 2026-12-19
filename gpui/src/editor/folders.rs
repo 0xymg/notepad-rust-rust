@@ -164,6 +164,7 @@ impl Pad {
     pub(super) fn show_folders(&mut self, cx: &mut Context<Self>) {
         self.frame.dirty = true;
         self.projects.hide();
+        self.documents.visible = false;
         self.folders.visible = true;
         self.scan_folders(false, None, cx);
     }

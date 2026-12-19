@@ -256,6 +256,9 @@ impl Pad {
         let mut fields = div().flex().flex_col().min_h(px(74.)).gap_1().child(field(
             "Find what:",
             Input::new(&panel.needle)
+                .when(self.settings.prefs.find_mono, |i| {
+                    i.font_family(self.settings.prefs.font.name())
+                })
                 .aria_label("Find what")
                 .cleanable(true),
             narrow,
@@ -264,6 +267,9 @@ impl Pad {
             fields = fields.child(field(
                 "Replace with:",
                 Input::new(&panel.replacement)
+                    .when(self.settings.prefs.find_mono, |i| {
+                        i.font_family(self.settings.prefs.font.name())
+                    })
                     .aria_label("Replace with")
                     .cleanable(true),
                 narrow,
@@ -805,67 +811,6 @@ impl Pad {
                         .text_color(rgb(muted))
                         .truncate()
                         .child(message),
-                )
-                .into_any_element(),
-        )
-    }
-
-    pub(in crate::editor) fn find_results(
-        &self,
-        colors: Colors,
-        w: &Window,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let panel = self.find.as_ref().filter(|s| !s.rows.is_empty())?;
-        let tab = panel.tab;
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .flex_shrink_0()
-                .border_t_1()
-                .border_color(rgb(colors.line))
-                .bg(rgb(colors.soft))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .px_2()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .truncate()
-                                .child(format!("Search results   ·   {}", panel.message)),
-                        )
-                        .child(
-                            button("Edit search", false, colors)
-                                .on_click(cx.listener(move |p, _, w, cx| p.show_find(tab, w, cx))),
-                        )
-                        .child(
-                            button("Close results", false, colors)
-                                .on_click(cx.listener(|p, _, w, cx| p.hide_find(w, cx))),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("search-results")
-                        .max_h(px(168.).min(w.viewport_size().height * 0.25))
-                        .overflow_y_scroll()
-                        .children(panel.rows.iter().enumerate().map(|(i, row)| {
-                            div()
-                                .id(("search-result", i))
-                                .px_2()
-                                .py_1()
-                                .truncate()
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(rgb(colors.line)))
-                                .child(format!(
-                                    "{}  ·  {}     {}",
-                                    row.label, row.hit.line, row.hit.preview
-                                ))
-                                .on_click(cx.listener(move |p, _, w, cx| p.jump(i, w, cx)))
-                        })),
                 )
                 .into_any_element(),
         )

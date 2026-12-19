@@ -54,6 +54,8 @@ impl Pad {
         } else {
             0xd95117
         };
+        let prefs = self.settings.prefs;
+        let height = if prefs.compact_tabs { 26. } else { 32. };
         let strip = div()
             .id("tabs")
             .role(Role::TabList)
@@ -73,18 +75,29 @@ impl Pad {
                     .id(("tab", i))
                     .role(Role::Tab)
                     .aria_label(tab.title.clone())
-                    .on_drag(
-                        DragTab(tab.editor.entity_id(), tab.title.clone()),
-                        |drag, _, _, cx| cx.new(|_| drag.clone()),
-                    )
-                    .drag_over::<DragTab>(move |s, _, _, _| s.bg(rgb(line)))
-                    .on_drop(cx.listener(move |p, drag: &DragTab, _, cx| p.reorder(drag.0, i, cx)))
+                    .aria_selected(active)
+                    .when(!prefs.lock_tabs, |d| {
+                        d.on_drag(
+                            DragTab(tab.editor.entity_id(), tab.title.clone()),
+                            |drag, _, _, cx| cx.new(|_| drag.clone()),
+                        )
+                        .drag_over::<DragTab>(move |s, _, _, _| s.bg(rgb(line)))
+                        .on_drop(
+                            cx.listener(move |p, drag: &DragTab, _, cx| p.reorder(drag.0, i, cx)),
+                        )
+                    })
                     .flex()
                     .items_center()
-                    .h(px(32.))
+                    .h(px(height))
                     .relative()
                     .border_t_2()
-                    .border_color(rgb(if active { accent } else { soft }))
+                    .border_color(rgb(if active && prefs.active_stripe {
+                        accent
+                    } else if active {
+                        bg
+                    } else {
+                        soft
+                    }))
                     .child(
                         div()
                             .absolute()
@@ -103,7 +116,12 @@ impl Pad {
                     .text_color(rgb(if active { ink } else { muted }))
                     .when(active, |s| s.font_weight(FontWeight::MEDIUM))
                     .when(!active, |s| s.hover(move |s| s.bg(rgb(line))))
-                    .on_click(cx.listener(move |p, _, w, cx| p.select(i, w, cx)))
+                    .on_click(cx.listener(move |p, ev: &ClickEvent, w, cx| {
+                        p.select(i, w, cx);
+                        if prefs.double_close && ev.click_count() == 2 {
+                            p.close(w, cx);
+                        }
+                    }))
                     .child(
                         div()
                             .size(px(14.))
@@ -177,7 +195,7 @@ impl Pad {
         div()
             .flex()
             .items_center()
-            .h(px(33.))
+            .h(px(height + 1.))
             .flex_shrink_0()
             .bg(rgb(soft))
             .border_b_1()

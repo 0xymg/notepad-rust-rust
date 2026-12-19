@@ -50,7 +50,7 @@ Double-click a row or press Return on a single selection to activate it. Use ⌘
 
 ### Appearance and editor settings
 
-Open Settings → Preferences… (⌘,) or click the toolbar gear. Select a category on the left. Preferences apply immediately to both editor panes and new tabs. Click Close or press Escape to return. Reset preferences restores the display and indentation defaults. Recovery, history and shortcut mappings are separate.
+Open Settings → Preferences… (⌘,) or click the toolbar gear. Select a category on the left. Most changes apply immediately. **New Document** sets the encoding and word wrap for future blank tabs. It leaves open files and restored drafts alone. Click Close or press Escape to return. **General → Reset preferences** restores the defaults, including the recent file limit. Reducing the limit trims the list immediately. Recovery and custom shortcuts are managed separately.
 
 Settings → Style Configurator… previews the selected theme, font and size. Settings → Shortcut Mapper… lets you add an unused Command or Control combination to a listed command. The original bindings remain available. Additional shortcuts are saved in `shortcuts-v1.json` in the GPUI profile.
 
@@ -58,12 +58,17 @@ Settings → Style Configurator… previews the selected theme, font and size. S
 |---|---|---|
 | Theme | System, Light, Dark | System |
 | Toolbar | Hide, small icons or large icons | Small icons |
-| Tab bar | Hide a single tab, show close buttons | Always visible with close buttons |
+| Tab Bar | Hide the strip, hide a single tab, lock dragging, close on double-click, compact height, active tab stripe, close buttons | Standard height with stripe and close buttons |
+| Document List | Show extension and path columns | Extension only alongside the name |
+| New Document | UTF-8, UTF-8 BOM, UTF-16 LE or BE with BOM, Windows-1252 or Windows-1254, word wrap | UTF-8, wrap off |
+| Recent Files History | 0–30 entries, filename only or full path | 20 entries with paths |
+| Searching | Seed from selection, word at caret or current directory, monospaced fields, keep dialog open after Find All | Fill from selection |
+| Auto-Completion | Language keywords, document words or both, trigger at 1–9 characters | Both after three characters |
 | Status bar | Show or hide | Show |
 | Editor font | Menlo, Monaco, Courier | Menlo |
 | Font size | 10–32 px | 13 px |
-| Indentation | Spaces or tabs, width 2, 4 or 8 | 4 spaces |
-| Line numbers | Show or hide | Show |
+| Indentation | Spaces or tabs, width 2, 4 or 8, smart indentation | 4 spaces with smart indentation |
+| Margins/Border/Edge | Show indent guides and line numbers | Both enabled |
 | Whitespace marks | Show or hide | Hide |
 
 Use ⌘+ or ⌘= to increase the document font size, ⌘− to decrease it and ⌘0 to return to 13 px. Changing indentation affects future input. Existing text stays intact. Editor preferences are stored separately from recovery in `preferences-v1.json` in the GPUI profile. They remain available with recovery off.
@@ -82,7 +87,7 @@ Manual selection overrides file detection. A custom extension overrides a built-
 
 #### Local completion
 
-The default trigger is three characters. Under **Settings → Preferences → Language**, choose one to five characters or turn off automatic suggestions. **Edit → Complete Word** (Control-Space) works with automatic suggestions off. Navigate with the arrow keys, press Return to accept or Escape to dismiss.
+The default trigger is three characters. Under **Settings → Preferences → Auto-Completion**, choose one to nine characters, select keywords, nearby words or both, or turn off automatic suggestions. **Edit → Complete Word** (Control-Space) works with automatic suggestions off. Navigate with the arrow keys, press Return to accept or Escape to dismiss.
 
 Completion matches prefixes against up to 32,768 characters on each side of the cursor and the active keyword list, where available. It offers up to 48 matches. Choosing one replaces the identifier around the caret. Plain text uses nearby words. The provider has no network dependency or project-wide type information.
 
@@ -120,7 +125,7 @@ The [language registry](../gpui/src/editor/languages.rs) lists all 131 modes and
 | Move lines up or down | ⌥↑ or ⌥↓ |
 | Uppercase or lowercase | ⇧⌘U or ⌥⌘U |
 
-Drag a tab onto a different tab to move it to that position while keeping the same active document. Recent Files shows up to 20 paths. Local recovery saves these paths in the session checkpoint. With recovery off, history stays in memory. Reopen Closed Tab reads the latest disk content from up to 32 recently closed paths in this process. Discarded edits and untitled drafts cannot be reopened. Clear history clears both lists and leaves open tabs alone.
+Drag a tab onto a different tab to move it to that position while keeping the same active document. Recent Files shows up to 20 paths by default. Change the limit under **Preferences → Recent Files History**. Set it to zero to stop keeping a recent list. Local recovery saves these paths in the session checkpoint. With recovery off, history stays in memory. Reopen Closed Tab reads the latest disk content from up to 32 recently closed paths in this process. Discarded edits and untitled drafts cannot be reopened. Clear history clears both lists and leaves open tabs alone.
 
 Go To accepts line numbers starting at 1. In editable tabs, Offset accepts zero-based byte positions in the UTF-8 editor buffer. A position inside a multibyte character or a CRLF pair is invalid. In the read-only viewer the editor scans LF boundaries from the start of the file in a background task. Escape cancels the scan. The gutter still shows page-local lines.
 
@@ -131,6 +136,12 @@ Duplicate, Delete and Move use the current line or complete selected lines. Form
 Format also selects the encoding for the next save. Choose UTF-8 with or without BOM, UTF-16 LE or BE with BOM, Windows-1252 or Windows-1254. The output choice travels with an unsaved draft. A character that cannot round-trip through a legacy encoding blocks the save. To read legacy text, choose File → Open as Windows-1252 or Windows-1254 before opening the file. An existing BOM takes priority.
 
 The active tab checks disk metadata every two seconds. A banner warns about changes or a missing file. Reload replaces a clean buffer and clears undo history. If you edited the tab, save a copy under a new name or deliberately discard the edits before reopening. The original revision check still runs on save.
+
+### Document List
+
+**View → Document List** shows open tabs in the left sidebar, sharing space with Project and Folder as Workspace. Click a file to activate it. A dot marks unsaved changes. Double-click empty space to create a blank tab. Right-click a row to save or close it. On a saved file, the menu also offers **Copy Full File Path** and **Reveal in Finder**.
+
+Click a header to sort ascending, click again for descending and a third time to return to tab order. Sorting the list leaves the tab strip unchanged. Right-click the header to toggle **Ext.** or **Path**. The same choices appear in **Preferences → General**.
 
 ### Advanced Find and editing
 
@@ -145,6 +156,10 @@ Press **⌘F** for Find, **⌥⌘F** for Replace or **⇧⌘F** for Advanced Fin
 | Mark | Bookmark All adds matching lines. Purge for each search replaces existing bookmarks with the new set. |
 
 Choose Normal for literal text, Extended for escaped line endings and tabs, or Regular expression for Rust regex. Regex replacements accept capture groups such as `$1`. The **. matches newline** option also lets a dot match line breaks. **In selection** limits bulk operations to the current selection. Stop cancels a pending search.
+
+**Search results.** Find All groups matches by file in the bottom panel. Click the search heading or a file heading to collapse or expand it. Click a line to jump to the match. **F4** moves to the next hit and **⇧F4** to the previous one, reopening folded groups as needed. Both commands wrap around. **Search → Search Results Window** hides or shows the last result set. It stays in memory until another Find All or the end of the session.
+
+**Preferences → Searching** can fill a new dialog from a single-line selection or the word at the caret, up to 1,024 UTF-8 bytes. The directory option fills an empty directory field from the current file. Opening Find in Files from the folder tree uses the folder you clicked. You can also keep Find open above the results and use a monospaced font for search and replacement text.
 
 On paged tabs, Find All in All Pages streams the entire file in the background. Current page only and In selection search loaded text. Find All in All Opened Documents includes entire paged files. The results list counts file lines by LF. Clicking a hit loads its page and the next page if needed to select the whole match.
 

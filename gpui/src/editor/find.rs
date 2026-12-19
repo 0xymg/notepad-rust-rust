@@ -9,6 +9,8 @@ use std::sync::{
 
 mod dialog;
 mod replace;
+mod results;
+pub(super) use results::Results;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TabKind {
@@ -29,7 +31,7 @@ enum Scope {
     Folder,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum Target {
     Buffer(EntityId, u64, Option<(u64, bool)>),
     Paged(EntityId),
@@ -67,7 +69,6 @@ pub(super) struct Panel {
     hidden: bool,
     projects: [bool; 3],
     job: Option<Arc<AtomicBool>>,
-    rows: Vec<Row>,
     message: String,
     _subscriptions: Vec<Subscription>,
 }
@@ -88,7 +89,6 @@ impl Panel {
             flag.store(true, Ordering::Relaxed);
         }
         self.last_empty = None;
-        self.rows.clear();
         self.message.clear();
     }
 }
@@ -122,20 +122,60 @@ enum Output {
     Edit(EntityId, u64, Range<usize>, String, usize),
 }
 
+fn search_seed(
+    text: &input::Rope,
+    selection: Range<usize>,
+    cursor: usize,
+    fill: bool,
+    word: bool,
+) -> String {
+    let range = if !selection.is_empty() && fill {
+        Some(selection)
+    } else if selection.is_empty() && word {
+        // Bound the walk even for a single token in a multi-megabyte line.
+        let ident = |c: &char| c.is_alphanumeric() || *c == '_';
+        let left = text
+            .chars_at(cursor)
+            .reversed()
+            .take_while(ident)
+            .take(1025)
+            .map(char::len_utf8)
+            .sum::<usize>();
+        let right = text
+            .chars_at(cursor)
+            .take_while(ident)
+            .take(1025)
+            .map(char::len_utf8)
+            .sum::<usize>();
+        Some(cursor - left..cursor + right)
+    } else {
+        None
+    };
+    let Some(range) = range.filter(|r| r.len() <= 1024) else {
+        return String::new();
+    };
+    let seed = text.slice(range).to_string();
+    if seed.contains(['\n', '\r']) {
+        String::new()
+    } else {
+        seed
+    }
+}
+
 impl Pad {
     pub(super) fn show_find(&mut self, tab: TabKind, w: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_tools();
         self.library.close();
         if self.find.is_none() {
             let state = self.tabs[self.active].editor.read(cx);
-            let selected = state.selected_range();
-            let seed = if selected.len() <= 1024
-                && !state.selected_text().to_string().contains(['\n', '\r'])
-            {
-                state.selected_text().to_string()
-            } else {
-                String::new()
-            };
+            let prefs = self.settings.prefs;
+            let seed = search_seed(
+                state.text(),
+                state.selected_range(),
+                state.cursor(),
+                prefs.find_selection,
+                prefs.find_word,
+            );
             let needle = cx.new(|cx| {
                 InputState::new(w, cx)
                     .placeholder("Find")
@@ -183,7 +223,6 @@ impl Pad {
                 hidden: false,
                 projects: std::array::from_fn(|i| !self.projects.slots[i].is_empty()),
                 job: None,
-                rows: vec![],
                 message: String::new(),
                 _subscriptions: subscriptions,
             });
@@ -191,6 +230,18 @@ impl Pad {
         let panel = self.find.as_mut().unwrap();
         if panel.tab != tab {
             panel.reset();
+        }
+        if tab == TabKind::Files
+            && self.settings.prefs.find_directory
+            && panel.folder.read(cx).value().is_empty()
+            && let Some(parent) = self.tabs[self.active]
+                .file
+                .as_ref()
+                .and_then(|f| f.path().parent())
+        {
+            panel.folder.update(cx, |field, cx| {
+                field.set_value(parent.display().to_string(), w, cx)
+            });
         }
         panel.tab = tab;
         panel.collapsed = false;
@@ -226,6 +277,9 @@ impl Pad {
     }
 
     pub(super) fn hide_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.find.as_ref().is_some_and(|s| s.collapsed) {
+            self.results.visible = false;
+        }
         self.find = None;
         self.tabs[self.active].editor.focus_handle(cx).focus(w, cx);
         cx.notify();
@@ -613,8 +667,12 @@ impl Pad {
                     }
                     Ok(Output::Results(rows, limited)) => {
                         let count = rows.len();
-                        panel.rows = rows;
-                        panel.collapsed = count > 0;
+                        pad.results = Results::new(
+                            rows,
+                            panel.needle.read(cx).value().to_string(),
+                            limited || count == LIMIT,
+                        );
+                        panel.collapsed = count > 0 && !pad.settings.prefs.find_stay_open;
                         if panel.collapsed {
                             pad.tabs[pad.active].editor.focus_handle(cx).focus(w, cx);
                         }
@@ -711,9 +769,10 @@ impl Pad {
     }
 
     fn jump(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = self.find.as_ref().and_then(|s| s.rows.get(index)).cloned() else {
+        let Some(row) = self.results.select(index) else {
             return;
         };
+        cx.notify();
         let destination = match row.target {
             Target::Paged(id) => {
                 if let Some(i) = self.tabs.iter().position(|t| t.editor.entity_id() == id) {
@@ -776,5 +835,30 @@ impl Pad {
             self.status = "Result moved or outside the current page".into();
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{input::Rope, search_seed};
+    #[test]
+    fn seed_uses_unicode_word_or_single_line_selection() {
+        let t = Rope::from("İzmir hello\nword");
+        assert_eq!(search_seed(&t, 2..2, 2, true, true), "İzmir");
+        assert_eq!(
+            search_seed(&t, t.len()..t.len(), t.len(), true, true),
+            "word"
+        );
+        assert_eq!(
+            search_seed(&Rope::from("a".repeat(8192)), 4096..4096, 4096, true, true),
+            ""
+        );
+        assert_eq!(search_seed(&t, 0..6, 6, true, false), "İzmir");
+        assert_eq!(search_seed(&t, 0..6, 6, false, true), "");
+        assert_eq!(search_seed(&t, 0..t.len(), 0, true, true), "");
+        assert_eq!(
+            search_seed(&Rope::from("x".repeat(1025)), 0..1025, 0, true, true),
+            ""
+        );
     }
 }

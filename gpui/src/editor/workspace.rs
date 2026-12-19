@@ -48,11 +48,11 @@ impl Workspace {
     pub fn visible(&self) -> bool {
         self.history || self.jump.is_some()
     }
-    fn remember(&mut self, entry: Recent) {
+    fn remember(&mut self, entry: Recent, limit: u8) {
         self.closed.retain(|e| e.path != entry.path);
         self.recent.retain(|e| e.path != entry.path);
         self.recent.insert(0, entry);
-        self.recent.truncate(20);
+        self.recent.truncate(usize::from(limit));
     }
 }
 
@@ -115,7 +115,8 @@ impl Pad {
     }
 
     pub(super) fn remember(&mut self, entry: Recent, cx: &mut Context<Self>) {
-        self.workspace.remember(entry);
+        self.workspace
+            .remember(entry, self.settings.prefs.recent_limit);
         self.schedule(cx);
     }
     pub(super) fn dismiss_tools(&mut self) {
@@ -594,21 +595,28 @@ impl Pad {
                             .py_1()
                             .hover(move |s| s.bg(rgb(line)))
                             .child(
-                                div().max_w(px(280.)).truncate().child(
-                                    item.path
-                                        .file_name()
-                                        .unwrap_or_default()
-                                        .to_string_lossy()
-                                        .into_owned(),
-                                ),
-                            )
-                            .child(
                                 div()
-                                    .flex_1()
+                                    .when(!self.settings.prefs.recent_name_only, |d| {
+                                        d.max_w(px(280.))
+                                    })
                                     .truncate()
-                                    .opacity(0.67)
-                                    .child(item.path.display().to_string()),
+                                    .child(
+                                        item.path
+                                            .file_name()
+                                            .unwrap_or_default()
+                                            .to_string_lossy()
+                                            .into_owned(),
+                                    ),
                             )
+                            .when(!self.settings.prefs.recent_name_only, |d| {
+                                d.child(
+                                    div()
+                                        .flex_1()
+                                        .truncate()
+                                        .opacity(0.67)
+                                        .child(item.path.display().to_string()),
+                                )
+                            })
                             .on_click(cx.listener(move |p, _, w, cx| {
                                 p.close_tools(w, cx);
                                 p.load_file(entry.path.clone(), entry.hint.clone(), None, w, cx);
@@ -643,16 +651,21 @@ mod tests {
     fn history_is_bounded_and_unique() {
         let mut ws = Workspace::default();
         for n in 0..30 {
-            ws.remember(Recent {
-                path: format!("/{n}").into(),
-                hint: String::new(),
-            });
+            ws.remember(
+                Recent {
+                    path: format!("/{n}").into(),
+                    hint: String::new(),
+                },
+                20,
+            );
         }
         let entry = ws.recent[8].clone();
         ws.closed.push(entry.clone());
-        ws.remember(entry.clone());
+        ws.remember(entry.clone(), 20);
         assert_eq!(ws.recent.len(), 20);
         assert_eq!(ws.recent[0], entry);
         assert!(ws.closed.is_empty());
+        ws.remember(entry, 0);
+        assert!(ws.recent.is_empty());
     }
 }

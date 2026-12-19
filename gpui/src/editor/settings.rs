@@ -1,6 +1,6 @@
 use super::*;
 use gpui_kit::component::{Theme, ThemeMode};
-use rspad::recovery::preferences::{Appearance, Preferences, Typeface};
+use rspad::recovery::preferences::{Appearance, NewEncoding, Preferences, Typeface};
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -9,26 +9,34 @@ pub(super) enum Page {
     Toolbar,
     TabBar,
     Editing,
+    Editing2,
     DarkMode,
     Margins,
-    Indentation,
-    Language,
+    NewDocument,
     Recent,
+    Language,
+    Indentation,
+    Searching,
     Backup,
+    Completion,
     Style,
     Shortcuts,
 }
 const PAGES: &[(Page, &str)] = &[
     (Page::General, "General"),
-    (Page::Toolbar, "Tool Bar"),
+    (Page::Toolbar, "Toolbar"),
     (Page::TabBar, "Tab Bar"),
-    (Page::Editing, "Editing"),
+    (Page::Editing, "Editing 1"),
+    (Page::Editing2, "Editing 2"),
     (Page::DarkMode, "Dark Mode"),
-    (Page::Margins, "Margins / Border"),
+    (Page::Margins, "Margins/Border/Edge"),
+    (Page::NewDocument, "New Document"),
+    (Page::Recent, "Recent Files History"),
     (Page::Language, "Language"),
     (Page::Indentation, "Indentation"),
-    (Page::Recent, "Recent Files History"),
+    (Page::Searching, "Searching"),
     (Page::Backup, "Backup"),
+    (Page::Completion, "Auto-Completion"),
     (Page::Style, "Style Configurator"),
     (Page::Shortcuts, "Shortcut Mapper"),
 ];
@@ -58,6 +66,27 @@ pub(super) enum Change {
     CloseButtons(bool),
     Completion(bool),
     Minimum(u8),
+    ListExt(bool),
+    ListPath(bool),
+    HideTabs(bool),
+    LockTabs(bool),
+    DoubleClose(bool),
+    CompactTabs(bool),
+    Stripe(bool),
+    Guides(bool),
+    SmartIndent(bool),
+    FocusedLine(bool),
+    Encoding(NewEncoding),
+    NewWrap(bool),
+    HistoryLimit(u8),
+    NameOnly(bool),
+    SeedSelection(bool),
+    SeedWord(bool),
+    SeedFolder(bool),
+    KeepFind(bool),
+    MonoFind(bool),
+    Sources(bool, bool),
+
     Reset,
 }
 
@@ -79,6 +108,29 @@ impl Change {
             Self::CloseButtons(v) => prefs.close_buttons = v,
             Self::Completion(v) => prefs.auto_complete = v,
             Self::Minimum(v) => prefs.completion_min = v,
+            Self::ListExt(v) => prefs.list_ext = v,
+            Self::ListPath(v) => prefs.list_path = v,
+            Self::HideTabs(v) => prefs.hide_tabs = v,
+            Self::LockTabs(v) => prefs.lock_tabs = v,
+            Self::DoubleClose(v) => prefs.double_close = v,
+            Self::CompactTabs(v) => prefs.compact_tabs = v,
+            Self::Stripe(v) => prefs.active_stripe = v,
+            Self::Guides(v) => prefs.indent_guides = v,
+            Self::SmartIndent(v) => prefs.smart_indent = v,
+            Self::FocusedLine(v) => prefs.focused_line = v,
+            Self::Encoding(v) => prefs.new_encoding = v,
+            Self::NewWrap(v) => prefs.new_wrap = v,
+            Self::HistoryLimit(v) => prefs.recent_limit = v,
+            Self::NameOnly(v) => prefs.recent_name_only = v,
+            Self::SeedSelection(v) => prefs.find_selection = v,
+            Self::SeedWord(v) => prefs.find_word = v,
+            Self::SeedFolder(v) => prefs.find_directory = v,
+            Self::KeepFind(v) => prefs.find_stay_open = v,
+            Self::MonoFind(v) => prefs.find_mono = v,
+            Self::Sources(keywords, words) => {
+                prefs.completion_keywords = keywords;
+                prefs.completion_words = words;
+            }
             Self::Reset => *prefs = Preferences::default(),
         }
     }
@@ -154,7 +206,17 @@ impl Pad {
         if old.appearance != prefs.appearance {
             self.settings.sync_theme(w, cx);
         }
-        if old.auto_complete != prefs.auto_complete || old.completion_min != prefs.completion_min {
+        if old.recent_limit != prefs.recent_limit {
+            self.workspace.recent.truncate(prefs.recent_limit as usize);
+            if prefs.recent_limit < old.recent_limit && !self.loading() {
+                self.write_later(true, cx);
+            }
+        }
+        if old.auto_complete != prefs.auto_complete
+            || old.completion_min != prefs.completion_min
+            || old.completion_keywords != prefs.completion_keywords
+            || old.completion_words != prefs.completion_words
+        {
             for tab in &self.tabs {
                 let paged = tab.file.as_ref().and_then(Source::page).is_some();
                 tab.editor.update(cx, |state, cx| {
@@ -170,9 +232,24 @@ impl Pad {
             }
         }
         let indent_changed = old.indent != prefs.indent || old.hard_tabs != prefs.hard_tabs;
-        if indent_changed || old.numbers != prefs.numbers || old.whitespace != prefs.whitespace {
+        if old.indent_guides != prefs.indent_guides
+            || old.smart_indent != prefs.smart_indent
+            || old.focused_line != prefs.focused_line
+            || indent_changed
+            || old.numbers != prefs.numbers
+            || old.whitespace != prefs.whitespace
+        {
             for tab in &self.tabs {
                 tab.editor.update(cx, |state, cx| {
+                    if old.indent_guides != prefs.indent_guides {
+                        state.set_indent_guides(prefs.indent_guides, w, cx);
+                    }
+                    if old.smart_indent != prefs.smart_indent {
+                        state.set_smart_indent(prefs.smart_indent, w, cx);
+                    }
+                    if old.focused_line != prefs.focused_line {
+                        state.set_active_line_only_when_focused(prefs.focused_line, w, cx);
+                    }
                     if indent_changed {
                         state.set_tab_size(self.settings.tab_size(), cx);
                     }
@@ -386,15 +463,28 @@ impl Pad {
             div()
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap_1()
                 .flex_shrink_0()
-                .child(div().text_color(rgb(muted)).child(title))
+                .min_w_0()
+                .border_1()
+                .border_color(rgb(line))
+                .rounded_md()
+                .px_3()
+                .py_2()
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(muted))
+                        .mb_1()
+                        .child(title),
+                )
         };
         let check = |label: &'static str, active: bool, change: Change| {
             div()
                 .id(label)
                 .role(Role::Button)
                 .aria_label(label)
+                .aria_selected(active)
                 .flex()
                 .items_center()
                 .gap_2()
@@ -403,6 +493,7 @@ impl Pad {
                 .child(
                     div()
                         .size(px(15.))
+                        .flex_shrink_0()
                         .rounded_sm()
                         .flex()
                         .justify_center()
@@ -443,30 +534,97 @@ impl Pad {
                 ),
             )
         };
-        let panel = div().flex().flex_col().gap_4();
+        let radio = |label: &'static str, active: bool, change: Change| {
+            div()
+                .id(label)
+                .role(Role::Button)
+                .aria_label(label)
+                .aria_selected(active)
+                .flex()
+                .items_center()
+                .gap_2()
+                .cursor_pointer()
+                .min_h(px(23.))
+                .child(
+                    div()
+                        .size(px(14.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(if active { ink } else { muted }))
+                        .when(active, |s| {
+                            s.child(div().rounded_full().size(px(8.)).bg(rgb(ink)))
+                        }),
+                )
+                .child(label)
+                .on_click(cx.listener(move |p, _, w, cx| p.change_settings(change, w, cx)))
+        };
+        let pair = || row().items_start().gap_3();
+        let column = |name| group(name).flex_1().min_w(px(216.));
+        let centered = || {
+            div()
+                .w_full()
+                .max_w(px(414.))
+                .mx_auto()
+                .flex()
+                .flex_col()
+                .gap_3()
+        };
+        let panel = div().flex().flex_col().gap_3();
         let panel = match page {
-            Page::General => panel.child(group("Menu and status bar")
-                .child(check("Show status bar",prefs.status_bar,Change::Status(!prefs.status_bar)))
-                .child(check("Show toolbar",prefs.toolbar,Change::Toolbar(!prefs.toolbar))))
-                .child(themes()),
-            Page::Toolbar => panel.child(check("Show toolbar",prefs.toolbar,Change::Toolbar(!prefs.toolbar)))
-                .child(group("Icon size").child(row()
-                    .child(option("Small",!prefs.large_icons,Change::Large(false)))
-                    .child(option("Large",prefs.large_icons,Change::Large(true))))),
-            Page::TabBar => panel
-                .child(check("Hide when only one tab is open",prefs.hide_single,Change::HideSingle(!prefs.hide_single)))
-                .child(check("Show close button on each tab",prefs.close_buttons,Change::CloseButtons(!prefs.close_buttons))),
-            Page::Editing => panel.child(fonts()).child(size())
-                .child(check("Show spaces and tabs",prefs.whitespace,Change::Whitespace(!prefs.whitespace)))
-                .child(button(if self.tabs[self.active].wrap {"Disable wrap for current tab"} else {"Enable wrap for current tab"})
-                    .on_click(cx.listener(|p,_,w,cx| p.toggle_wrap(w,cx)))),
-            Page::DarkMode => panel.child(themes()),
-            Page::Margins => panel.child(check("Display line numbers",prefs.numbers,Change::Numbers(!prefs.numbers))),
-            Page::Indentation => panel.child(group("Indent using").child(row()
-                .child(option("Spaces",!prefs.hard_tabs,Change::Tabs(false)))
-                .child(option("Tabs",prefs.hard_tabs,Change::Tabs(true)))))
-                .child(group("Tab size").child(row().children([("2",2),("4",4),("8",8)].map(|(name,n)| option(name,prefs.indent==n,Change::Indent(n)))))),
-            Page::Recent => panel.child(format!("{} recent files",self.workspace.recent.len()))
+            Page::General => centered()
+                .child(group("Status Bar").child(check("Show status bar",prefs.status_bar,Change::Status(!prefs.status_bar))))
+                .child(group("Document List")
+                    .child(check("Show extension column",prefs.list_ext,Change::ListExt(!prefs.list_ext)))
+                    .child(check("Show path column",prefs.list_path,Change::ListPath(!prefs.list_path))))
+                .child(row().child(button("Reset preferences").on_click(cx.listener(|p,_,w,cx|p.change_settings(Change::Reset,w,cx))))),
+            Page::Toolbar => centered().child(check("Hide",!prefs.toolbar,Change::Toolbar(!prefs.toolbar)))
+                .child(group("Icon size")
+                    .child(radio("Small icons",!prefs.large_icons,Change::Large(false)))
+                    .child(radio("Large icons",prefs.large_icons,Change::Large(true)))),
+            Page::TabBar => panel.child(check("Hide",prefs.hide_tabs,Change::HideTabs(!prefs.hide_tabs)))
+                .child(pair().child(column("Behavior")
+                    .child(check("Hide when only one tab is open",prefs.hide_single,Change::HideSingle(!prefs.hide_single)))
+                    .child(check("Lock (no drag and drop)",prefs.lock_tabs,Change::LockTabs(!prefs.lock_tabs)))
+                    .child(check("Double click to close document",prefs.double_close,Change::DoubleClose(!prefs.double_close))))
+                .child(column("Look & feel")
+                    .child(check("Reduce",prefs.compact_tabs,Change::CompactTabs(!prefs.compact_tabs)))
+                    .child(check("Draw a colored bar on active tab",prefs.active_stripe,Change::Stripe(!prefs.active_stripe)))
+                    .child(check("Show close button",prefs.close_buttons,Change::CloseButtons(!prefs.close_buttons))))),
+            Page::Editing => panel.child(pair().child(column("Current Line Indicator")
+                    .child(check("Only when the editor has focus",prefs.focused_line,Change::FocusedLine(!prefs.focused_line))))
+                .child(column("Line Wrap").child(button(if self.tabs[self.active].wrap {"Disable wrap for current tab"} else {"Enable wrap for current tab"})
+                    .on_click(cx.listener(|p,_,w,cx|p.toggle_wrap(w,cx))))))
+                .child(fonts()).child(size()),
+            Page::Editing2=>panel.child(group("Non-Printing Characters")
+                .child(check("Show spaces and tabs",prefs.whitespace,Change::Whitespace(!prefs.whitespace)))),
+            Page::DarkMode => centered().child(themes()),
+            Page::Margins => panel.child(pair()
+                .child(column("Indent Guide").child(check("Show indent guides",prefs.indent_guides,Change::Guides(!prefs.indent_guides))))
+                .child(column("Line Number").child(check("Display line numbers",prefs.numbers,Change::Numbers(!prefs.numbers))))),
+            Page::NewDocument => panel.child(group("New Document").child(pair()
+                .child(column("Line Wrap").child(check("Wrap new documents",prefs.new_wrap,Change::NewWrap(!prefs.new_wrap))))
+                .child(column("Encoding").children([NewEncoding::Utf8,NewEncoding::Utf8Bom,NewEncoding::Utf16Be,NewEncoding::Utf16Le,NewEncoding::Western,NewEncoding::Turkish]
+                    .map(|enc|radio(enc.label(),prefs.new_encoding==enc,Change::Encoding(enc))))))),
+            Page::Indentation => panel.child(pair().child(column("Indent Settings")
+                .child(radio("Spaces",!prefs.hard_tabs,Change::Tabs(false)))
+                .child(radio("Tabs",prefs.hard_tabs,Change::Tabs(true)))
+                .child(row().child("Tab size").children([("2",2),("4",4),("8",8)].map(|(name,n)|option(name,prefs.indent==n,Change::Indent(n))))))
+                .child(column("Auto-indent")
+                    .child(radio("None",!prefs.smart_indent,Change::SmartIndent(false)))
+                    .child(radio("Smart",prefs.smart_indent,Change::SmartIndent(true))))),
+            Page::Recent => centered().child(group("Recent Files History")
+                .child(row().child("Max. number of entries")
+                    .child(option("−",false,Change::HistoryLimit(prefs.recent_limit.saturating_sub(1))))
+                    .child(div().w(px(25.)).text_center().child(prefs.recent_limit.to_string()))
+                    .child(option("+",false,Change::HistoryLimit((prefs.recent_limit+1).min(30))))
+                    .child("(0 – 30)"))
+                .child(group("Display")
+                    .child(radio("Only File Name",prefs.recent_name_only,Change::NameOnly(true)))
+                    .child(radio("Full File Name Path",!prefs.recent_name_only,Change::NameOnly(false)))))
                 .child(row().child(button("Recent files…").on_click(cx.listener(|p,_,w,cx| p.recent_panel(w,cx))))
                     .child(button("Clear history").on_click(cx.listener(|p,_,_,cx| {
                         p.workspace.recent.clear(); p.workspace.closed.clear(); p.write_later(true,cx); cx.notify();
@@ -474,12 +632,27 @@ impl Pad {
             Page::Language => {
                 let t = &self.tabs[self.active];
                 let label = syntax::label(&t.editor.read(cx).language_name());
-                panel.child(group("Current document").child(row().child(syntax::language_button(t,label,&self.definitions,cx))))
-                    .child(check("Show suggestions while typing",prefs.auto_complete,Change::Completion(!prefs.auto_complete)))
-                    .child(group("Start after this many characters").child(row().children([("1",1),("2",2),("3",3),("4",4),("5",5)].map(|(label,n)|option(label,prefs.completion_min==n,Change::Minimum(n))))))
-                    .child("Use Control-Space to request suggestions at any time.")
-                    .when(cfg!(feature="syntax"), |p|p.child(row().child(button("Define your language…").on_click(cx.listener(|p,_,w,cx|p.design_language(w,cx))))))
+                centered().child(group("Language Menu").child("Current document")
+                    .child(row().child(syntax::language_button(t,label,&self.definitions,cx)))
+                    .when(cfg!(feature="syntax"), |p|p.child(row().child(button("Define your language…").on_click(cx.listener(|p,_,w,cx|p.design_language(w,cx)))))))
             }
+            Page::Searching=>panel.child(group("When Find Dialog is Invoked")
+                .child(check("Fill Find in Files directory from the active document",prefs.find_directory,Change::SeedFolder(!prefs.find_directory)))
+                .child(check("Fill Find field with selected text",prefs.find_selection,Change::SeedSelection(!prefs.find_selection)))
+                .child(check("Use word under caret when nothing is selected",prefs.find_word,Change::SeedWord(!prefs.find_word))))
+                .child(check("Use monospaced font in Find dialog",prefs.find_mono,Change::MonoFind(!prefs.find_mono)))
+                .child(check("Keep Find dialog open after Find All",prefs.find_stay_open,Change::KeepFind(!prefs.find_stay_open))),
+            Page::Completion => panel.child(group("Auto-Completion")
+                .child(check("Enable auto-completion on each input",prefs.auto_complete,Change::Completion(!prefs.auto_complete)))
+                .child(pair().child(div().flex().flex_col().flex_1().min_w(px(207.))
+                    .child(radio("Language keywords",prefs.completion_keywords&&!prefs.completion_words,Change::Sources(true,false)))
+                    .child(radio("Word completion",!prefs.completion_keywords&&prefs.completion_words,Change::Sources(false,true)))
+                    .child(radio("Keywords and words",prefs.completion_keywords&&prefs.completion_words,Change::Sources(true,true))))
+                    .child(div().flex().flex_col().gap_1().child("From character")
+                        .child(row().child(option("−",false,Change::Minimum(prefs.completion_min.saturating_sub(1).max(1))))
+                            .child(div().w(px(22.)).text_center().child(prefs.completion_min.to_string()))
+                            .child(option("+",false,Change::Minimum((prefs.completion_min+1).min(9))))))))
+                .child("Control-Space shows suggestions on demand."),
             Page::Backup => panel.child(group("Session snapshot and periodic backup")
                 .child(self.recovery.label().to_owned())
                 .child(row().child(button("Toggle local recovery…").on_click(cx.listener(|p,_,w,cx| p.toggle_recovery(w,cx))))))
@@ -505,14 +678,15 @@ impl Pad {
         }
         let sidebar = div()
             .id("preferences-sections")
-            .w(px(160.))
+            .w(px(168.))
             .flex_shrink_0()
             .overflow_y_scroll()
-            .bg(rgb(soft))
-            .border_r_1()
+            .bg(rgb(bg))
+            .border_1()
+            .rounded_sm()
             .border_color(rgb(line))
             .child(
-                div().flex().flex_col().p_2().gap_1().children(
+                div().flex().flex_col().p_1().children(
                     PAGES
                         .iter()
                         .filter(|(id, _)| !matches!(id, Page::Style | Page::Shortcuts))
@@ -521,10 +695,13 @@ impl Pad {
                                 .id(label)
                                 .role(Role::Button)
                                 .aria_label(label)
+                                .aria_selected(page == id)
                                 .cursor_pointer()
                                 .px_2()
-                                .py_1()
-                                .rounded_md()
+                                .h(px(23.))
+                                .flex()
+                                .items_center()
+                                .rounded_sm()
                                 .when(page == id, |s| s.bg(rgb(ink)).text_color(rgb(bg)))
                                 .when(page != id, |s| s.hover(move |s| s.bg(rgb(line))))
                                 .child(label)
@@ -540,7 +717,7 @@ impl Pad {
             .w_full()
             .h_full()
             .max_w(px(874.))
-            .max_h(px(440.))
+            .max_h(px(446.))
             .min_h_0()
             .flex()
             .flex_col()
@@ -554,57 +731,62 @@ impl Pad {
                 div()
                     .flex()
                     .items_center()
-                    .h(px(44.))
+                    .justify_between()
+                    .h(px(32.))
                     .flex_shrink_0()
-                    .px_4()
+                    .px_3()
+                    .bg(rgb(soft))
                     .border_b_1()
                     .border_color(rgb(line))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(14.))
-                    .child("Preferences"),
-            )
-            .child(
-                div().flex().flex_1().min_h_0().child(sidebar).child(
-                    div()
-                        .id(("settings-page", page as usize))
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_y_scroll()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .p_5()
-                                .gap_4()
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_size(px(15.))
-                                        .child(title),
-                                )
-                                .child(panel),
-                        ),
-                ),
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Preferences")
+                    .child(
+                        div()
+                            .id("close-preferences")
+                            .role(Role::Button)
+                            .aria_label("Close preferences")
+                            .cursor_pointer()
+                            .px_1()
+                            .rounded_sm()
+                            .hover(move |d| d.bg(rgb(line)))
+                            .text_size(px(17.))
+                            .child("×")
+                            .on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
+                    ),
             )
             .child(
                 div()
                     .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_between()
-                    .px_4()
-                    .h(px(46.))
-                    .border_t_1()
-                    .border_color(rgb(line))
-                    .child(div().w(px(160.)).child(option(
-                        "Reset preferences",
-                        false,
-                        Change::Reset,
-                    )))
+                    .flex_1()
+                    .min_h_0()
+                    .p_3()
+                    .gap_3()
+                    .child(sidebar)
                     .child(
-                        button("Close").on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
-                    )
-                    .child(div().w(px(60.))),
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id(("settings-page", page as usize))
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .p_2()
+                                    .child(panel),
+                            )
+                            .child(
+                                div().flex().justify_center().flex_shrink_0().child(
+                                    button("Close")
+                                        .w(px(84.))
+                                        .text_center()
+                                        .on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
+                                ),
+                            ),
+                    ),
             );
         Some(self.dialog(card, cx))
     }

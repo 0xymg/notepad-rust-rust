@@ -20,6 +20,7 @@ use rspad::recovery::Recent;
 use workspace::{DragTab, Workspace};
 mod bookmarks;
 mod document_map;
+mod documents;
 mod find;
 mod folders;
 mod library;
@@ -60,6 +61,10 @@ actions!(
         ToggleFolders,
         OpenFolder,
         ToggleMap,
+        ToggleDocuments,
+        ToggleResults,
+        NextResult,
+        PreviousResult,
         CompleteWord,
         GoLine,
         RecentFiles,
@@ -160,6 +165,8 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("cmd-shift-f", AdvancedFind, None),
         KeyBinding::new("cmd-f2", ToggleMark, None),
         KeyBinding::new("f2", NextMark, None),
+        KeyBinding::new("f4", NextResult, None),
+        KeyBinding::new("shift-f4", PreviousResult, None),
         KeyBinding::new("shift-f2", PreviousMark, None),
         KeyBinding::new("cmd-alt-c", ColumnCursors, None),
         KeyBinding::new("cmd-alt-n", NumberColumn, None),
@@ -194,14 +201,20 @@ fn native_menus(items: Vec<Menu>, cx: &mut App) {
     cx.set_menus(std::iter::once(app_menu).chain(items));
 }
 
+#[derive(Default, Clone, Copy)]
+struct ViewChecks {
+    outline: bool,
+    folders: bool,
+    map: bool,
+    documents: bool,
+}
+
 fn document_menus(
     selected: &str,
     tabs: &[Tab],
     active: usize,
     defs: &[UserLanguage],
-    outline: bool,
-    folders: bool,
-    map: bool,
+    checks: ViewChecks,
 ) -> Vec<Menu> {
     vec![
         Menu::new("File").items([
@@ -240,6 +253,10 @@ fn document_menus(
             MenuItem::action("Find in Projects…", FindInProjects),
             MenuItem::action("Mark…", MarkDialog),
             MenuItem::Separator,
+            MenuItem::action("Search Results Window", ToggleResults),
+            MenuItem::action("Next Search Result", NextResult),
+            MenuItem::action("Previous Search Result", PreviousResult),
+            MenuItem::Separator,
             MenuItem::submenu(bookmarks::menu()),
         ]),
         Menu::new("View").items([
@@ -252,9 +269,10 @@ fn document_menus(
                 MenuItem::action("Project Panel 2", ProjectTwo),
                 MenuItem::action("Project Panel 3", ProjectThree),
             ])),
-            MenuItem::action("Folder as Workspace", ToggleFolders).checked(folders),
-            MenuItem::action("Document Map", ToggleMap).checked(map),
-            MenuItem::action("Function List", ShowFunctionList).checked(outline),
+            MenuItem::action("Folder as Workspace", ToggleFolders).checked(checks.folders),
+            MenuItem::action("Document Map", ToggleMap).checked(checks.map),
+            MenuItem::action("Document List", ToggleDocuments).checked(checks.documents),
+            MenuItem::action("Function List", ShowFunctionList).checked(checks.outline),
             MenuItem::action("Toggle Toolbar", ToggleToolbar),
             MenuItem::action("Toggle Line Numbers", ToggleNumbers),
             MenuItem::action("Toggle Whitespace", ToggleWhitespace),
@@ -356,9 +374,11 @@ pub struct Pad {
     open_request: u64,
     recovery: session::Recovery,
     find: Option<find::Panel>,
+    results: find::Results,
     projects: projects::Projects,
     folders: folders::Folders,
     map: Option<document_map::Map>,
+    documents: documents::Documents,
     writing_files: bool,
     panes: panes::Panes,
     tape: macros::Tape,
@@ -396,9 +416,11 @@ impl Pad {
             open_request: 0,
             recovery: session::Recovery::default(),
             find: None,
+            results: Default::default(),
             projects: projects::Projects::default(),
             folders: Default::default(),
             map: None,
+            documents: Default::default(),
             writing_files: false,
             panes: panes::Panes::default(),
             tape: macros::Tape::default(),
@@ -441,7 +463,23 @@ impl Pad {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let blank = file.is_none();
         self.insert_with_mode(file, value, None, window, cx);
+        if blank {
+            self.apply_blank_defaults(window, cx);
+        }
+    }
+
+    fn apply_blank_defaults(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let t = &mut self.tabs[self.active];
+        let prefs = self.settings.prefs;
+        t.output_encoding =
+            (prefs.new_encoding.label() != "UTF-8").then(|| prefs.new_encoding.label().to_owned());
+        if t.wrap != prefs.new_wrap {
+            t.wrap = prefs.new_wrap;
+            t.editor
+                .update(cx, |state, cx| state.set_soft_wrap(t.wrap, w, cx));
+        }
     }
 
     fn insert_with_mode(
@@ -483,6 +521,9 @@ impl Pad {
                 .tab_size(self.settings.tab_size())
                 .line_number(self.settings.prefs.numbers)
                 .show_whitespaces(self.settings.prefs.whitespace)
+                .smart_indent(self.settings.prefs.smart_indent)
+                .indent_guides(self.settings.prefs.indent_guides)
+                .active_line_only_when_focused(self.settings.prefs.focused_line)
                 .soft_wrap(false)
                 .default_value(value);
             #[cfg(feature = "syntax")]
@@ -935,6 +976,7 @@ impl Render for Pad {
             .text_color(rgb(ink))
             .on_action(cx.listener(|p, _: &ToggleFolders, _, cx| p.toggle_folders(cx)))
             .on_action(cx.listener(|p, _: &OpenFolder, w, cx| p.choose_folders(w, cx)))
+            .on_action(cx.listener(|p, _: &ToggleDocuments, _, cx| p.toggle_documents(cx)))
             .on_action(cx.listener(|p, _: &ToggleMap, w, cx| p.toggle_map(w, cx)))
             .on_action(cx.listener(|p, _: &ShowFunctionList, w, cx| p.toggle_outline(w, cx)))
             .on_action(cx.listener(|p, _: &CompleteWord, w, cx| p.complete(w, cx)))
@@ -1176,8 +1218,14 @@ impl Render for Pad {
                 } else if p.find.is_some() {
                     p.hide_find(w, cx);
                     cx.stop_propagation();
+                } else if p.results.visible {
+                    p.toggle_results(cx);
+                    cx.stop_propagation();
                 }
             }))
+            .on_action(cx.listener(|p, _: &ToggleResults, _, cx| p.toggle_results(cx)))
+            .on_action(cx.listener(|p, _: &NextResult, w, cx| p.next_result(false, w, cx)))
+            .on_action(cx.listener(|p, _: &PreviousResult, w, cx| p.next_result(true, w, cx)))
             .on_action(cx.listener(|p, _: &ToggleRecovery, w, cx| p.toggle_recovery(w, cx)))
             .on_action(cx.listener(|p, _: &NewTab, w, cx| p.insert(None, String::new(), w, cx)))
             .on_action(cx.listener(|p, _: &Open, w, cx| p.choose("", w, cx)))
@@ -1212,7 +1260,8 @@ impl Render for Pad {
                 root.child(self.toolbar(colors, w, cx))
             })
             .when(
-                !self.settings.prefs.hide_single || self.tabs.len() > 1,
+                !self.settings.prefs.hide_tabs
+                    && (!self.settings.prefs.hide_single || self.tabs.len() > 1),
                 |s| s.child(self.tab_strip(colors, cx)),
             )
             .children(self.language_panel(soft, line, ink, cx))
@@ -1265,6 +1314,7 @@ impl Render for Pad {
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .children(self.document_list(colors, w, cx))
                     .children(self.folder_panel(colors, w, cx))
                     .children(self.project_panel(colors, w, cx))
                     .child(

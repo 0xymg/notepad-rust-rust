@@ -13,6 +13,7 @@ struct Local {
     words: String,
     minimum: usize,
     automatic: bool,
+    include_words: bool,
 }
 
 fn keywords(id: &str) -> &'static str {
@@ -74,7 +75,12 @@ impl Local {
             _ => "",
         });
         Self {
-            words,
+            words: if prefs.completion_keywords {
+                words
+            } else {
+                String::new()
+            },
+            include_words: prefs.completion_words,
             minimum: prefs.completion_min.into(),
             automatic: prefs.auto_complete,
         }
@@ -127,20 +133,22 @@ impl Local {
         for word in self.words.split_whitespace() {
             add(word, true);
         }
-        // Include both sides of the caret. Drop partial words at the window edges.
-        let center = text.byte_to_char_idx(offset);
-        let lo = text.char_to_byte_idx(center.saturating_sub(32768));
-        let hi = text.char_to_byte_idx((center + 32768).min(text.len_chars()));
-        let sample = text.slice(lo..hi).to_string();
-        let mut words = sample.split(|c| !ident(c));
-        if lo != 0 {
-            words.next();
-        }
-        if hi != text.len() {
-            words.next_back();
-        }
-        for word in words.filter(|word| word.len() >= 2) {
-            add(word, false);
+        if self.include_words {
+            // Include both sides of the caret. Drop partial words at the window edges.
+            let center = text.byte_to_char_idx(offset);
+            let lo = text.char_to_byte_idx(center.saturating_sub(32768));
+            let hi = text.char_to_byte_idx((center + 32768).min(text.len_chars()));
+            let sample = text.slice(lo..hi).to_string();
+            let mut words = sample.split(|c| !ident(c));
+            if lo != 0 {
+                words.next();
+            }
+            if hi != text.len() {
+                words.next_back();
+            }
+            for word in words.filter(|word| word.len() >= 2) {
+                add(word, false);
+            }
         }
         let mut items: Vec<_> = hits.into_iter().collect();
         items.sort_by_key(|(name, keyword)| (!name.starts_with(&prefix), !keyword, name.len()));
@@ -237,6 +245,24 @@ mod tests {
         let r =
             text.position_to_offset(&edit.range.start)..text.position_to_offset(&edit.range.end);
         assert_eq!(text.slice(r).to_string(), "İstzz");
+    }
+    #[test]
+    fn completion_sources_are_independent() {
+        let text = Rope::from("matrix mat");
+        for (keywords, words, expected) in [(true, false, "match"), (false, true, "matrix")] {
+            let p = Local::new(
+                "rust",
+                &[],
+                Preferences {
+                    completion_keywords: keywords,
+                    completion_words: words,
+                    ..Default::default()
+                },
+            );
+            let hits = p.items(&text, text.len(), false);
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].label, expected);
+        }
     }
     #[test]
     fn settings_manual_keywords_and_custom() {

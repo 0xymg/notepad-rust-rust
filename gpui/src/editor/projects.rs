@@ -131,6 +131,7 @@ enum Command {
 impl Pad {
     pub(super) fn show_project(&mut self, index: usize, cx: &mut Context<Self>) {
         self.folders.hide();
+        self.documents.visible = false;
         self.frame.dirty = true;
         self.projects.visible = Some(index);
         self.projects.rename = None;

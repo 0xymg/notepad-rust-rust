@@ -43,6 +43,30 @@ impl Typeface {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NewEncoding {
+    #[default]
+    Utf8,
+    Utf8Bom,
+    Utf16Be,
+    Utf16Le,
+    Western,
+    Turkish,
+}
+
+impl NewEncoding {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8",
+            Self::Utf8Bom => "UTF-8 BOM",
+            Self::Utf16Le => "UTF-16 LE",
+            Self::Utf16Be => "UTF-16 BE",
+            Self::Western => "Windows-1252",
+            Self::Turkish => "Windows-1254",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -60,6 +84,27 @@ pub struct Preferences {
     pub close_buttons: bool,
     pub auto_complete: bool,
     pub completion_min: u8,
+    pub list_ext: bool,
+    pub list_path: bool,
+    pub hide_tabs: bool,
+    pub lock_tabs: bool,
+    pub double_close: bool,
+    pub compact_tabs: bool,
+    pub active_stripe: bool,
+    pub indent_guides: bool,
+    pub smart_indent: bool,
+    pub focused_line: bool,
+    pub new_encoding: NewEncoding,
+    pub new_wrap: bool,
+    pub recent_limit: u8,
+    pub recent_name_only: bool,
+    pub find_selection: bool,
+    pub find_word: bool,
+    pub find_directory: bool,
+    pub find_stay_open: bool,
+    pub find_mono: bool,
+    pub completion_keywords: bool,
+    pub completion_words: bool,
 }
 
 impl Default for Preferences {
@@ -79,6 +124,27 @@ impl Default for Preferences {
             close_buttons: true,
             auto_complete: true,
             completion_min: 3,
+            list_ext: true,
+            list_path: false,
+            hide_tabs: false,
+            lock_tabs: false,
+            double_close: false,
+            compact_tabs: false,
+            active_stripe: true,
+            indent_guides: true,
+            smart_indent: true,
+            focused_line: false,
+            new_encoding: NewEncoding::Utf8,
+            new_wrap: false,
+            recent_limit: 20,
+            recent_name_only: false,
+            find_selection: true,
+            find_word: false,
+            find_directory: false,
+            find_stay_open: false,
+            find_mono: false,
+            completion_keywords: true,
+            completion_words: true,
         }
     }
 }
@@ -95,7 +161,9 @@ impl Preferences {
     }
 
     fn validate(self) -> io::Result<Self> {
-        if !(1..=5).contains(&self.completion_min)
+        if (!self.completion_keywords && !self.completion_words)
+            || self.recent_limit > 30
+            || !(1..=9).contains(&self.completion_min)
             || !(Self::MIN..=Self::MAX).contains(&self.size)
             || !matches!(self.indent, 2 | 4 | 8)
         {
@@ -216,6 +284,29 @@ mod tests {
     }
 
     #[test]
+    fn all_new_document_encodings_are_supported_by_the_writer() {
+        for encoding in [
+            NewEncoding::Utf8,
+            NewEncoding::Utf8Bom,
+            NewEncoding::Utf16Be,
+            NewEncoding::Utf16Le,
+            NewEncoding::Western,
+            NewEncoding::Turkish,
+        ] {
+            let bytes = crate::files::encode("Test", encoding.label()).unwrap();
+            assert!(!bytes.is_empty());
+        }
+        assert_eq!(
+            crate::files::encode("A", NewEncoding::Utf16Le.label()).unwrap(),
+            [255, 254, 65, 0]
+        );
+        assert_eq!(
+            crate::files::encode("A", NewEncoding::Utf16Be.label()).unwrap(),
+            [254, 255, 0, 65]
+        );
+    }
+
+    #[test]
     fn custom_shortcuts_remain_separate_from_preferences() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path().to_owned()).unwrap().store;
@@ -246,6 +337,15 @@ mod tests {
             hard_tabs: true,
             whitespace: true,
             toolbar: false,
+            lock_tabs: true,
+            new_encoding: NewEncoding::Utf16Le,
+            new_wrap: true,
+            list_path: true,
+            find_stay_open: true,
+            find_mono: true,
+            completion_min: 9,
+            completion_keywords: false,
+            recent_limit: 30,
             ..Default::default()
         };
         store.save_preferences(prefs).unwrap();
@@ -284,6 +384,10 @@ mod tests {
         assert_eq!(store.preferences().unwrap(), expected);
         for bad in [
             r#"{"size":0}"#,
+            r#"{"new_encoding":"unknown"}"#,
+            r#"{"completion_min":10}"#,
+            r#"{"completion_keywords":false,"completion_words":false}"#,
+            r#"{"recent_limit":31}"#,
             r#"{"indent":3}"#,
             r#"{"font":"Bad"}"#,
             "broken",

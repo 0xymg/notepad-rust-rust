@@ -29,30 +29,20 @@ impl Pad {
             .manual_language
             .as_deref()
             .unwrap_or(languages::AUTO);
+        let checks = ViewChecks {
+            outline: self.outline.is_some(),
+            folders: self.folders.visible,
+            map: self.map.is_some(),
+            documents: self.documents.visible,
+        };
         GlobalState::global_mut(cx).set_app_menus(
-            document_menus(
-                selected,
-                &self.tabs,
-                self.active,
-                &self.definitions,
-                self.outline.is_some(),
-                self.folders.visible,
-                self.map.is_some(),
-            )
-            .into_iter()
-            .map(Menu::owned)
-            .collect(),
+            document_menus(selected, &self.tabs, self.active, &self.definitions, checks)
+                .into_iter()
+                .map(Menu::owned)
+                .collect(),
         );
         self.frame.menus.update(cx, |bar, cx| bar.reload(cx));
-        let menus = document_menus(
-            selected,
-            &self.tabs,
-            self.active,
-            &self.definitions,
-            self.outline.is_some(),
-            self.folders.visible,
-            self.map.is_some(),
-        );
+        let menus = document_menus(selected, &self.tabs, self.active, &self.definitions, checks);
         w.on_next_frame(move |_, cx| native_menus(menus, cx));
     }
 

@@ -12,10 +12,15 @@ pub(super) struct Mapper {
 
 fn commands() -> Vec<(SharedString, Box<dyn Action>)> {
     let mut seen = std::collections::HashSet::new();
-    document_menus(languages::AUTO, &[], 0, &[], false, false, false)
+    document_menus(languages::AUTO, &[], 0, &[], ViewChecks::default())
         .into_iter()
         .flat_map(|m| m.items)
         .chain(bookmarks::menu().items)
+        .chain([
+            MenuItem::action("Project Panel 1", ProjectOne),
+            MenuItem::action("Project Panel 2", ProjectTwo),
+            MenuItem::action("Project Panel 3", ProjectThree),
+        ])
         .filter_map(|item| {
             if let MenuItem::Action { name, action, .. } = item
                 && !action.as_any().is::<syntax::SetLanguage>()
@@ -268,6 +273,29 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dock_and_search_commands_are_mappable() {
+        let actions = super::commands();
+        for name in [
+            "Document List",
+            "Project Panel 1",
+            "Project Panel 2",
+            "Project Panel 3",
+            "Search Results Window",
+            "Next Search Result",
+            "Previous Search Result",
+        ] {
+            assert_eq!(
+                actions
+                    .iter()
+                    .filter(|(label, _)| label.as_ref() == name)
+                    .count(),
+                1,
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn bookmark_menu_actions_are_mappable_once() {
         let actions = super::commands();
