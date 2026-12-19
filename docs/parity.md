@@ -1,22 +1,28 @@
 # Notepad++ compatibility checklist
 
-Reference snapshot for NotepadRR 0.9.24, build 44, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.25, build 45, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
-The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). Version 0.9.24 adds language modes, two encodings and paste to bookmarked lines. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.
+The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). Version 0.9.25 covers file names and paths, date insertion, format-specific clipboard operations, volatile search and bulk editing locks. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.
 
 ### Gaps a tester can reproduce
 
 | Area | How to check | Current difference |
 | --- | --- | --- |
-| File paths and dates | Open two saved files and inspect Edit. | No dedicated commands for copying all filenames or paths, or inserting short, long and custom timestamps. |
-| Selection and clipboard | Inspect Edit with a selection and with rich content on the clipboard. | Missing Begin/End Select, redaction, binary clipboard commands and dedicated HTML/RTF paste actions. |
-| Search | Try finding the current selection temporarily while preserving the previous search. | Find can start from the selection. Separate volatile next and previous actions are missing. |
-| Document state | Open two editable files and try to lock and unlock all tabs together. | Read Only operates on one tab. Print opens a panel. There is no separate Print Now action. |
+| Selection | Inspect Edit with a selection. | Begin/End Select and redaction remain open. |
+| Printing | Open File → Print. | Print opens a panel. A separate Print Now command is missing. |
+| Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. HTML and RTF paste require UTF-8 source. |
 | View | Inspect View and compare the status bar with the original Summary dialog. | The status bar reports lengths and counts. No dedicated Summary, Hide Lines, Post-It, Always on Top or explicit RTL/LTR switching. |
 | File formats | Compare the character set and line-ending choices. | Classic Mac CR-only conversion is missing. GB18030 and Windows-874 should be tested separately against GB2312 and TIS-620 files. |
 | Help and diagnostics | Look in the application and Settings menus. | Update checks are present. There is no dedicated About or copyable Debug Info dialog. |
+
+### Editing checks for 0.9.25
+
+- Open two saved tabs and one untitled tab. Copy all filenames and all paths, then compare their order and the handling of the unsaved tab.
+- Set a search expression, select another string and use both volatile search directions. Check that the original search expression is unchanged.
+- Lock all documents, unlock them and confirm a monitored file stays protected. Test the same sequence in a second window.
+- Insert each date style and cancel a custom insertion. Check the [clipboard round trip](guide.md#editing-commands-in-0925) with an external application.
 
 ### Language menu coverage
 

@@ -1,4 +1,6 @@
 mod column;
+mod edit_extras;
+use edit_extras::{Binary, Format, Paths, Stamp};
 mod desktop;
 mod file_actions;
 mod frame;
@@ -59,7 +61,25 @@ actions!(
     [
         ShowSettings,
         MoveToTrash,
+        ShortDate,
+        LongDate,
+        CustomDate,
+        CopyFilePath,
+        CopyFileName,
+        CopyDirectory,
+        CopyAllNames,
+        CopyAllPaths,
+        PasteHtml,
+        PasteRtf,
+        CopyBinary,
+        CutBinary,
+        PasteBinary,
+        CopyHexBinary,
         ToggleReadOnly,
+        LockAllTabs,
+        UnlockAllTabs,
+        VolatileNext,
+        VolatilePrevious,
         EditLargeFile,
         ColumnEditor,
         CheckUpdates,
@@ -189,6 +209,8 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("cmd-alt-j", ShowFunctionList, None),
         KeyBinding::new("cmd-alt-l", ChooseLanguage, None),
         KeyBinding::new("cmd-g", GoLine, None),
+        KeyBinding::new("ctrl-alt-f3", VolatileNext, None),
+        KeyBinding::new("ctrl-alt-shift-f3", VolatilePrevious, None),
         KeyBinding::new("cmd-shift-o", RecentFiles, None),
         KeyBinding::new("cmd-shift-t", ReopenClosed, None),
         KeyBinding::new("cmd-shift-d", LineDuplicate, None),
@@ -441,6 +463,10 @@ fn document_menus(
                 MenuItem::action("Paste", input::Paste),
                 MenuItem::action("Select All", input::SelectAll),
                 MenuItem::Separator,
+                MenuItem::submenu(edit_extras::insert_menu()),
+                MenuItem::submenu(edit_extras::paths_menu()),
+                MenuItem::submenu(edit_extras::special_menu()),
+                MenuItem::Separator,
                 MenuItem::action("Complete Word", CompleteWord),
                 MenuItem::action("Function Parameters", SignatureHint),
                 MenuItem::action("Clipboard History", panels::ToggleClipboardHistory)
@@ -448,8 +474,9 @@ fn document_menus(
                 MenuItem::action("Character Panel", panels::ToggleCharacterPanel)
                     .checked(checks.characters),
                 MenuItem::action("Column Editor…", ColumnEditor),
-                MenuItem::action("Read Only", ToggleReadOnly)
-                    .checked(tabs.get(active).is_some_and(|t| t.read_only)),
+                MenuItem::submenu(edit_extras::lock_menu(
+                    tabs.get(active).is_some_and(|t| t.read_only),
+                )),
                 MenuItem::Separator,
             ]
             .into_iter()
@@ -461,6 +488,8 @@ fn document_menus(
                 MenuItem::action("Find", input::Search),
                 MenuItem::action("Replace", input::Replace),
                 MenuItem::action("Advanced Find…", AdvancedFind),
+                MenuItem::action("Find (Volatile) Next", VolatileNext),
+                MenuItem::action("Find (Volatile) Previous", VolatilePrevious),
                 MenuItem::action("Incremental Search", find::IncrementalSearch),
                 MenuItem::action("Find Characters in Range…", find::CharacterRange),
                 MenuItem::action("Find in Files…", FindInFiles),
@@ -1726,7 +1755,59 @@ impl Render for Pad {
                     .on_action(cx.listener(|p, _: &SaveAll, w, cx| p.save_all(w, cx)))
                     .on_action(cx.listener(|p, _: &RenameFile, w, cx| p.rename_file(w, cx)))
                     .on_action(cx.listener(|p, _: &MoveToTrash, w, cx| p.trash_file(w, cx)))
+                    .on_action(cx.listener(|p, _: &ShortDate, w, cx| p.stamp(Stamp::Short, w, cx)))
+                    .on_action(cx.listener(|p, _: &LongDate, w, cx| p.stamp(Stamp::Long, w, cx)))
+                    .on_action(
+                        cx.listener(|p, _: &CustomDate, w, cx| p.stamp(Stamp::Custom, w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &CopyFilePath, _, cx| p.copy_paths(Paths::Current, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &CopyFileName, _, cx| p.copy_paths(Paths::Name, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &CopyDirectory, _, cx| {
+                            p.copy_paths(Paths::Directory, cx)
+                        }),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &CopyAllNames, _, cx| p.copy_paths(Paths::Names, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &CopyAllPaths, _, cx| p.copy_paths(Paths::All, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &PasteHtml, w, cx| p.paste_format(Format::Html, w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &PasteRtf, w, cx| p.paste_format(Format::Rtf, w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &CopyBinary, w, cx| p.binary_copy(Binary::Copy, w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &CutBinary, w, cx| p.binary_copy(Binary::Cut, w, cx)),
+                    )
+                    .on_action(cx.listener(|p, _: &PasteBinary, w, cx| {
+                        p.paste_format(Format::Binary, w, cx)
+                    }))
+                    .on_action(
+                        cx.listener(|p, _: &CopyHexBinary, w, cx| {
+                            p.binary_copy(Binary::Hex, w, cx)
+                        }),
+                    )
                     .on_action(cx.listener(|p, _: &ToggleReadOnly, _, cx| p.toggle_read_only(cx)))
+                    .on_action(cx.listener(|p, _: &LockAllTabs, _, cx| p.all_read_only(true, cx)))
+                    .on_action(
+                        cx.listener(|p, _: &UnlockAllTabs, _, cx| p.all_read_only(false, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &VolatileNext, w, cx| p.volatile_find(false, w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|p, _: &VolatilePrevious, w, cx| p.volatile_find(true, w, cx)),
+                    )
                     .on_action(cx.listener(|p, _: &EditLargeFile, w, cx| p.edit_large_file(w, cx)))
                     .on_action(cx.listener(|p, _: &ColumnEditor, w, cx| p.show_column(w, cx)))
                     .on_action(

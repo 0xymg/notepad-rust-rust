@@ -133,3 +133,96 @@ int nrr_trash_file(const char *path, uint64_t device, uint64_t inode, int64_t se
         return result;
     }
 }
+
+// Return the source representation without interpreting HTML or loading attachments.
+static NSString *const nrrBinaryType = @"me.ymg.notepadrr.bytes";
+static const NSUInteger maxClipboardBytes = 16 * 1024 * 1024;
+
+static NSPasteboardItem *binaryItem(NSData *data) {
+    if (!data.length || data.length > maxClipboardBytes) return nil;
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    if (![item setData:data forType:nrrBinaryType] || ![item setData:data forType:@"public.data"]) return nil;
+    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (text && !memchr(data.bytes, 0, data.length)) [item setString:text forType:NSPasteboardTypeString];
+    return item;
+}
+
+int nrr_copy_binary(const uint8_t *bytes, size_t count) {
+    NSPasteboardItem *item = binaryItem([NSData dataWithBytes:bytes length:count]);
+    if (!item) return 0;
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    [board clearContents];
+    return [board writeObjects:@[item]];
+}
+
+static NSData *sourceData(NSPasteboardItem *item, int kind) {
+    NSArray *types = kind == 0 ? @[NSPasteboardTypeHTML] : kind == 1 ? @[NSPasteboardTypeRTF]
+        : @[nrrBinaryType, @"public.data", NSPasteboardTypeString];
+    for (NSString *type in types) {
+        if (![item.types containsObject:type]) continue;
+        NSData *bytes = [item dataForType:type];
+        if (!bytes.length || bytes.length > maxClipboardBytes) return nil;
+        return bytes;
+    }
+    return nil;
+}
+
+void nrr_paste_source(int kind, void *context, void (*reply)(void *, const uint8_t *, size_t)) {
+    for (NSPasteboardItem *item in NSPasteboard.generalPasteboard.pasteboardItems) {
+        NSData *data = sourceData(item, kind);
+        if (data) {
+            reply(context, data.bytes, data.length);
+            return;
+        }
+    }
+    reply(context, NULL, 0);
+}
+
+static NSString *stampString(NSDate *now, int kind, NSString *format) {
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    if (kind == 2) {
+        if (!format.length || format.length > 128 ||
+            [format rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) return nil;
+        formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        formatter.dateFormat = format;
+    } else {
+        formatter.dateStyle = kind == 0 ? NSDateFormatterShortStyle : NSDateFormatterLongStyle;
+        formatter.timeStyle = NSDateFormatterShortStyle;
+    }
+    formatter.timeZone = NSTimeZone.localTimeZone;
+    NSString *result = [formatter stringFromDate:now];
+    return result.length && result.length <= 1024 ? result : nil;
+}
+
+void nrr_insert_date(int kind, void *context, void (*reply)(void *, const char *)) {
+    if (kind != 2) {
+        reply(context, stampString(NSDate.date, kind, nil).UTF8String);
+        return;
+    }
+    NSWindow *window = NSApp.keyWindow;
+    if (!window || window.attachedSheet) {
+        reply(context, NULL);
+        return;
+    }
+    NSString *key = @"NRRCustomDateFormat";
+    NSAlert *prompt = [NSAlert new];
+    prompt.messageText = @"Insert Date and Time";
+    prompt.informativeText = @"Use a macOS date pattern such as yyyy-MM-dd HH:mm:ss. Put literal words in single quotes.";
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 320, 24)];
+    field.accessibilityLabel = @"Date and time format";
+    field.stringValue = [NSUserDefaults.standardUserDefaults stringForKey:key] ?: @"yyyy-MM-dd HH:mm:ss";
+    prompt.accessoryView = field;
+    [prompt addButtonWithTitle:@"Insert"];
+    [prompt addButtonWithTitle:@"Cancel"];
+    prompt.window.initialFirstResponder = field;
+    [prompt beginSheetModalForWindow:window completionHandler:^(NSModalResponse result) {
+        NSString *stamp = nil;
+        if (result == NSAlertFirstButtonReturn) {
+            stamp = stampString(NSDate.date, kind, field.stringValue);
+            if (stamp) [NSUserDefaults.standardUserDefaults setObject:field.stringValue forKey:key];
+            else stamp = @"";
+        }
+        reply(context, stamp.UTF8String);
+    }];
+    [field selectText:nil];
+}

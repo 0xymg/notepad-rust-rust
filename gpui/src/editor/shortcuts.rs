@@ -23,6 +23,10 @@ fn commands() -> Vec<(SharedString, Box<dyn Action>)> {
     .into_iter()
     .flat_map(|m| m.items)
     .chain(bookmarks::menu().items)
+    .chain(edit_extras::insert_menu().items)
+    .chain(edit_extras::paths_menu().items)
+    .chain(edit_extras::special_menu().items)
+    .chain(edit_extras::lock_menu(false).items)
     .chain([
         MenuItem::action("Open as Windows-1252…", OpenWestern),
         MenuItem::action("Open as Windows-1254…", OpenTurkish),
@@ -348,6 +352,19 @@ mod tests {
             "Search Results Window",
             "Next Search Result",
             "Previous Search Result",
+            "Find (Volatile) Next",
+            "Find (Volatile) Previous",
+            "Copy All File Paths",
+            "Copy All Filenames",
+            "Date Time (customized)",
+            "Read-Only for All Documents",
+            "Clear Read-Only for All Documents",
+            "Paste HTML Content",
+            "Paste RTF Content",
+            "Copy Binary Content",
+            "Paste Binary Content",
+            "Cut Binary Content",
+            "Copy Hex as Binary",
         ] {
             assert_eq!(
                 actions

@@ -77,7 +77,7 @@ Double-click the empty part of the tab bar, including on the welcome screen, to 
 
 Save All skips untouched blank tabs, locked tabs and read-only pages. Cancelling a dialog, a failed write or a revision conflict stops the remaining saves. Files already saved stay on disk. Project workspace XML has its own Save command.
 
-**Edit → Read Only** locks editing in this tab without changing permissions on disk. Unlock it to save changes to the original. **Save a Copy As…** is available for a locked, fully loaded document. **Search → Change History** jumps forward or backward through up to 8,192 changed lines in this tab, grouped by whether a save covered the edit. Reloading resets this list.
+**Edit → Read-Only in NotepadRR → Read-Only on Current Document** locks editing in this tab without changing permissions on disk. Unlock it to save changes to the original. **Save a Copy As…** is available for a locked, fully loaded document. **Search → Change History** jumps forward or backward through up to 8,192 changed lines in this tab, grouped by whether a save covered the edit. Reloading resets this list.
 
 Enable **Preferences → Backup → Keep a copy of the previous version** to copy the original bytes before overwriting an existing document. This option starts off. If the copy fails, the save stops. Use **Show Backups in Finder** to inspect or remove these copies. They can contain sensitive data and remain until you delete them, independently of draft recovery.
 
@@ -301,6 +301,27 @@ The picker treats `.tex` as an extension and **TeX** as a language name. A file 
 AutoIt, COBOL, VHDL, Inno Setup and Intel HEX use line-based folding and outlines in documents up to 2 MiB. Intel HEX groups data records and lists addresses. A valid Intel HEX opening record can also identify an extensionless file.
 
 The [language registry](../gpui/src/editor/languages.rs) lists all 171 modes and their file extensions. Automatic and Plain Text are separate controls. The 35 Tree-sitter languages include Astro, CMake, Diff, EJS, Elixir, ERB, GraphQL, Kotlin, Lua, Makefile, PHP, Protocol Buffers, Scala and Zig, which previously used local rules. Syntect adds AppleScript, Assembly (x86), Fish, Fortran, F#, Groovy, Julia, MATLAB, Sass, SCSS, Solidity, Vue and more.
+
+### Editing commands in 0.9.25
+
+**Edit → Copy to Clipboard** lists the current filename, full path and containing directory. **Copy All Filenames** includes untitled tabs. **Copy All File Paths** includes only saved documents. The list follows tab order in this window, with a newline between entries. A clone shares its source entry. A missing path leaves the clipboard unchanged.
+
+**Edit → Insert** offers short and long local timestamps and a customized format. Try `yyyy-MM-dd HH:mm:ss` or `yyyy-MM-dd'T'HH:mm:ssZZZZZ`. The custom field uses macOS date patterns and remembers the last successful format. Cancelling leaves the selection alone.
+
+**Search → Find (Volatile) Next** (⌃⌥F3) searches for one selected range of up to 8,192 bytes as literal text. Add Shift for **Previous**. Both commands ignore case, wrap at the end or beginning of the document and preserve the Find dialog. For paged files the scope is the loaded page.
+
+**Edit → Read-Only in NotepadRR** can lock or unlock every eligible tab in the current window. Tabs that are saving, loading, monitoring a log or displaying a read-only page are skipped. The commands leave permissions on disk and other windows unchanged.
+
+**Edit → Paste Special** works with a single selection or cursor.
+
+| Command | Result |
+| --- | --- |
+| Paste HTML Content or Paste RTF Content | Insert the requested clipboard representation as UTF-8 source. Missing, empty or incompatible data leaves the document unchanged. |
+| Copy Binary Content or Cut Binary Content | Copy the selected text as UTF-8 bytes. Cut removes the selection only after the clipboard accepts the bytes. |
+| Paste Binary Content | Insert UTF-8 text directly. For NUL or malformed UTF-8, insert two hexadecimal digits per byte. |
+| Copy Hex as Binary | Convert hexadecimal pairs back to bytes. Spaces, tabs and line breaks may separate pairs. Invalid input leaves the clipboard alone. |
+
+The clipboard input and inserted text are each limited to 16 MiB. This allows up to 8 MiB of bytes when converted to hex. For example, paste the three bytes `00 FF 41` as `00FF41`, select that text and use **Copy Hex as Binary** to recover the original bytes.
 
 ### Daily editing in 0.7.0
 

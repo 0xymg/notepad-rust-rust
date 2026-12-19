@@ -33,6 +33,14 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## Editing shortcuts in 0.9.25
+
+- Select text and press **⌃⌥F3** to find the next occurrence without changing the Find dialog. Add **Shift** to search backwards.
+- **Edit → Copy to Clipboard** copies a file name, its path or folder, or a list of names or paths for the current window.
+- **Edit → Insert** adds the local date and time in short, long or custom format.
+- **Edit → Paste Special** inserts HTML or RTF source and handles binary clipboard data. [See the byte-preserving workflow](docs/guide.md#editing-commands-in-0925).
+- **Edit → Read-Only in NotepadRR** locks one tab or all eligible tabs in the current window.
+
 ## Languages and bookmarked lines in 0.9.24
 
 - Use **⌥⌘L** to try Scheme, Raku, Structured Text, Transact-SQL and 30 other new rule-based modes. Fortran has separate fixed-form and free-form modes. [See how language detection works](docs/guide.md#syntax-highlighting).
@@ -64,7 +72,7 @@ Open a Notepad++ session XML file with **File → Load Session…**. If the file
 - Press **⇧⌘I** to search as you type. In **Search**, highlight text in five colors, jump between matches or copy just one color. **Mark** can add bookmarks independently.
 - Find repeated words with `(\w+)\h+\1` and replace them with `$1`. Record searches and editing commands in a macro and assign a shortcut in **⇧⌘M**.
 - Press **⇧⌘C** to insert a column of text or numbers. Use **⌘D** to select another occurrence, **⌘/** to toggle line comments and **⌘J** to join lines.
-- Use **Edit → Read Only** to lock a tab. Enable **Preferences → Backup → Keep a copy of the previous version** before editing important files. **Search → Change History** jumps between changed lines.
+- Use **Edit → Read-Only in NotepadRR** to lock a tab. Enable **Preferences → Backup → Keep a copy of the previous version** before editing important files. **Search → Change History** jumps between changed lines.
 - Search large UTF-8 and BOM-marked UTF-16 files in pages. Choose **File → Edit Large File** to load an eligible file for editing. Multiple UTF-8 logs can follow changes in the background.
 
 ## Search large folders and clean up text in 0.9.19

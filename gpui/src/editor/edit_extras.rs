@@ -1,0 +1,456 @@
+//! Commands shared by the native menu, window menu and Shortcut Mapper.
+use super::*;
+use rspad::search::{Mode, Query};
+use std::ops::Range;
+use std::path::Path;
+
+pub(super) fn insert_menu() -> Menu {
+    Menu::new("Insert").items([
+        MenuItem::action("Date Time (short)", ShortDate),
+        MenuItem::action("Date Time (long)", LongDate),
+        MenuItem::action("Date Time (customized)", CustomDate),
+    ])
+}
+
+pub(super) fn paths_menu() -> Menu {
+    Menu::new("Copy to Clipboard").items([
+        MenuItem::action("Copy Current Full File Path", CopyFilePath),
+        MenuItem::action("Copy Current Filename", CopyFileName),
+        MenuItem::action("Copy Current Dir. Path", CopyDirectory),
+        MenuItem::Separator,
+        MenuItem::action("Copy All Filenames", CopyAllNames),
+        MenuItem::action("Copy All File Paths", CopyAllPaths),
+    ])
+}
+
+pub(super) fn special_menu() -> Menu {
+    Menu::new("Paste Special").items([
+        MenuItem::action("Paste HTML Content", PasteHtml),
+        MenuItem::action("Paste RTF Content", PasteRtf),
+        MenuItem::Separator,
+        MenuItem::action("Copy Binary Content", CopyBinary),
+        MenuItem::action("Cut Binary Content", CutBinary),
+        MenuItem::action("Paste Binary Content", PasteBinary),
+        MenuItem::action("Copy Hex as Binary", CopyHexBinary),
+    ])
+}
+
+pub(super) fn lock_menu(locked: bool) -> Menu {
+    Menu::new("Read-Only in NotepadRR").items([
+        MenuItem::action("Read-Only on Current Document", ToggleReadOnly).checked(locked),
+        MenuItem::action("Read-Only for All Documents", LockAllTabs),
+        MenuItem::action("Clear Read-Only for All Documents", UnlockAllTabs),
+    ])
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Paths {
+    Current,
+    Name,
+    Directory,
+    Names,
+    All,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Binary {
+    Copy,
+    Cut,
+    Hex,
+}
+
+#[repr(i32)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Format {
+    Html,
+    Rtf,
+    Binary,
+}
+
+#[repr(i32)]
+#[derive(Clone, Copy)]
+pub(super) enum Stamp {
+    Short,
+    Long,
+    Custom,
+}
+
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+
+fn path_list<'a>(
+    files: impl Iterator<Item = (usize, &'a str, Option<&'a Path>)>,
+    active: usize,
+    kind: Paths,
+) -> String {
+    files
+        .filter_map(|(i, title, path)| {
+            if i != active && !matches!(kind, Paths::All | Paths::Names) {
+                return None;
+            }
+            match kind {
+                Paths::Names | Paths::Name => Some(
+                    path.and_then(Path::file_name)
+                        .and_then(|v| v.to_str())
+                        .unwrap_or(title),
+                ),
+                Paths::Directory => path?.parent()?.to_str(),
+                Paths::Current | Paths::All => path?.to_str(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn volatile_match(
+    text: &str,
+    selected: Range<usize>,
+    backward: bool,
+) -> Result<Option<Range<usize>>, String> {
+    let needle = text.get(selected.clone()).ok_or("Selection changed")?;
+    let query = Query::new(needle, Mode::Literal, false, false)?;
+    Ok(query
+        .step(text, selected.clone(), backward, true, false, || false)?
+        .filter(|m| *m != selected))
+}
+
+// The editor cannot save embedded NUL or malformed UTF-8. Preserve every byte
+// in a reversible hex selection instead of inserting replacement characters.
+fn paste_value(data: Vec<u8>, format: Format) -> Result<(String, bool), &'static str> {
+    if data.is_empty() || data.len() > MAX_BYTES {
+        return Err("Clipboard format unavailable or larger than 16 MiB");
+    }
+    if !data.contains(&0) && std::str::from_utf8(&data).is_ok() {
+        return Ok((String::from_utf8(data).unwrap(), false));
+    }
+    if format != Format::Binary {
+        return Err("Clipboard source is not UTF-8 text. Nothing pasted.");
+    }
+    if data.len() > MAX_BYTES / 2 {
+        return Err("Hex output would exceed 16 MiB");
+    }
+    let mut result = String::with_capacity(data.len() * 2);
+    for b in data {
+        use std::fmt::Write;
+        write!(result, "{b:02X}").unwrap();
+    }
+    Ok((result, true))
+}
+
+fn decode_hex(s: &str) -> Result<Vec<u8>, &'static str> {
+    let mut out = Vec::new();
+    let mut high = None;
+    for c in s.chars().filter(|c| !c.is_ascii_whitespace()) {
+        let digit = c
+            .to_digit(16)
+            .ok_or("Select only hexadecimal pairs and whitespace")? as u8;
+        if let Some(h) = high.take() {
+            out.push(h * 16 + digit);
+        } else {
+            high = Some(digit);
+        }
+    }
+    if high.is_some() || out.is_empty() {
+        return Err("Select complete hexadecimal byte pairs");
+    }
+    Ok(out)
+}
+
+impl Pad {
+    pub(super) fn copy_paths(&mut self, kind: Paths, cx: &mut Context<Self>) {
+        let value = path_list(
+            self.tabs
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (i, t.title.as_str(), t.file.as_ref().map(Source::path))),
+            self.active,
+            kind,
+        );
+        if value.is_empty() {
+            self.status = "Save a document before copying its path".into();
+        } else {
+            panels::remember_clipboard(&value, cx);
+            cx.write_to_clipboard(ClipboardItem::new_string(value));
+            self.status = "Copied to clipboard".into();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn volatile_find(&mut self, backward: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let t = &self.tabs[self.active];
+        let state = t.editor.read(cx);
+        let selected = state.selected_range();
+        if selected.is_empty() || selected.len() > 8192 || state.selections().len() != 1 {
+            self.status = "Select one text range of 1–8192 bytes to find".into();
+            cx.notify();
+            return;
+        }
+        let editor = t.editor.clone();
+        let revision = t.revision;
+        let text = state.text().clone();
+        let original = selected.clone();
+        let job = cx
+            .background_spawn(async move { volatile_match(&text.to_string(), selected, backward) });
+        cx.spawn_in(w, async move |view, cx| {
+            let result = job.await;
+            let _ = view.update_in(cx, |pad, w, cx| {
+                let Some(t) = pad.tabs.get_mut(pad.active) else {
+                    return;
+                };
+                if t.editor != editor
+                    || t.revision != revision
+                    || editor.read(cx).selected_range() != original
+                    || editor.read(cx).selections().len() != 1
+                {
+                    return;
+                }
+                match result {
+                    Ok(Some(range)) => {
+                        if let Some(monitor) = t.monitor.as_mut() {
+                            monitor.navigated();
+                        }
+                        let wrapped = if backward {
+                            range.start > original.start
+                        } else {
+                            range.start < original.start
+                        };
+                        editor.update(cx, |state, cx| {
+                            state.set_selected_range_with_direction(range, backward, cx);
+                            state.focus(w, cx);
+                        });
+                        pad.status = if wrapped {
+                            "Selection found · wrapped"
+                        } else {
+                            "Selection found"
+                        }
+                        .into();
+                    }
+                    Ok(None) => pad.status = "No other match for this selection".into(),
+                    Err(err) => pad.status = err,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn can_insert_once(&self, cx: &App) -> bool {
+        self.utility_editable(cx) && {
+            let tab = &self.tabs[self.active];
+            let state = tab.editor.read(cx);
+            !tab.saving
+                && tab.monitor.is_none()
+                && !state.is_composing()
+                && state.selections().len() == 1
+        }
+    }
+
+    pub(super) fn stamp(&mut self, kind: Stamp, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_insert_once(cx) {
+            self.status = "Use one selection in an editable document".into();
+            cx.notify();
+            return;
+        }
+        let tab = &self.tabs[self.active];
+        let editor = tab.editor.clone();
+        let rev = tab.revision;
+        let range = editor.read(cx).selected_range();
+        let response = native::stamp(kind);
+        cx.spawn_in(w, async move |view, cx| {
+            let Ok(Some(value)) = response.recv().await else {
+                return;
+            };
+            let _ = view.update_in(cx, |pad, w, cx| {
+                if value.is_empty() {
+                    pad.status = "Invalid date and time format".into();
+                } else if !pad.can_insert_once(cx)
+                    || pad.tabs[pad.active].editor != editor
+                    || pad.tabs[pad.active].revision != rev
+                    || editor.read(cx).selected_range() != range
+                {
+                    pad.status = "Document or selection changed. Insert the date again.".into();
+                } else {
+                    pad.insert_utility_text(value, w, cx);
+                    pad.status = "Date and time inserted".into();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn paste_format(&mut self, format: Format, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_insert_once(cx) {
+            self.status = "Use one selection in an editable document".into();
+        } else {
+            match paste_value(native::read(format), format) {
+                Err(msg) => self.status = msg.into(),
+                Ok((text, hex)) => {
+                    self.insert_utility_text(text, w, cx);
+                    self.status=if hex {"Pasted binary as hex · select it and use Copy Hex as Binary to restore bytes"} else {"Pasted clipboard source"}.into();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn binary_copy(&mut self, op: Binary, w: &mut Window, cx: &mut Context<Self>) {
+        let state = self.tabs[self.active].editor.read(cx);
+        let range = state.selected_range();
+        if range.is_empty()
+            || range.len() > MAX_BYTES
+            || !state.is_copyable()
+            || state.selections().len() != 1
+            || (op == Binary::Cut && !self.can_insert_once(cx))
+        {
+            self.status =
+                "Select one range up to 16 MiB. Cutting requires an editable document.".into();
+            cx.notify();
+            return;
+        }
+        let content = state.text().slice(range).to_string();
+        let bytes = if op == Binary::Hex {
+            decode_hex(&content)
+        } else {
+            Ok(content.into_bytes())
+        };
+        match bytes {
+            Err(msg) => self.status = msg.into(),
+            Ok(data) if native::copy(&data) => {
+                if op == Binary::Cut {
+                    self.insert_utility_text("", w, cx);
+                }
+                self.status = format!("Copied {} bytes", data.len());
+            }
+            Ok(_) => self.status = "Clipboard write failed. Text left unchanged.".into(),
+        }
+        cx.notify();
+    }
+}
+
+mod native {
+    use super::{Format, Stamp};
+    use std::ffi::{CStr, c_char, c_void};
+    unsafe extern "C" {
+        fn nrr_copy_binary(bytes: *const u8, count: usize) -> i32;
+        fn nrr_paste_source(
+            kind: i32,
+            context: *mut c_void,
+            reply: extern "C" fn(*mut c_void, *const u8, usize),
+        );
+        fn nrr_insert_date(
+            kind: i32,
+            context: *mut c_void,
+            reply: extern "C" fn(*mut c_void, *const c_char),
+        );
+    }
+
+    pub(super) fn copy(bytes: &[u8]) -> bool {
+        // AppKit copies bytes before returning.
+        unsafe { nrr_copy_binary(bytes.as_ptr(), bytes.len()) != 0 }
+    }
+
+    pub(super) fn read(format: Format) -> Vec<u8> {
+        extern "C" fn reply(context: *mut c_void, data: *const u8, len: usize) {
+            if !data.is_null() && len <= super::MAX_BYTES {
+                // Both the vector and the pasteboard data live through this synchronous callback.
+                unsafe {
+                    (*context.cast::<Vec<u8>>())
+                        .extend_from_slice(std::slice::from_raw_parts(data, len));
+                }
+            }
+        }
+        let mut out = Vec::<u8>::new();
+        // nrr_paste_source neither retains the pointer nor calls back asynchronously.
+        unsafe {
+            nrr_paste_source(format as i32, (&mut out as *mut Vec<u8>).cast(), reply);
+        }
+        out
+    }
+
+    pub(super) fn stamp(kind: Stamp) -> async_channel::Receiver<Option<String>> {
+        type Sender = async_channel::Sender<Option<String>>;
+        extern "C" fn reply(context: *mut c_void, text: *const c_char) {
+            // The sheet returns the boxed sender exactly once, including cancellation.
+            let sender = unsafe { Box::from_raw(context.cast::<Sender>()) };
+            let value = (!text.is_null()).then(|| {
+                unsafe { CStr::from_ptr(text) }
+                    .to_string_lossy()
+                    .into_owned()
+            });
+            let _ = sender.try_send(value);
+        }
+        let (sender, receiver) = async_channel::bounded::<Option<String>>(1);
+        // Ownership moves to the reply callback on the main thread.
+        unsafe {
+            nrr_insert_date(kind as i32, Box::into_raw(Box::new(sender)).cast(), reply);
+        }
+        receiver
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Format, Path, Paths, decode_hex, paste_value, path_list, volatile_match};
+
+    #[test]
+    fn path_commands_preserve_tab_order_spaces_and_equal_basenames() {
+        let files = [
+            (0, "a", Some(Path::new("/first dir/å.md"))),
+            (1, "Untitled 3", None),
+            (2, "b", Some(Path::new("/second/å.md"))),
+        ];
+        let paths = |i, kind| path_list(files.into_iter(), i, kind);
+        assert_eq!(paths(0, Paths::Directory), "/first dir");
+        assert_eq!(paths(2, Paths::Current), "/second/å.md");
+        assert_eq!(paths(1, Paths::Names), "å.md\nUntitled 3\nå.md");
+        assert_eq!(paths(1, Paths::All), "/first dir/å.md\n/second/å.md");
+        assert_eq!(paths(1, Paths::Name), "Untitled 3");
+        assert_eq!(paths(1, Paths::Directory), "");
+        assert_eq!(paths(1, Paths::Current), "");
+    }
+
+    #[test]
+    fn volatile_search_wraps_both_directions_with_literal_case_insensitive_selection() {
+        let text = "a.* 🦀 A.*a.*";
+        let step = |r, back| volatile_match(text, r, back).unwrap().unwrap();
+        assert_eq!(step(0..3, false), 9..12);
+        assert_eq!(step(0..3, true), 12..15);
+        assert_eq!(step(12..15, false), 0..3);
+        assert_eq!(step(12..15, true), 9..12);
+        assert_eq!(volatile_match("å\nÅ", 0..2, false).unwrap(), Some(3..5));
+        assert_eq!(volatile_match("abc", 0..3, true).unwrap(), None);
+        assert!(volatile_match("abc", 1..1, false).is_err());
+    }
+
+    #[test]
+    fn markup_is_inserted_as_source_and_never_rendered() {
+        for (f, s) in [
+            (Format::Html, "<b>İzmir</b>"),
+            (Format::Rtf, r"{\rtf1 test}"),
+        ] {
+            assert_eq!(
+                paste_value(s.as_bytes().to_vec(), f).unwrap(),
+                (s.into(), false)
+            );
+            assert!(paste_value(vec![], f).is_err());
+            assert!(paste_value(vec![255], f).is_err());
+            assert!(paste_value(vec![0], f).is_err());
+        }
+    }
+
+    #[test]
+    fn binary_round_trip_is_exact_even_for_nul_and_invalid_utf8() {
+        let bytes = (0..=255).collect::<Vec<u8>>();
+        let (hex, is_hex) = paste_value(bytes.clone(), Format::Binary).unwrap();
+        assert!(is_hex);
+        assert_eq!(decode_hex(&hex).unwrap(), bytes);
+        assert_eq!(decode_hex("00 fe\nFf").unwrap(), [0, 254, 255]);
+        for bad in ["", " ", "F", "0!", "aa 0", "😅"] {
+            assert!(decode_hex(bad).is_err());
+        }
+        assert_eq!(
+            paste_value("☃".as_bytes().to_vec(), Format::Binary).unwrap(),
+            ("☃".into(), false)
+        );
+    }
+}

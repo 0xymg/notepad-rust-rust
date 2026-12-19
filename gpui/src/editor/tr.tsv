@@ -551,3 +551,25 @@ Retry	Yeniden Dene
 Dismiss	Kapat
 Couldn’t check for updates. Try again later.	Güncellemeler denetlenemedi. Daha sonra tekrar deneyin.
 Checking for updates…	Güncellemeler denetleniyor…
+Copy to Clipboard	Panoya Kopyala
+Paste Special	Özel Yapıştır
+Read-Only in NotepadRR	NotepadRR’de Salt Okunur
+Date Time (short)	Tarih ve Saat (kısa)
+Date Time (long)	Tarih ve Saat (uzun)
+Date Time (customized)	Tarih ve Saat (özel)
+Copy Current Full File Path	Geçerli Dosyanın Tam Yolunu Kopyala
+Copy Current Filename	Geçerli Dosya Adını Kopyala
+Copy Current Dir. Path	Geçerli Klasör Yolunu Kopyala
+Copy All Filenames	Tüm Dosya Adlarını Kopyala
+Copy All File Paths	Tüm Dosya Yollarını Kopyala
+Paste HTML Content	HTML İçeriğini Yapıştır
+Paste RTF Content	RTF İçeriğini Yapıştır
+Copy Binary Content	İkili İçeriği Kopyala
+Cut Binary Content	İkili İçeriği Kes
+Paste Binary Content	İkili İçeriği Yapıştır
+Copy Hex as Binary	Onaltılık Metni İkili Olarak Kopyala
+Read-Only on Current Document	Geçerli Belgeyi Salt Okunur Yap
+Read-Only for All Documents	Tüm Belgeleri Salt Okunur Yap
+Clear Read-Only for All Documents	Tüm Belgelerin Salt Okunur Kilidini Kaldır
+Find (Volatile) Next	Sonrakini Bul (Geçici)
+Find (Volatile) Previous	Öncekini Bul (Geçici)

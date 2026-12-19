@@ -19,6 +19,26 @@ static PDFDocument *check(NSString *input) {
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        NSDate *now = NSDate.date;
+        assert(stampString(now, 0, nil).length && stampString(now, 1, nil).length);
+        assert(stampString(now, 2, @"yyyy-MM-dd HH:mm:ss").length == 19);
+        assert(!stampString(now, 2, @"") && !stampString(now, 2, @"a\nb"));
+        const uint8_t raw[] = {0, 1, 0xff, 0x7f, 0};
+        NSData *bin = [NSData dataWithBytes:raw length:sizeof(raw)];
+        NSPasteboardItem *item = binaryItem(bin);
+        if (item) {
+            assert([sourceData(item, 2) isEqual:bin]);
+            assert(!sourceData(item, 0) && !sourceData(item, 1));
+            NSData *html = [@"<b>İzmir</b>" dataUsingEncoding:NSUTF8StringEncoding];
+            NSData *rtf = [@"{\\rtf1 hello}" dataUsingEncoding:NSUTF8StringEncoding];
+            assert([item setData:html forType:NSPasteboardTypeHTML]);
+            assert([item setData:rtf forType:NSPasteboardTypeRTF]);
+            assert([sourceData(item, 0) isEqual:html] && [sourceData(item, 1) isEqual:rtf]);
+            assert([sourceData(item, 2) isEqual:bin]);
+            NSLog(@"HTML, RTF and binary representations passed");
+        } else {
+            NSLog(@"Pasteboard items unavailable");
+        }
         NSAlert *prompt = renamePrompt("İzmir.md");
         assert([[(NSTextField *)prompt.accessoryView stringValue] isEqual:@"İzmir.md"]);
         assert(prompt.buttons.count == 2);

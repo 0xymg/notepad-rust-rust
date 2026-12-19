@@ -216,7 +216,7 @@ impl Pad {
         cx.notify();
     }
 
-    fn utility_editable(&self, cx: &App) -> bool {
+    pub(super) fn utility_editable(&self, cx: &App) -> bool {
         !self.panes.comparing()
             && self.tabs.get(self.active).is_some_and(|tab| {
                 !tab.read_only
@@ -226,7 +226,7 @@ impl Pad {
             })
     }
 
-    fn insert_utility_text(
+    pub(super) fn insert_utility_text(
         &mut self,
         text: impl Into<SharedString>,
         w: &mut Window,

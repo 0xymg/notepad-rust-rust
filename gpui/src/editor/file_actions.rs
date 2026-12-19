@@ -42,6 +42,19 @@ impl SaveMode {
 }
 
 impl Tab {
+    fn can_change_lock(&self) -> bool {
+        !self.saving
+            && !self.reading
+            && self.monitor.is_none()
+            && self.file.as_ref().and_then(Source::page).is_none()
+    }
+
+    fn set_lock(&mut self, locked: bool, cx: &mut App) {
+        self.read_only = locked;
+        self.editor
+            .update(cx, |state, cx| state.set_readonly(locked, cx));
+    }
+
     pub(super) fn output_folder(&self) -> PathBuf {
         self.file
             .as_ref()
@@ -349,20 +362,34 @@ impl Pad {
         cx.notify();
     }
 
+    pub(super) fn all_read_only(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.stop_recording();
+        let (mut changed, mut skipped) = (0, 0);
+        for tab in &mut self.tabs {
+            if !tab.can_change_lock() {
+                skipped += 1;
+            } else if tab.read_only != locked {
+                tab.set_lock(locked, cx);
+                changed += 1;
+            }
+        }
+        if changed != 0 {
+            self.schedule(cx);
+            self.frame.dirty = true;
+        }
+        let verb = if locked { "Locked" } else { "Unlocked" };
+        self.status = format!("{verb} {changed} · skipped {skipped} busy, monitored or paged tabs");
+        cx.notify();
+    }
+
     pub(super) fn toggle_read_only(&mut self, cx: &mut Context<Self>) {
         let t = &self.tabs[self.active];
-        if t.saving
-            || t.reading
-            || t.monitor.is_some()
-            || t.file.as_ref().and_then(Source::page).is_some()
-        {
+        if !t.can_change_lock() {
             self.status = "Use an editable tab after file operations finish".into();
         } else {
             self.stop_recording();
             let t = &mut self.tabs[self.active];
-            t.read_only = !t.read_only;
-            t.editor
-                .update(cx, |state, cx| state.set_readonly(t.read_only, cx));
+            t.set_lock(!t.read_only, cx);
             self.status = if t.read_only {
                 "Read only · editing locked"
             } else {

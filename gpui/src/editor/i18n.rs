@@ -139,6 +139,11 @@ mod tests {
             "Dil",
             "Düzeyi Katla",
             "Pano Geçmişi",
+            "Tüm Dosya Yollarını Kopyala",
+            "Sonrakini Bul (Geçici)",
+            "Tüm Belgeleri Salt Okunur Yap",
+            "HTML İçeriğini Yapıştır",
+            "Tarih ve Saat (özel)",
             "Notepad++ Oturumu Dışa Aktar…",
         ] {
             assert!(names.iter().any(|name| name == label), "{label}");
