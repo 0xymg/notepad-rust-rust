@@ -38,7 +38,7 @@ Check each item with sample files, expected output and undo or cancellation wher
 | Medium | [Sessions](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Parameters.cpp#L3514-L3655) | Import and export Notepad++ session XML including folds and view state. Keep native sessions and project XML working independently. |
 | Medium | [Views and panels](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/NppCommands.cpp) | Check clipboard history, character panel, tab colors, synchronized scrolling and zoom, folding levels and distraction-free view. Compare panels at default and minimum widths in both themes. |
 | Medium | [Localization](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/installer/nativeLang) | Extract UI strings, add Turkish and validate menu layout, keyboard focus and truncation with translated labels. |
-| Platform | [Tools, Run and Plugins](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L1281-L1330) | Add checksum tools and user-defined external commands. Specify a macOS extension API and manager. Track Windows DLL compatibility separately. |
+| Platform | [Tools and Run](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L1281-L1323) | Add checksum tools and user-defined external commands. |
 
 ## Release verification
 
