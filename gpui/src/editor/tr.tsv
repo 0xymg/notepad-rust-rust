@@ -544,3 +544,9 @@ Unknown command variable.	Bilinmeyen komut değişkeni.
 Save the document first.	Önce belgeyi kaydedin.
 Invalid file path.	Geçersiz dosya yolu.
 Command changed in another window. Reopen it.	Komut başka bir pencerede değişti. Yeniden açın.
+Releases	Sürümler
+View Release	Sürümü Gör
+Retry	Yeniden Dene
+Dismiss	Kapat
+Couldn’t check for updates. Try again later.	Güncellemeler denetlenemedi. Daha sonra tekrar deneyin.
+Checking for updates…	Güncellemeler denetleniyor…

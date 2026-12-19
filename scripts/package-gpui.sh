@@ -6,7 +6,12 @@ name=$(cat PRODUCT_NAME)
 id="me.ymg.notepadrr"
 short_name=nrr
 version=$(awk -F '"' '/^version = "/ {print $2; exit}' gpui/Cargo.toml)
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+# Keep the release tag separate from Apple's numeric marketing version.
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
+    echo "Expected X.Y.Z or X.Y.Z-rc.N in gpui/Cargo.toml, got $version" >&2
+    exit 1
+fi
+marketing_version=${version%%-*}
 if [[ "${1:-}" == "--diagnostics" ]]; then
     directory=$(mktemp -d "$PWD/target/test-gpui-XXXXXX")
     id="$id.check.$(basename "$directory")"
@@ -32,8 +37,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>42</string>
-<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>43</string>
+<key>CFBundleShortVersionString</key><string>$marketing_version</string>
+<key>NRRReleaseVersion</key><string>$version</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
@@ -142,6 +148,19 @@ path.write_bytes(plistlib.dumps(info))
 PYPLIST
     scripts/package-finder.sh "$app"
     scripts/package-quicklook.sh "$app"
+    # Fail before signing if a stale executable or extension made it into the bundle.
+    reported=$("$app/Contents/MacOS/$name" --cli --version)
+    if [[ "$reported" != "$name $version" ]]; then
+        echo "Expected $name $version but the CLI reported $reported" >&2
+        exit 1
+    fi
+    build=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
+    for plugin in NotepadRR NotepadRRPreview; do
+        info="$app/Contents/PlugIns/$plugin.appex/Contents/Info.plist"
+        [[ "$(plutil -extract CFBundleVersion raw "$info")" == "$build" ]]
+        [[ "$(plutil -extract CFBundleShortVersionString raw "$info")" == "$marketing_version" ]]
+        [[ "$(plutil -extract NRRReleaseVersion raw "$info")" == "$version" ]]
+    done
 fi
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - --options runtime "$app"

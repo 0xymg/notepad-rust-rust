@@ -14,6 +14,31 @@ pub(super) enum ResultKind {
     Failed,
 }
 
+fn is_candidate(version: &Version) -> bool {
+    version.pre.as_str().strip_prefix("rc.").is_some_and(|n| {
+        !n.starts_with('0') && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+fn eligible<'a>(item: &'a Value, local: &Version) -> Option<(Version, &'a str)> {
+    if item["draft"] != false {
+        return None;
+    }
+    let tag = item["tag_name"].as_str()?;
+    let version = Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()?;
+    // Only RC builds follow prereleases, and only for their own release line.
+    let allowed = if version.pre.is_empty() {
+        item["prerelease"] == false
+    } else {
+        item["prerelease"] == true
+            && is_candidate(local)
+            && is_candidate(&version)
+            && (version.major, version.minor, version.patch)
+                == (local.major, local.minor, local.patch)
+    };
+    allowed.then_some((version, tag))
+}
+
 fn interpret(status: isize, body: &[u8], installed: &str) -> ResultKind {
     if status == 404 {
         return ResultKind::Unpublished;
@@ -21,25 +46,31 @@ fn interpret(status: isize, body: &[u8], installed: &str) -> ResultKind {
     if status != 200 {
         return ResultKind::Failed;
     }
-    let Ok(data) = serde_json::from_slice::<Value>(body) else {
+    let (Ok(data), Ok(local)) = (
+        serde_json::from_slice::<Value>(body),
+        Version::parse(installed),
+    ) else {
         return ResultKind::Failed;
     };
-    let Some(tag) = data["tag_name"].as_str() else {
-        return ResultKind::Failed;
-    };
-    let Ok(version) = Version::parse(tag.strip_prefix('v').unwrap_or(tag)) else {
-        return ResultKind::Failed;
-    };
-    let Ok(local) = Version::parse(installed) else {
-        return ResultKind::Failed;
-    };
-    if data["draft"] != false || data["prerelease"] != false || !version.pre.is_empty() {
-        return ResultKind::Failed;
-    }
-    if version.cmp_precedence(&local).is_gt() {
-        ResultKind::Available(tag.to_owned())
+    let best = if is_candidate(&local) {
+        let Some(list) = data.as_array() else {
+            return ResultKind::Failed;
+        };
+        if list.is_empty() {
+            return ResultKind::Unpublished;
+        }
+        list.iter()
+            .filter_map(|release| eligible(release, &local))
+            .max_by(|a, b| a.0.cmp_precedence(&b.0))
     } else {
-        ResultKind::Current
+        eligible(&data, &local)
+    };
+    match best {
+        Some((version, tag)) if version.cmp_precedence(&local).is_gt() => {
+            ResultKind::Available(tag.to_owned())
+        }
+        Some(_) => ResultKind::Current,
+        None => ResultKind::Failed,
     }
 }
 
@@ -50,6 +81,7 @@ async fn latest() -> ResultKind {
     unsafe extern "C" {
         fn nrr_latest_release(
             context: *mut c_void,
+            release_candidate: bool,
             complete: extern "C" fn(*mut c_void, isize, *const u8, usize),
         );
     }
@@ -66,7 +98,8 @@ async fn latest() -> ResultKind {
     }
     let (sender, receiver) = async_channel::bounded::<ResultKind>(1);
     // SAFETY: complete takes ownership of this sender, even if the view closes.
-    unsafe { nrr_latest_release(Box::into_raw(Box::new(sender)).cast(), complete) };
+    let candidate = Version::parse(CURRENT).is_ok_and(|v| is_candidate(&v));
+    unsafe { nrr_latest_release(Box::into_raw(Box::new(sender)).cast(), candidate, complete) };
     receiver.recv().await.unwrap_or(ResultKind::Failed)
 }
 
@@ -136,33 +169,45 @@ impl Pad {
             bg,
             ..
         } = colors;
+        let turkish = self.settings.prefs.turkish;
+        let tr = i18n::labels(turkish);
         let message = match &self.updates {
             State::Idle | State::Checking { manual: false } => return None,
-            State::Checking { manual: true } => format!("Checking for updates…   ·   {CURRENT}"),
+            State::Checking { manual: true } => {
+                format!("{}   ·   {CURRENT}", tr("Checking for updates…"))
+            }
+            State::Notice(ResultKind::Available(tag)) if turkish => format!(
+                "NotepadRR {} çıktı. Yüklü sürüm {CURRENT}.",
+                tag.trim_start_matches('v')
+            ),
             State::Notice(ResultKind::Available(tag)) => format!(
                 "NotepadRR {} is available. You have {CURRENT}.",
                 tag.trim_start_matches('v')
             ),
+            State::Notice(ResultKind::Current) if turkish => format!("NotepadRR {CURRENT} güncel."),
+            State::Notice(ResultKind::Unpublished) if turkish => {
+                format!("GitHub’da yayımlanmış sürüm bulunamadı. Yüklü sürüm {CURRENT}.")
+            }
             State::Notice(ResultKind::Current) => format!("NotepadRR {CURRENT} is up to date."),
             State::Notice(ResultKind::Unpublished) => {
                 format!("No public release found on GitHub. You have {CURRENT}.")
             }
             State::Notice(ResultKind::Failed) => {
-                "Couldn’t check for updates. Try again later.".to_owned()
+                tr("Couldn’t check for updates. Try again later.").to_owned()
             }
         };
         let button = |label: &'static str| {
             div()
                 .id(label)
                 .role(Role::Button)
-                .aria_label(label)
+                .aria_label(tr(label))
                 .flex_shrink_0()
                 .cursor_pointer()
                 .px_2()
                 .py_1()
                 .rounded_md()
                 .hover(move |s| s.bg(rgb(line)))
-                .child(label)
+                .child(tr(label))
         };
         let mut bar = div()
             .flex()
@@ -207,6 +252,12 @@ impl Pad {
             }
             _ => {}
         }
+        if matches!(
+            self.updates,
+            State::Notice(ResultKind::Unpublished | ResultKind::Failed)
+        ) {
+            bar = bar.child(button("Releases").on_click(|_, _, cx| cx.open_url(RELEASES)));
+        }
         if matches!(self.updates, State::Notice(_)) {
             bar = bar.child(button("Dismiss").on_click(cx.listener(|p, _, _, cx| {
                 p.updates = State::Idle;
@@ -224,7 +275,12 @@ mod tests {
 
     fn release(tag: &str, installed: &str) -> ResultKind {
         let json = serde_json::json!({"tag_name": tag, "prerelease": false, "draft": false, "html_url": "https://example.com"});
-        interpret(200, json.to_string().as_bytes(), installed)
+        let data = if super::is_candidate(&semver::Version::parse(installed).unwrap()) {
+            serde_json::json!([json])
+        } else {
+            json
+        };
+        interpret(200, data.to_string().as_bytes(), installed)
     }
 
     #[test]
@@ -234,6 +290,32 @@ mod tests {
         assert_eq!(release("v0.9.9", "0.9.11"), Current);
         assert_eq!(release("0.9.11+31", "0.9.11"), Current);
         assert_eq!(release("1.0.0", "1.0.0-rc.1"), Available("1.0.0".into()));
+    }
+
+    #[test]
+    fn candidates_follow_their_own_series_and_stable_releases() {
+        let check = |rows: &[(&str, bool, bool)]| {
+            let list=rows.iter().map(|(tag,pre,draft)|serde_json::json!({"tag_name":tag,"prerelease":pre,"draft":draft})).collect::<Vec<_>>();
+            interpret(200, &serde_json::to_vec(&list).unwrap(), "1.0.0-rc.2")
+        };
+        let mut rows = vec![
+            ("v1.0.0-rc.10", true, false),
+            ("1.0.0-rc.3", true, false),
+            ("v1.0.0-rc.11", true, true),
+            ("v1.0.0-rc.12", false, false),
+            ("1.0.0-rc.13.beta", true, false),
+            ("1.1.0-rc.1", true, false),
+            ("9.0.0/path", false, false),
+            ("v0.9.23", false, false),
+        ];
+        assert_eq!(check(&rows), Available("v1.0.0-rc.10".into()));
+        rows.push(("v1.0.0", false, false));
+        assert_eq!(check(&rows), Available("v1.0.0".into()));
+        assert_eq!(check(&[("1.0.0-rc.2", true, false)]), Current);
+        assert_eq!(check(&[]), Unpublished);
+        assert_eq!(interpret(200, b"[]", "0.9.23"), Failed);
+        assert_eq!(interpret(200, b"{}", "1.0.0-rc.1"), Failed);
+        assert_eq!(release("v1.0.0-rc.2", "0.9.23"), Failed);
     }
 
     #[test]

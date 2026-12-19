@@ -33,6 +33,10 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## Release preparation in 0.9.23
+
+The [compatibility checklist](docs/parity.md#second-review-before-100-rc1) lists remaining differences from Notepad++, including language modes and editing commands. Regular builds check for stable updates. Release candidates can also find later candidates for the same version. The [release guide](docs/guide.md#notarizing-a-release) covers packaging and distribution.
+
 ## Checksums and external commands in 0.9.22
 
 Use **Tools → SHA-256 → Generate from files…** to check downloaded files, or copy a checksum directly from selected text. MD5, SHA-1 and SHA-512 are available in the same menu.

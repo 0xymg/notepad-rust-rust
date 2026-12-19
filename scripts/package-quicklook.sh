@@ -15,7 +15,7 @@ types = [uti for entry in app["CFBundleDocumentTypes"] for uti in entry["LSItemC
 # Leave image and potentially binary property-list previews to the system.
 types = [uti for uti in types if uti not in ("public.svg-image", "com.apple.property-list")]
 types.append("public.utf16-external-plain-text")
-info = {key: app[key] for key in ("CFBundleVersion", "CFBundleShortVersionString", "LSMinimumSystemVersion")}
+info = {key: app[key] for key in ("CFBundleVersion", "CFBundleShortVersionString", "NRRReleaseVersion", "LSMinimumSystemVersion")}
 info.update({
     "CFBundleName": "NotepadRRPreview",
     "CFBundleDisplayName": app["CFBundleDisplayName"] + " Quick Look",

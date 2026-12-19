@@ -15,7 +15,7 @@ fi
 scripts/package-gpui.sh
 name=$(cat PRODUCT_NAME)
 app="dist/gpui/$name.app"
-version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+version=$(plutil -extract NRRReleaseVersion raw "$app/Contents/Info.plist")
 build=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
 arch=$(lipo -archs "$app/Contents/MacOS/$name")
 [[ "$arch" == arm64 ]] || { echo "Expected an Apple Silicon build." >&2; exit 1; }

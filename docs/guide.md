@@ -89,11 +89,11 @@ Printing and PDF export use the full editable buffer at the moment you invoke th
 
 ## Updates
 
-After the first frame of each launch, NotepadRR checks the latest public release on GitHub over HTTPS. The request contains no document text, file paths or account credentials. Editing and session recovery continue while the request runs. Automatic checks stay quiet unless a newer stable release is available.
+After the first frame of each launch, NotepadRR checks the latest public release on GitHub over HTTPS. The request contains no document text, file paths or account credentials. Editing and session recovery continue while the request runs. Automatic checks stay quiet unless a newer eligible version is available. Regular builds follow stable releases. An RC build checks the 30 most recent releases for a newer stable version or a later candidate with the same major, minor and patch numbers. For example, 1.0.0-rc.1 can offer 1.0.0-rc.2 and 1.0.0. It ignores 1.1.0-rc.1.
 
 Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings → Check for Updates…** inside the window to see the result. If a check is already running, the command shows its progress. Choose **Retry** after a connection error, **View Release** to open the matching GitHub page, or **Dismiss** to close the banner. Download and installation are manual.
 
-For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.12` and attach the corresponding DMG. The checker accepts tags with or without a leading `v` and ignores drafts and prereleases. Pushing a commit or a tag alone does not trigger a notification.
+For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.12` and attach the corresponding DMG. The checker accepts tags with or without a leading `v` and ignores drafts. Mark a candidate such as `v1.0.0-rc.1` as a prerelease on GitHub. Publish a stable version with a matching numeric tag and the prerelease flag off. The Releases button provides a manual link if the check fails or no release exists. Pushing a commit or a tag alone does not trigger a notification.
 
 ## Finder integration
 
@@ -146,6 +146,8 @@ The extension supports plain text, logs, Markdown, CSV, TSV, JSON, XML, YAML, TO
 After building the app, run `scripts/test-quicklook.sh` to check the provider and measure warm file reads and decoding. The timings exclude launching the extension and rendering the Finder window.
 
 ## Notarizing a release
+
+Set the full version in `gpui/Cargo.toml`, refresh its package entry in `gpui/Cargo.lock` and increase the build number in `scripts/package-gpui.sh` for every distributed build. The package script accepts `X.Y.Z` and `X.Y.Z-rc.N`. The app and both extensions use the numeric portion for [CFBundleShortVersionString](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring). The custom `NRRReleaseVersion` key, CLI, update check and DMG filename retain the complete version. Run `scripts/package-gpui.sh` and `scripts/test-cli.sh` before signing. Confirm the full version with `nrr --version` after installing the intended build.
 
 Use a Mac with one valid **Developer ID Application** identity and its private key for your team. Run `security find-identity -v -p codesigning` to check availability. A local build does not require these credentials.
 

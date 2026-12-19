@@ -2,10 +2,12 @@
 
 // Called once per check. The completion owns the Rust context until it calls
 // back, including timeout, transport failure and HTTP error paths.
-void nrr_latest_release(void *context,
+void nrr_latest_release(void *context, bool releaseCandidate,
                         void (*complete)(void *, NSInteger, const unsigned char *, size_t)) {
     @autoreleasepool {
-        NSURL *url = [NSURL URLWithString:@"https://api.github.com/repos/0xymg/notepadrr/releases/latest"];
+        NSURL *url = [NSURL URLWithString:releaseCandidate
+            ? @"https://api.github.com/repos/0xymg/notepadrr/releases?per_page=30"
+            : @"https://api.github.com/repos/0xymg/notepadrr/releases/latest"];
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
             cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10];
         [request setValue:@"NotepadRR" forHTTPHeaderField:@"User-Agent"];

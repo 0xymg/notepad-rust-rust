@@ -3,7 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 app="dist/gpui/$(cat PRODUCT_NAME).app"
 exe="$app/Contents/MacOS/$(cat PRODUCT_NAME)"
-version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+version=$(plutil -extract NRRReleaseVersion raw "$app/Contents/Info.plist")
+test "$version" = "$(awk -F '"' '/^version = "/ {print $2; exit}' gpui/Cargo.toml)"
+test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${version%%-*}"
 stage=$(mktemp -d "$PWD/target/cli-test-XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 export HOME="$stage"

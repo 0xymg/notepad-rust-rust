@@ -26,7 +26,7 @@ fi
 scripts/package-dmg.sh --developer-id "$identities" "$team"
 name=$(cat PRODUCT_NAME)
 info="dist/gpui/$name.app/Contents/Info.plist"
-version=$(plutil -extract CFBundleShortVersionString raw "$info")
+version=$(plutil -extract NRRReleaseVersion raw "$info")
 build=$(plutil -extract CFBundleVersion raw "$info")
 base="$name-$version-$build-arm64"
 signed="dist/$base-signed.dmg"

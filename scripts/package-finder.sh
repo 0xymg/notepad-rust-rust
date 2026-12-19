@@ -7,6 +7,7 @@ id=$(plutil -extract CFBundleIdentifier raw "$info")
 name=$(plutil -extract CFBundleDisplayName raw "$info")
 build=$(plutil -extract CFBundleVersion raw "$info")
 version=$(plutil -extract CFBundleShortVersionString raw "$info")
+release=$(plutil -extract NRRReleaseVersion raw "$info")
 mkdir -p "$plugin/Contents/MacOS" "$plugin/Contents/Resources"
 sips -z 32 32 assets/AppIcon.png --out "$plugin/Contents/Resources/MenuIcon.png" >/dev/null
 xcrun clang -Os -Wall -Werror -fobjc-arc -fblocks -fapplication-extension \
@@ -24,6 +25,7 @@ cat > "$plugin/Contents/Info.plist" <<PLIST
 <key>CFBundlePackageType</key><string>XPC!</string>
 <key>CFBundleVersion</key><string>$build</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
+<key>NRRReleaseVersion</key><string>$release</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSExtension</key><dict>
