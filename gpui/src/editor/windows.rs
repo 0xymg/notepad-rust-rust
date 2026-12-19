@@ -415,7 +415,7 @@ impl Pad {
         };
         let card = div()
             .w_full()
-            .max_w(px(796.))
+            .max_w(px(938.))
             .h_full()
             .max_h(px(465.))
             .min_h_0()
@@ -447,62 +447,74 @@ impl Pad {
             )
             .child(
                 div()
-                    .id("window-table")
                     .flex()
-                    .flex_col()
-                    .track_scroll(&manager.scroll)
                     .flex_1()
                     .min_h_0()
-                    .overflow_scroll()
-                    .border_1()
-                    .border_color(rgb(line))
-                    .rounded_md()
-                    .child(header)
-                    .children(rows),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .items_center()
+                    .gap_3()
                     .child(
-                        button("Activate")
-                            .when(single.is_none(), |s| s.opacity(0.45))
-                            .when_some(single, |s, id| {
-                                s.on_click(cx.listener(move |p, _, w, cx| p.activate(id, w, cx)))
-                            }),
+                        div()
+                            .id("window-table")
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .track_scroll(&manager.scroll)
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_scroll()
+                            .border_1()
+                            .border_color(rgb(line))
+                            .rounded_md()
+                            .child(header)
+                            .children(rows),
                     )
                     .child(
-                        button("Save")
-                            .when(count == 0, |s| s.opacity(0.45))
-                            .when(count > 0, |s| {
-                                s.on_click(
-                                    cx.listener(|p, _, w, cx| p.process_selected(false, w, cx)),
-                                )
-                            }),
-                    )
-                    .child(
-                        button(if count > 1 { "Close Tabs" } else { "Close Tab" })
-                            .when(count == 0, |s| s.opacity(0.45))
-                            .when(count > 0, |s| {
-                                s.on_click(
-                                    cx.listener(|p, _, w, cx| p.process_selected(true, w, cx)),
-                                )
-                            }),
-                    )
-                    .child(
-                        button("Sort Tabs")
-                            .when(sort.is_none(), |s| s.opacity(0.45))
-                            .on_click(cx.listener(move |p, _, _, cx| {
-                                if let Some(sort) = sort {
-                                    p.sort_tabs(sort, cx);
-                                }
-                            })),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        button("Cancel").on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w(px(137.))
+                            .flex_shrink_0()
+                            .gap_2()
+                            .text_center()
+                            .child(
+                                button("Activate")
+                                    .when(single.is_none(), |s| s.opacity(0.45))
+                                    .when_some(single, |s, id| {
+                                        s.on_click(
+                                            cx.listener(move |p, _, w, cx| p.activate(id, w, cx)),
+                                        )
+                                    }),
+                            )
+                            .child(button("Save").when(count == 0, |s| s.opacity(0.45)).when(
+                                count > 0,
+                                |s| {
+                                    s.on_click(
+                                        cx.listener(|p, _, w, cx| p.process_selected(false, w, cx)),
+                                    )
+                                },
+                            ))
+                            .child(
+                                button(if count > 1 { "Close Tabs" } else { "Close Tab" })
+                                    .when(count == 0, |s| s.opacity(0.45))
+                                    .when(count > 0, |s| {
+                                        s.on_click(cx.listener(|p, _, w, cx| {
+                                            p.process_selected(true, w, cx)
+                                        }))
+                                    }),
+                            )
+                            .child(
+                                button("Sort Tabs")
+                                    .when(sort.is_none(), |s| s.opacity(0.45))
+                                    .on_click(cx.listener(move |p, _, _, cx| {
+                                        if let Some(sort) = sort {
+                                            p.sort_tabs(sort, cx);
+                                        }
+                                    })),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                button("OK")
+                                    .on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
+                            ),
                     ),
             );
         Some(self.dialog(card, cx))

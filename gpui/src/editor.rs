@@ -18,6 +18,7 @@ mod transform;
 mod workspace;
 use rspad::recovery::Recent;
 use workspace::{DragTab, Workspace};
+mod bookmarks;
 mod find;
 mod library;
 mod lines;
@@ -96,10 +97,17 @@ actions!(
         NextPage,
         LastPage,
         AdvancedFind,
+        FindInFiles,
+        MarkDialog,
         ToggleMark,
         NextMark,
         PreviousMark,
         ClearMarks,
+        InvertMarks,
+        CopyMarked,
+        CutMarked,
+        RemoveMarked,
+        KeepMarked,
         ColumnCursors,
         NumberColumn,
         SplitView,
@@ -159,6 +167,7 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("cmd-w", CloseTab, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+        KeyBinding::new("cmd-f", input::Search, None),
         KeyBinding::new("cmd-alt-f", input::Replace, None),
         KeyBinding::new("cmd-alt-[", Fold, None),
         KeyBinding::new("cmd-alt-]", Unfold, None),
@@ -214,6 +223,10 @@ fn document_menus(
             MenuItem::action("Find", input::Search),
             MenuItem::action("Replace", input::Replace),
             MenuItem::action("Advanced Find…", AdvancedFind),
+            MenuItem::action("Find in Files…", FindInFiles),
+            MenuItem::action("Mark…", MarkDialog),
+            MenuItem::Separator,
+            MenuItem::submenu(bookmarks::menu()),
         ]),
         Menu::new("View").items([
             MenuItem::action("Increase Font Size", ZoomIn),
@@ -922,6 +935,9 @@ impl Render for Pad {
             )
             .capture_any_mouse_down(cx.listener(|p, e: &MouseDownEvent, w, cx| {
                 if p.panes.review.is_some()
+                    || p.find_contains(e.position, w)
+                    || p.workspace.visible()
+                    || p.library.visible()
                     || p.designer.is_some()
                     || p.picker.is_some()
                     || p.manager.is_some()
@@ -1023,13 +1039,42 @@ impl Render for Pad {
                     .on_action(cx.listener(|p, _: &ToggleMark, _, cx| p.bookmark(None, cx)))
                     .on_action(cx.listener(|p, _: &NextMark, w, cx| p.step_mark(false, w, cx)))
                     .on_action(cx.listener(|p, _: &PreviousMark, w, cx| p.step_mark(true, w, cx)))
+                    .on_action(cx.listener(|p, _: &InvertMarks, _, cx| p.invert_marks(cx)))
+                    .on_action(cx.listener(|p, _: &CopyMarked, w, cx| {
+                        p.marked_lines(bookmarks::Operation::Copy, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &CutMarked, w, cx| {
+                        p.marked_lines(bookmarks::Operation::Cut, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &RemoveMarked, w, cx| {
+                        p.marked_lines(bookmarks::Operation::Remove, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &KeepMarked, w, cx| {
+                        p.marked_lines(bookmarks::Operation::Keep, w, cx)
+                    }))
                     .on_action(cx.listener(|p, _: &ClearMarks, _, cx| {
                         p.tabs[p.active].marks.clear(cx);
                         p.status = "Bookmarks cleared".into();
                         p.schedule(cx);
                         cx.notify();
                     }))
-                    .on_action(cx.listener(|p, _: &AdvancedFind, w, cx| p.show_find(w, cx)))
+                    .capture_action(cx.listener(|p, _: &input::Search, w, cx| {
+                        cx.stop_propagation();
+                        p.show_find(find::TabKind::Find, w, cx)
+                    }))
+                    .capture_action(cx.listener(|p, _: &input::Replace, w, cx| {
+                        cx.stop_propagation();
+                        p.show_find(find::TabKind::Replace, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &AdvancedFind, w, cx| {
+                        p.show_find(find::TabKind::Find, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &FindInFiles, w, cx| {
+                        p.show_find(find::TabKind::Files, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &MarkDialog, w, cx| {
+                        p.show_find(find::TabKind::Mark, w, cx)
+                    }))
                     .on_action(
                         cx.listener(|p, _: &FirstPage, w, cx| p.navigate(Direction::First, w, cx)),
                     )
@@ -1076,8 +1121,16 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &NewTab, w, cx| p.insert(None, String::new(), w, cx)))
             .on_action(cx.listener(|p, _: &Open, w, cx| p.choose("", w, cx)))
             .on_action(cx.listener(|p, _: &CloseTab, w, cx| {
-                if p.settings.visible || p.manager.is_some() || p.designer.is_some() {
+                if p.library.visible() {
+                    p.toggle_library(w, cx);
+                } else if p.settings.visible
+                    || p.manager.is_some()
+                    || p.designer.is_some()
+                    || p.workspace.visible()
+                {
                     p.close_tools(w, cx);
+                } else if p.find.is_some() {
+                    p.hide_find(w, cx);
                 } else {
                     p.close(w, cx);
                 }
@@ -1102,10 +1155,7 @@ impl Render for Pad {
                 |s| s.child(self.tab_strip(colors, cx)),
             )
             .children(self.language_panel(soft, line, ink, cx))
-            .children(self.workspace_panel(soft, line, ink, cx))
             .children(self.external_banner(soft, line, cx))
-            .children(self.library_panel(soft, line, ink, cx))
-            .children(self.find_panel(soft, line, ink, cx))
             .children(page.map(|page| {
                 div()
                     .flex()
@@ -1164,12 +1214,16 @@ impl Render for Pad {
                     )
                     .children(self.outline_panel(colors, w, cx)),
             )
+            .children(self.find_results(colors, w, cx))
             .when(
                 self.settings.prefs.status_bar
                     || self.recovery.warning.is_some()
                     || !self.status.is_empty(),
                 |s| s.child(self.status_bar(colors, w, cx)),
             )
+            .children(self.find_panel(colors, w, cx))
+            .children(self.workspace_panel(soft, line, ink, cx))
+            .children(self.library_panel(soft, line, ink, cx))
             .children(self.settings_panel(colors, cx))
             .children(self.windows_panel(colors, cx))
             .children(self.designer_panel(colors, cx))

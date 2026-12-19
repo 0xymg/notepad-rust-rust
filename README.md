@@ -25,14 +25,22 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 
 | Task | Where to start |
 | --- | --- |
-| Find a string across unsaved tabs, a folder or a large file | **⇧⌘F** opens Advanced Find. Use literal text, escapes or regular expressions. |
+| Find a string across unsaved tabs, a folder or a large file | **⌘F** opens Find. Use **⌥⌘F** for Replace or select the Find in Files tab. |
 | Compare two documents | **⌥⌘2** splits the view. **⌥⌘D** opens a unified or side-by-side diff. |
 | Change syntax highlighting | **⌥⌘L** searches 131 built-in modes by name, extension or filename. |
 | Clean up a list | **Lines** sorts text or numbers and removes duplicates or blank lines. |
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
 
-## Try the new tools in 0.9.4
+## Pull errors out of a log in 0.9.5
+
+1. Open an editable log in a fresh tab. Press **⌘F**, choose **Mark**, type `ERROR` and click **Bookmark All**.
+2. Press **F2** to step through the marked lines. Use **Search → Bookmark → Copy Bookmarked Lines** to paste them into a scratch tab.
+3. To filter the original tab in place, choose **Remove Unmarked Lines** from the same menu. **⌘Z** restores the text.
+
+Bookmark All adds to existing bookmarks. [The bookmark guide](docs/guide.md#bookmark-tools-in-095) covers selections, limits and mixed line endings.
+
+## Try the language tools in 0.9.4
 
 1. Open **Language → Define your language…** and select **Import XML…**. Choose [tasks.xml](docs/examples/tasks.xml), enter `task` in **Function keyword** and save.
 2. Open [build.tasks](docs/examples/build.tasks). The editor recognizes the extension. Press **⌥⌘J** to open the Function List and jump to `compile` or `test`.
@@ -59,7 +67,7 @@ The first build prepares local copies of four pinned GPUI crates under `target/g
 ## Before editing important files
 
 - **Session recovery is on by default.** Unsaved text lives in plain text under `~/Library/Application Support/sh.312.rspad.gpui`. Turn it off under **File → Toggle Local Recovery**. Saved macros have their own storage and may contain text you typed.
-- **Large files open read-only.** For UTF-8 files of 10 MiB or more, or lines reaching 256 KiB, the editor loads 64 KiB pages. Use **⌘[** and **⌘]** to move between pages, or **Advanced Find → All Pages** to search the file.
+- **Large files open read-only.** For UTF-8 files of 10 MiB or more, or lines reaching 256 KiB, the editor loads 64 KiB pages. Use **⌘[** and **⌘]** to move between pages, or **Find → Find All in All Pages** to search the file.
 - **Save checks for external changes.** If the file changed on disk, save your work to a new path before reloading.
 
 ## Inside the project

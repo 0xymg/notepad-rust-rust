@@ -38,7 +38,7 @@ The first window prepares Metal pipelines in parallel with AppKit startup. If th
 - Local recovery is on by default. Draft text is stored in plain text under `~/Library/Application Support/sh.312.rspad.gpui`, with a private directory and owner-only files. Normal checkpoints retain one older generation. File → Toggle Local Recovery removes both checkpoints when turned off. Damaged records moved aside during recovery may remain in the profile.
 - The editor schedules a checkpoint after 750 ms of inactivity or five seconds of continuous edits. Quitting with ⌘Q or closing the window flushes the current state. Closing a dirty tab and choosing Discard removes that draft. Keep a saved copy of important work. A crash can lose changes since the last completed write.
 - Restoring a draft retains its original encoding and on-disk revision. If another program changed the file, use Save As. Unmodified tabs reopen from disk. A second process cannot write the same recovery profile.
-- UTF-8 files of 10 MiB or more and files with lines reaching 256 KiB use a read-only viewer with 64 KiB pages. Use ⌘[ and ⌘] for previous and next, ⇧⌘B and ⇧⌘E for first and last. The gutter and ⌘F use the loaded text. Use ⇧⌘F for all pages. Use File → Reload from Disk after an external change.
+- UTF-8 files of 10 MiB or more and files with lines reaching 256 KiB use a read-only viewer with 64 KiB pages. Use ⌘[ and ⌘] for previous and next, ⇧⌘B and ⇧⌘E for first and last. The gutter uses the loaded text. Choose Current page only in Find to restrict a search. Use File → Reload from Disk after an external change.
 
 ### Window and document controls in 0.9.1
 
@@ -122,7 +122,7 @@ The [language registry](../gpui/src/editor/languages.rs) lists all 131 modes and
 
 Drag a tab onto a different tab to move it to that position while keeping the same active document. Recent Files shows up to 20 paths. Local recovery saves these paths in the session checkpoint. With recovery off, history stays in memory. Reopen Closed Tab reads the latest disk content from up to 32 recently closed paths in this process. Discarded edits and untitled drafts cannot be reopened. Clear history clears both lists and leaves open tabs alone.
 
-Go to Line accepts positive line numbers starting at 1. In the read-only viewer the editor scans LF boundaries from the start of the file in a background task. Escape cancels the scan. The gutter still shows page-local lines.
+Go To accepts line numbers starting at 1. In editable tabs, Offset accepts zero-based byte positions in the UTF-8 editor buffer. A position inside a multibyte character or a CRLF pair is invalid. In the read-only viewer the editor scans LF boundaries from the start of the file in a background task. Escape cancels the scan. The gutter still shows page-local lines.
 
 Use Lines for ascending or descending text and numeric sorting, removing duplicate lines and removing whitespace-only lines. These commands use complete selected lines, or the entire document when the selection is empty. A selection ending at the start of another line excludes that line. Text sort is case-sensitive and uses Unicode order. Numeric sort reads the first whitespace-delimited field as a floating-point number and keeps nonnumeric rows at the end. Duplicate removal keeps the first exact occurrence.
 
@@ -134,9 +134,20 @@ The active tab checks disk metadata every two seconds. A banner warns about chan
 
 ### Advanced Find and editing
 
-Open Advanced Find with ⇧⌘F. Choose File, Selection, Open Tabs or Folder. Enter runs Find All, Escape closes the panel. Click a result to select the match. The panel supports case and word filters, literal search, escaped line breaks and tabs, and Rust regex with capture expansion such as `$1`. Replace All is undoable and limited to the active editable file or its selection. Stop cancels a pending operation. On paged tabs, All Pages streams the file in the background. Open Tabs includes the entire contents of paged files. The result list reports file line numbers counted by LF. Clicking a hit loads its page and, if needed, the next one so you can select the whole match. The read-only viewer shows the page range. Page and Selection restrict search to loaded text.
+Press **⌘F** for Find, **⌥⌘F** for Replace or **⇧⌘F** for Advanced Find. All three open the same movable panel. Switch tabs to keep the current search text. Drag its title bar to reveal the match underneath. Escape closes the panel.
 
-All Pages supports literal and escaped queries, case and word filters, and regular expressions with a finite maximum length of 65,528 UTF-8 bytes. Use a bounded repetition such as `.{0,80}` for a variable-length gap. Page and Selection accept unbounded regex. Searches stop at 500 results. The viewer checks file identity and version before jumping to a result.
+| Tab | How to use it |
+| --- | --- |
+| Find | Press Return for the next match. Backward direction searches toward the beginning. Wrap around continues at the other end. Count reports the full match count. Find All opens the results below the editor. Click a result to select it or Edit search to return to the panel. |
+| Replace | Enter the replacement text. Replace changes the selected match, or selects the next match if the selection does not match. Replace All changes the active editable document in one undo step. |
+| Find in Files | Select Browse to choose a directory. Separate filename patterns with semicolons, for example `*.rs;*.toml`. Clear In all sub-folders to search only that directory. |
+| Mark | Bookmark All adds matching lines. Purge for each search replaces existing bookmarks with the new set. |
+
+Choose Normal for literal text, Extended for escaped line endings and tabs, or Regular expression for Rust regex. Regex replacements accept capture groups such as `$1`. The **. matches newline** option also lets a dot match line breaks. **In selection** limits bulk operations to the current selection. Stop cancels a pending search. Replacing across files is unavailable.
+
+On paged tabs, Find All in All Pages streams the entire file in the background. Current page only and In selection search loaded text. Find All in All Opened Documents includes entire paged files. The results list counts file lines by LF. Clicking a hit loads its page and the next page if needed to select the whole match.
+
+All Pages supports literal and escaped queries, case and word filters, and regular expressions with a finite maximum length of 65,528 UTF-8 bytes. Use a bounded repetition such as `.{0,80}` for a variable-length gap. Page and Selection accept unbounded regex. Find All stops at 500 results. The viewer checks file identity and version before jumping to a result.
 
 Open Tabs includes unsaved changes. Folder searches disk, skips hidden files, symlinks, binary data, files above 4 MiB and common build directories, and applies simple per-directory .gitignore patterns. It shows the first match per line. Scans stop at 50,000 entries or 500 results. For multiline searches open the file in the editor.
 
@@ -150,6 +161,24 @@ Open Tabs includes unsaved changes. Folder searches disk, skips hidden files, sy
 | Select a rectangular block | Option-Shift-drag |
 
 Column commands take the first selected character's column, clamp to shorter lines and allow up to 5,000 lines. A selection ending at the beginning of a line excludes that line. Bookmarks on editable tabs are stored with local recovery. Lines → Clear Bookmarks clears the active tab.
+
+### Bookmark tools in 0.9.5
+
+Use **⌘F → Mark → Bookmark All** to mark lines in the active editable tab. Choose **In selection** to restrict matching to one continuous selection. Search Mode, Match case and Match whole word only work as they do in Find All. A multiline match marks every line it touches. A match ending with a newline leaves the following line alone.
+
+Each line gets one bookmark, even if it matches several times. Run another search to add its matches, or choose **Search → Bookmark → Clear Bookmarks** first to start fresh. The panel reports matching lines, new bookmarks and the total. With Purge for each search turned off, an empty result leaves existing bookmarks in place.
+
+| Search → Bookmark | Effect on the whole active tab |
+| --- | --- |
+| Invert Bookmarks | Swap marked and unmarked lines. |
+| Copy Bookmarked Lines | Copy marked lines in document order. |
+| Cut Bookmarked Lines | Copy marked lines and remove them from the tab. |
+| Remove Bookmarked Lines | Delete marked lines without changing the clipboard. |
+| Remove Unmarked Lines | Keep only marked lines. Those lines stay bookmarked. |
+
+Copy and edit commands use complete lines, even when the search covered only a selection. They preserve each line’s LF or CRLF and leave an unterminated last line as it is. A trailing newline adds no extra line to these commands. With no bookmarked lines, the commands leave both text and clipboard alone. Use one cursor for edits. One **⌘Z** restores the text. Bookmarks have no separate undo history.
+
+Bookmark All and Invert Bookmarks allow up to 10,000 resulting bookmarks. If an operation would exceed that limit it stops without applying a partial result. The 500-result preview limit applies only to Find All. Paged files do not support bookmarks. Use **Settings → Shortcut Mapper…** to assign keys to the bookmark commands.
 
 ### Split editors, comparison and macros
 

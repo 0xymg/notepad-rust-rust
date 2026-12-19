@@ -7,6 +7,16 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+mod dialog;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TabKind {
+    Find,
+    Replace,
+    Files,
+    Mark,
+}
+
 const LIMIT: usize = 500;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
@@ -32,6 +42,19 @@ struct Row {
 }
 
 pub(super) struct Panel {
+    tab: TabKind,
+    transparency: bool,
+    always: bool,
+    purge: bool,
+    recursive: bool,
+    filters: Entity<InputState>,
+    backward: bool,
+    wrap: bool,
+    dot_all: bool,
+    last_empty: Option<(EntityId, u64, usize)>,
+    position: Option<Point<Pixels>>,
+    drag: Option<Point<Pixels>>,
+    collapsed: bool,
     needle: Entity<InputState>,
     replacement: Entity<InputState>,
     scope: Scope,
@@ -50,6 +73,7 @@ impl Panel {
         if let Some(flag) = self.job.take() {
             flag.store(true, Ordering::Relaxed);
         }
+        self.last_empty = None;
         self.rows.clear();
         self.message.clear();
     }
@@ -61,13 +85,27 @@ impl Drop for Panel {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchAction {
+    Step,
+    ReplaceOne,
+    Count,
+    AllTabs,
+    Find,
+    Replace,
+    Bookmark,
+}
+
 enum Output {
+    Count(usize),
+    Step(EntityId, u64, Range<usize>, Option<Range<usize>>),
+    Bookmarks(EntityId, u64, Range<usize>, Vec<usize>),
     Results(Vec<Row>, bool),
     Edit(EntityId, u64, Range<usize>, String, usize),
 }
 
 impl Pad {
-    pub(super) fn show_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_find(&mut self, tab: TabKind, w: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_tools();
         self.library.close();
         if self.find.is_none() {
@@ -86,12 +124,12 @@ impl Pad {
                     .default_value(seed)
             });
             let replacement = cx.new(|cx| InputState::new(w, cx).placeholder("Replace with"));
-            let on_query =
-                cx.subscribe_in(
-                    &needle,
-                    w,
-                    |pad, _, event: &InputEvent, w, cx| match event {
-                        InputEvent::PressEnter { .. } => pad.search(false, w, cx),
+            let filters = cx.new(|cx| InputState::new(w, cx).placeholder("*.*"));
+            let subscriptions = [&needle, &filters, &replacement]
+                .into_iter()
+                .map(|field| {
+                    cx.subscribe_in(field, w, |pad, _, event: &InputEvent, w, cx| match event {
+                        InputEvent::PressEnter { .. } => pad.default_search(w, cx),
                         InputEvent::Change => {
                             if let Some(panel) = &mut pad.find {
                                 panel.reset();
@@ -99,18 +137,23 @@ impl Pad {
                             }
                         }
                         _ => {}
-                    },
-                );
-            let on_replace = cx.subscribe(&replacement, |pad, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change)
-                    && let Some(panel) = &mut pad.find
-                    && panel.job.is_some()
-                {
-                    panel.reset();
-                    cx.notify();
-                }
-            });
+                    })
+                })
+                .collect();
             self.find = Some(Panel {
+                tab,
+                transparency: false,
+                always: false,
+                purge: false,
+                recursive: true,
+                filters,
+                backward: false,
+                wrap: true,
+                dot_all: false,
+                last_empty: None,
+                position: None,
+                drag: None,
+                collapsed: false,
                 needle,
                 replacement,
                 scope: Scope::Document,
@@ -121,15 +164,44 @@ impl Pad {
                 job: None,
                 rows: vec![],
                 message: String::new(),
-                _subscriptions: vec![on_query, on_replace],
+                _subscriptions: subscriptions,
             });
         }
-        let field = &self.find.as_ref().unwrap().needle;
+        let panel = self.find.as_mut().unwrap();
+        if panel.tab != tab {
+            panel.reset();
+        }
+        panel.tab = tab;
+        panel.collapsed = false;
+        panel.scope = match (tab, panel.scope) {
+            (TabKind::Files, _) => Scope::Folder,
+            (_, Scope::Folder) => Scope::Document,
+            (_, scope) => scope,
+        };
+        let field = &panel.needle;
         field.update(cx, |state, cx| {
             state.focus(w, cx);
             state.select_all(w, cx);
         });
         cx.notify();
+    }
+
+    fn default_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = &self.find else { return };
+        let paged = self.tabs[self.active]
+            .file
+            .as_ref()
+            .and_then(Source::page)
+            .is_some();
+        let action = match panel.tab {
+            TabKind::Mark => SearchAction::Bookmark,
+            TabKind::Files => SearchAction::Find,
+            _ if panel.scope == Scope::Selection || (paged && panel.scope == Scope::Document) => {
+                SearchAction::Find
+            }
+            _ => SearchAction::Step,
+        };
+        self.search(action, w, cx);
     }
 
     pub(super) fn hide_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -149,14 +221,13 @@ impl Pad {
             if let Ok(Ok(Some(paths))) = prompt.await
                 && let Some(root) = paths.into_iter().next()
             {
-                let _ = view.update_in(cx, |pad, w, cx| {
-                    if let Some(panel) = &mut pad.find {
+                let _ = view.update_in(cx, |pad, _, cx| {
+                    if let Some(panel) = &mut pad.find
+                        && panel.tab == TabKind::Files
+                    {
                         panel.reset();
                         panel.scope = Scope::Folder;
                         panel.folder = Some(root);
-                        if !panel.needle.read(cx).value().is_empty() {
-                            pad.search(false, w, cx);
-                        }
                         cx.notify();
                     }
                 });
@@ -165,12 +236,20 @@ impl Pad {
         .detach();
     }
 
-    fn search(&mut self, replace: bool, w: &mut Window, cx: &mut Context<Self>) {
+    fn search(&mut self, action: SearchAction, w: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = &mut self.find else { return };
+        let last_empty = panel.last_empty;
+        let backward = panel.backward;
+        let wrap = panel.wrap;
+        let dot_all = panel.dot_all;
         panel.reset();
         cx.notify();
         let needle = panel.needle.read(cx).value().to_string();
-        let mut scope = panel.scope;
+        let mut scope = if action == SearchAction::AllTabs {
+            Scope::Tabs
+        } else {
+            panel.scope
+        };
         if scope == Scope::Page
             && self.tabs[self.active]
                 .file
@@ -185,23 +264,42 @@ impl Pad {
         let case = panel.case;
         let word = panel.word;
         let folder = panel.folder.clone();
+        let filters = panel.filters.read(cx).value().to_string();
+        let recursive = panel.recursive;
+        let purge = panel.purge;
         let replacement = panel.replacement.read(cx).value().to_string();
-        let group = matches!(scope, Scope::Folder | Scope::Tabs);
-        if replace
-            && (group
-                || self.tabs[self.active]
-                    .file
-                    .as_ref()
-                    .and_then(Source::page)
-                    .is_some())
+        let active = &self.tabs[self.active];
+        let paged = active.file.as_ref().and_then(Source::page).is_some();
+        let state = active.editor.read(cx);
+        let selected = state.selected_range();
+        let skip_empty =
+            last_empty == Some((active.editor.entity_id(), active.revision, selected.start));
+        if matches!(
+            action,
+            SearchAction::Replace | SearchAction::ReplaceOne | SearchAction::Bookmark
+        ) && (paged
+            || matches!(scope, Scope::Folder | Scope::Tabs)
+            || state.selections().len() != 1)
         {
-            panel.message = "Replace is limited to one editable document".into();
+            panel.message = "Use one selection in an editable document".into();
+            return;
+        }
+        if matches!(action, SearchAction::Step | SearchAction::ReplaceOne)
+            && scope == Scope::Selection
+        {
+            panel.message = "Use Find All or Replace All in a selection".into();
+            return;
+        }
+        if paged && scope == Scope::Document && action != SearchAction::Find {
+            panel.message = "Use Find All to search all pages".into();
             return;
         }
         if needle.is_empty() {
             panel.message = "Enter a search term".into();
             return;
         }
+        let original_marks =
+            (action == SearchAction::Bookmark).then(|| self.tabs[self.active].marked_rows(cx));
         let mut buffers = vec![];
         if scope != Scope::Folder {
             for (i, t) in self.tabs.iter().enumerate() {
@@ -244,12 +342,18 @@ impl Pad {
         panel.message = "Searching…".into();
         let check = stop.clone();
         let task = cx.background_spawn(async move {
+            let needle = if mode == Mode::Regex && dot_all {
+                format!("(?s:{needle})")
+            } else {
+                needle
+            };
             let query = Query::new(&needle, mode, case, word)?;
             let mut rows = vec![];
             let mut limited = false;
             if scope == Scope::Folder {
                 let root = folder.ok_or("Choose a folder")?;
-                let found = query.files(&root, || check.load(Ordering::Relaxed))?;
+                let found = query
+                    .filtered_files(&root, &filters, recursive, || check.load(Ordering::Relaxed))?;
                 limited = found.limited;
                 for (path, hit) in found.rows {
                     let label = path
@@ -282,7 +386,37 @@ impl Pad {
                         continue;
                     }
                     let text = rope.to_string();
-                    if replace {
+                    if action == SearchAction::Count {
+                        return Ok(Output::Count(
+                            query.count_matches(&text[range], || check.load(Ordering::Relaxed))?,
+                        ));
+                    }
+                    if matches!(action, SearchAction::Step | SearchAction::ReplaceOne) {
+                        if action == SearchAction::ReplaceOne
+                            && (!selected.is_empty() || skip_empty)
+                            && let Some(output) =
+                                query.replacement_at(&text, selected.clone(), &replacement)?
+                        {
+                            return Ok(Output::Edit(id, revision, selected, output, 1));
+                        }
+                        let next = query.step(
+                            &text,
+                            selected.clone(),
+                            backward,
+                            wrap,
+                            skip_empty,
+                            || check.load(Ordering::Relaxed),
+                        )?;
+                        return Ok(Output::Step(id, revision, selected, next));
+                    }
+                    if action == SearchAction::Bookmark {
+                        let found =
+                            query.matching_rows(&text, range.clone(), bookmarks::LIMIT, || {
+                                check.load(Ordering::Relaxed)
+                            })?;
+                        return Ok(Output::Bookmarks(id, revision, range, found));
+                    }
+                    if action == SearchAction::Replace {
                         let (output, count) = query.replace(&text[range.clone()], &replacement)?;
                         return Ok::<_, String>(Output::Edit(id, revision, range, output, count));
                     }
@@ -309,11 +443,37 @@ impl Pad {
                     return;
                 }
                 panel.job = None;
+                let mut marks_changed = false;
                 panel.message = match outcome {
                     Err(e) => e.lines().next_back().unwrap_or("Search failed").into(),
+                    Ok(Output::Count(count)) => format!("Count: {count} matches"),
+                    Ok(Output::Step(id, rev, previous, next)) => {
+                        let tab = &pad.tabs[pad.active];
+                        if tab.editor.entity_id() != id
+                            || tab.revision != rev
+                            || tab.editor.read(cx).selected_range() != previous
+                        {
+                            "Document or selection changed. Try again.".into()
+                        } else if let Some(range) = next {
+                            if range.is_empty() {
+                                panel.last_empty = Some((id, rev, range.start));
+                            }
+                            let line =
+                                tab.editor.read(cx).text().offset_to_point(range.start).row + 1;
+                            tab.editor
+                                .update(cx, |state, cx| state.set_selected_range(range, cx));
+                            format!("Match on line {line}")
+                        } else {
+                            "No match found".into()
+                        }
+                    }
                     Ok(Output::Results(rows, limited)) => {
                         let count = rows.len();
                         panel.rows = rows;
+                        panel.collapsed = count > 0;
+                        if panel.collapsed {
+                            pad.tabs[pad.active].editor.focus_handle(cx).focus(w, cx);
+                        }
                         let unit = if scope == Scope::Folder {
                             "matching lines"
                         } else {
@@ -328,12 +488,47 @@ impl Pad {
                             }
                         )
                     }
+                    Ok(Output::Bookmarks(id, rev, range, found)) => {
+                        let t = &pad.tabs[pad.active];
+                        let previous = t.marked_rows(cx);
+                        if t.editor.entity_id() != id
+                            || t.revision != rev
+                            || pad.panes.comparing()
+                            || t.file.as_ref().and_then(Source::page).is_some()
+                            || original_marks.as_ref() != Some(&previous)
+                            || (scope == Scope::Selection
+                                && (t.editor.read(cx).selections().len() != 1
+                                    || t.editor.read(cx).selected_range() != range))
+                        {
+                            "Document, selection or bookmarks changed. Try again.".into()
+                        } else if found.is_empty() && !purge {
+                            "No matching lines · bookmarks unchanged".into()
+                        } else {
+                            let count = found.len();
+                            let old = if purge { 0 } else { previous.len() };
+                            match bookmarks::merged(if purge { vec![] } else { previous }, found) {
+                                Err(message) => message.into(),
+                                Ok(rows) => {
+                                    marks_changed = purge || rows.len() != old;
+                                    if marks_changed {
+                                        t.set_marks(&rows, cx);
+                                    }
+                                    format!(
+                                        "Matching lines: {count} · Added: {} · Total bookmarks: {}",
+                                        rows.len() - old,
+                                        rows.len()
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Ok(Output::Edit(id, rev, range, output, count)) => {
                         let t = &pad.tabs[pad.active];
                         if t.editor.entity_id() != id
                             || t.revision != rev
                             || t.file.as_ref().and_then(Source::page).is_some()
-                            || (scope == Scope::Selection
+                            || t.editor.read(cx).selections().len() != 1
+                            || ((scope == Scope::Selection || action == SearchAction::ReplaceOne)
                                 && t.editor.read(cx).selected_range() != range)
                         {
                             "Document or selection changed. Try again.".into()
@@ -342,9 +537,12 @@ impl Pad {
                                 let marks = t.marked_rows(cx);
                                 let lines = t.editor.read(cx).text().lines_len();
                                 t.editor.update(cx, |state, cx| {
+                                    let start = range.start;
                                     state.set_selected_range(range, cx);
                                     state.replace(output, w, cx);
-                                    state.focus(w, cx);
+                                    if action == SearchAction::ReplaceOne && backward {
+                                        state.set_selected_range(start..start, cx);
+                                    }
                                 });
                                 if t.editor.read(cx).text().lines_len() == lines {
                                     t.set_marks(&marks, cx);
@@ -358,6 +556,9 @@ impl Pad {
                         }
                     }
                 };
+                if marks_changed {
+                    pad.schedule(cx);
+                }
                 cx.notify();
             });
         })
@@ -430,186 +631,5 @@ impl Pad {
             self.status = "Result moved or outside the current page".into();
         }
         cx.notify();
-    }
-
-    pub(super) fn find_panel(
-        &self,
-        soft: u32,
-        line: u32,
-        ink: u32,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let panel = self.find.as_ref()?;
-        let button = |title: &'static str, selected: bool| {
-            div()
-                .id(title)
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .flex_shrink_0()
-                .cursor_pointer()
-                .bg(rgb(if selected { ink } else { soft }))
-                .text_color(rgb(if selected { soft } else { ink }))
-                .hover(move |style| {
-                    if selected {
-                        style.opacity(0.85)
-                    } else {
-                        style.bg(rgb(line))
-                    }
-                })
-                .child(title)
-        };
-        let group = matches!(panel.scope, Scope::Folder | Scope::Tabs);
-        let paged = self.tabs[self.active]
-            .file
-            .as_ref()
-            .and_then(Source::page)
-            .is_some();
-        let mut top = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .child(
-                div().min_w(px(130.)).flex_1().child(
-                    Input::new(&panel.needle)
-                        .aria_label("Search pattern")
-                        .cleanable(true),
-                ),
-            )
-            .child(
-                button("Case", panel.case).on_click(cx.listener(|p, _, _, cx| {
-                    if let Some(s) = &mut p.find {
-                        s.case = !s.case;
-                        s.reset();
-                        cx.notify();
-                    }
-                })),
-            )
-            .child(
-                button("Word", panel.word).on_click(cx.listener(|p, _, _, cx| {
-                    if let Some(s) = &mut p.find {
-                        s.word = !s.word;
-                        s.reset();
-                        cx.notify();
-                    }
-                })),
-            );
-        for (name, mode) in [
-            ("Literal", Mode::Literal),
-            ("Escaped", Mode::Escaped),
-            ("Regex", Mode::Regex),
-        ] {
-            top = top.child(button(name, panel.mode == mode).on_click(cx.listener(
-                move |p, _, _, cx| {
-                    if let Some(s) = &mut p.find {
-                        s.mode = mode;
-                        s.reset();
-                        cx.notify();
-                    }
-                },
-            )));
-        }
-        top = top
-            .child(
-                button(
-                    if panel.job.is_some() {
-                        "Stop"
-                    } else {
-                        "Find All"
-                    },
-                    true,
-                )
-                .on_click(cx.listener(|p, _, w, cx| {
-                    if let Some(s) = &mut p.find
-                        && s.job.is_some()
-                    {
-                        s.reset();
-                        cx.notify();
-                    } else {
-                        p.search(false, w, cx);
-                    }
-                })),
-            )
-            .child(button("×", false).on_click(cx.listener(|p, _, w, cx| p.hide_find(w, cx))));
-        let mut tools = div().flex().items_center().gap_1().flex_wrap();
-        for (name, scope) in [
-            (if paged { "All Pages" } else { "File" }, Scope::Document),
-            ("Page", Scope::Page),
-            ("Selection", Scope::Selection),
-            ("Open Tabs", Scope::Tabs),
-            ("Folder…", Scope::Folder),
-        ] {
-            if scope == Scope::Page && !paged {
-                continue;
-            }
-            let active = panel.scope == scope
-                || (!paged && panel.scope == Scope::Page && scope == Scope::Document);
-            tools = tools.child(
-                button(name, active).on_click(cx.listener(move |p, _, w, cx| {
-                    if scope == Scope::Folder {
-                        p.folder_dialog(w, cx);
-                    } else if let Some(s) = &mut p.find {
-                        s.reset();
-                        s.scope = scope;
-                        cx.notify();
-                    }
-                })),
-            );
-        }
-        if !group && !paged {
-            tools = tools
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(95.))
-                        .child(Input::new(&panel.replacement).aria_label("Replace with")),
-                )
-                .child(
-                    button("Replace All", false)
-                        .on_click(cx.listener(|p, _, w, cx| p.search(true, w, cx))),
-                );
-        } else if panel.scope == Scope::Folder
-            && let Some(path) = &panel.folder
-        {
-            tools = tools.child(div().flex_1().truncate().child(path.display().to_string()));
-        }
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .bg(rgb(soft))
-            .p_2()
-            .gap_1()
-            .border_b_1()
-            .border_color(rgb(line))
-            .child(top)
-            .child(tools);
-        if !panel.message.is_empty() {
-            body = body.child(div().px_2().truncate().child(panel.message.clone()));
-        }
-        if !panel.rows.is_empty() {
-            body = body.child(
-                div()
-                    .id("search-results")
-                    .max_h(px(168.))
-                    .overflow_y_scroll()
-                    .children(panel.rows.iter().enumerate().map(|(i, row)| {
-                        div()
-                            .id(("search-result", i))
-                            .px_2()
-                            .py_1()
-                            .truncate()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(line)))
-                            .child(format!(
-                                "{}  ·  {}     {}",
-                                row.label, row.hit.line, row.hit.preview
-                            ))
-                            .on_click(cx.listener(move |p, _, w, cx| p.jump(i, w, cx)))
-                    })),
-            );
-        }
-        Some(body)
     }
 }

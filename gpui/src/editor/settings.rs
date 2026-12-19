@@ -218,6 +218,70 @@ impl Pad {
         cx.notify();
     }
 
+    pub(super) fn tool_card(
+        &self,
+        title: &'static str,
+        width: f32,
+        body: impl IntoElement,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let chrome::Colors { bg, soft, line, .. } = chrome::Colors::current(cx);
+        let card = div()
+            .w(px(width))
+            .max_w_full()
+            .max_h_full()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .rounded_lg()
+            .shadow_lg()
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgb(line))
+            .bg(rgb(bg))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .h(px(32.))
+                    .flex_shrink_0()
+                    .bg(rgb(soft))
+                    .border_b_1()
+                    .border_color(rgb(line))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title)
+                    .child(
+                        div()
+                            .id("close-tool")
+                            .role(Role::Button)
+                            .aria_label("Close dialog")
+                            .cursor_pointer()
+                            .px_1()
+                            .rounded_sm()
+                            .hover(move |s| s.bg(rgb(line)))
+                            .text_size(px(17.))
+                            .child("×")
+                            .on_click(cx.listener(|p, _, w, cx| {
+                                if p.library.visible() {
+                                    p.toggle_library(w, cx)
+                                } else {
+                                    p.close_tools(w, cx)
+                                }
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("tool-body")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(body),
+            );
+        self.dialog(card, cx)
+    }
+
     pub(super) fn dialog(&self, card: impl IntoElement, cx: &Context<Self>) -> AnyElement {
         div()
             .id("editor-dialog")
@@ -234,7 +298,11 @@ impl Pad {
             .p_3()
             .on_key_down(cx.listener(|p, event: &KeyDownEvent, w, cx| {
                 if event.keystroke.key == "escape" {
-                    p.close_tools(w, cx);
+                    if p.library.visible() {
+                        p.toggle_library(w, cx);
+                    } else {
+                        p.close_tools(w, cx);
+                    }
                     cx.stop_propagation();
                 } else {
                     p.manager_key(event, w, cx);
@@ -254,7 +322,11 @@ impl Pad {
         if self.settings.visible {
             self.close_tools(w, cx);
         } else {
-            self.open_settings(self.settings.page, w, cx);
+            let page = match self.settings.page {
+                Page::Shortcuts | Page::Style => Page::General,
+                other => other,
+            };
+            self.open_settings(page, w, cx);
         }
     }
 
@@ -412,11 +484,25 @@ impl Pad {
                 .child(self.recovery.label().to_owned())
                 .child(row().child(button("Toggle local recovery…").on_click(cx.listener(|p,_,w,cx| p.toggle_recovery(w,cx))))))
                 .child("Recovery stores unsaved text locally. Turning it off removes the saved session."),
-            Page::Style => panel.child(themes()).child(fonts()).child(size())
-                .child(group("Preview").child(div().bg(rgb(soft)).rounded_md().px_3().py_2()
-                    .font_family(prefs.font.name()).text_size(px(prefs.size.into())).child("let city = \"İzmir\";"))),
+            Page::Style => panel.child(themes()).child(row().items_start()
+                .child(div().min_w(px(155.)).flex_1().flex().flex_col().gap_3().border_1().rounded_md().border_color(rgb(line)).p_3()
+                    .child(group("Language").child("Global Styles"))
+                    .child(group("Style").child(div().px_2().py_1().bg(rgb(soft)).child("Default Style"))))
+                .child(div().flex().flex_col().gap_3().flex_1().min_w(px(250.))
+                    .child(fonts()).child(size())
+                    .child(group("Preview").child(div().bg(rgb(soft)).rounded_md().px_3().py_2()
+                        .font_family(prefs.font.name()).text_size(px(prefs.size.into())).child("let city = \"İzmir\";"))))),
             Page::Shortcuts => panel.child(self.shortcut_panel(colors,cx)),
         };
+        let title = PAGES.iter().find(|(id, _)| *id == page).unwrap().1;
+        if matches!(page, Page::Style | Page::Shortcuts) {
+            let body = div().flex().flex_col().gap_3().p_3().child(panel).child(
+                div().flex().justify_end().child(
+                    button("Close").on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
+                ),
+            );
+            return Some(self.tool_card(title, 780., body, cx));
+        }
         let sidebar = div()
             .id("preferences-sections")
             .w(px(160.))
@@ -426,36 +512,35 @@ impl Pad {
             .border_r_1()
             .border_color(rgb(line))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .p_2()
-                    .gap_1()
-                    .children(PAGES.iter().map(|&(id, label)| {
-                        div()
-                            .id(label)
-                            .role(Role::Button)
-                            .aria_label(label)
-                            .cursor_pointer()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .when(page == id, |s| s.bg(rgb(ink)).text_color(rgb(bg)))
-                            .when(page != id, |s| s.hover(move |s| s.bg(rgb(line))))
-                            .child(label)
-                            .on_click(cx.listener(move |p, _, _, cx| {
-                                p.settings.page = id;
-                                p.shortcuts.cancel();
-                                cx.notify();
-                            }))
-                    })),
+                div().flex().flex_col().p_2().gap_1().children(
+                    PAGES
+                        .iter()
+                        .filter(|(id, _)| !matches!(id, Page::Style | Page::Shortcuts))
+                        .map(|&(id, label)| {
+                            div()
+                                .id(label)
+                                .role(Role::Button)
+                                .aria_label(label)
+                                .cursor_pointer()
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .when(page == id, |s| s.bg(rgb(ink)).text_color(rgb(bg)))
+                                .when(page != id, |s| s.hover(move |s| s.bg(rgb(line))))
+                                .child(label)
+                                .on_click(cx.listener(move |p, _, _, cx| {
+                                    p.settings.page = id;
+                                    p.shortcuts.cancel();
+                                    cx.notify();
+                                }))
+                        }),
+                ),
             );
-        let title = PAGES.iter().find(|(id, _)| *id == page).unwrap().1;
         let card = div()
             .w_full()
             .h_full()
-            .max_w(px(728.))
-            .max_h(px(488.))
+            .max_w(px(874.))
+            .max_h(px(440.))
             .min_h_0()
             .flex()
             .flex_col()
@@ -511,10 +596,15 @@ impl Pad {
                     .h(px(46.))
                     .border_t_1()
                     .border_color(rgb(line))
-                    .child(option("Reset preferences", false, Change::Reset))
+                    .child(div().w(px(160.)).child(option(
+                        "Reset preferences",
+                        false,
+                        Change::Reset,
+                    )))
                     .child(
                         button("Close").on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
-                    ),
+                    )
+                    .child(div().w(px(60.))),
             );
         Some(self.dialog(card, cx))
     }

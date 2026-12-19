@@ -24,6 +24,7 @@ impl Render for DragTab {
 }
 
 struct Jump {
+    offset: bool,
     field: Entity<InputState>,
     _subscription: Subscription,
     cancel: Arc<AtomicBool>,
@@ -155,7 +156,7 @@ impl Pad {
         self.find = None;
         self.library.close();
         self.dismiss_tools();
-        let field = cx.new(|cx| InputState::new(w, cx).placeholder("Line number"));
+        let field = cx.new(|cx| InputState::new(w, cx).placeholder("Number"));
         let sub = cx.subscribe_in(&field, w, |pad, _, event: &InputEvent, w, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 pad.jump_to_line(w, cx);
@@ -163,6 +164,7 @@ impl Pad {
         });
         field.focus_handle(cx).focus(w, cx);
         self.workspace.jump = Some(Jump {
+            offset: false,
             field,
             _subscription: sub,
             cancel: Arc::default(),
@@ -176,6 +178,28 @@ impl Pad {
             return;
         };
         if jump.scanning {
+            return;
+        }
+        let tab = &self.tabs[self.active];
+        if jump.offset && tab.file.as_ref().and_then(Source::page).is_none() {
+            let text = tab.editor.read(cx).text();
+            let offset = jump.field.read(cx).value().trim().parse::<usize>().ok();
+            let Some(pos) = offset.filter(|&n| {
+                n <= text.len()
+                    && text.is_char_boundary(n)
+                    && !(n > 0
+                        && n < text.len()
+                        && text.char_at(n) == Some('\n')
+                        && text.char_at(n - 1) == Some('\r'))
+            }) else {
+                jump.message = "Enter a valid UTF-8 byte offset outside a CRLF pair".into();
+                cx.notify();
+                return;
+            };
+            tab.editor
+                .update(cx, |state, cx| state.set_selected_range(pos..pos, cx));
+            self.close_tools(w, cx);
+            self.schedule(cx);
             return;
         }
         let Some(line) = jump
@@ -422,13 +446,18 @@ impl Pad {
         line: u32,
         ink: u32,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
+    ) -> Option<AnyElement> {
         if !self.workspace.visible() {
             return None;
         }
         let button = |title: &'static str| {
             div()
                 .id(title)
+                .role(Role::Button)
+                .aria_label(title)
+                .border_1()
+                .border_color(rgb(line))
+                .text_center()
                 .px_2()
                 .py_1()
                 .cursor_pointer()
@@ -447,21 +476,88 @@ impl Pad {
             .p_2()
             .gap_1();
         if let Some(jump) = &self.workspace.jump {
-            row = row
-                .child("Go to line")
+            let t = &self.tabs[self.active];
+            let state = t.editor.read(cx);
+            let paged = t.file.as_ref().and_then(Source::page).is_some();
+            let offset = jump.offset && !paged;
+            let (here, limit) = if paged {
+                ("Paged file".to_owned(), "Scanned on demand".to_owned())
+            } else if offset {
+                (state.cursor().to_string(), state.text().len().to_string())
+            } else {
+                (
+                    (state.cursor_position().line + 1).to_string(),
+                    state.text().lines_len().to_string(),
+                )
+            };
+            let choice = |label: &'static str, value: bool| {
+                div()
+                    .id(label)
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .aria_selected(value == offset)
+                    .w(px(162.))
+                    .cursor_pointer()
+                    .child(format!(
+                        "{}  {label}",
+                        if offset == value { "◉" } else { "○" }
+                    ))
+                    .on_click(cx.listener(move |p, _, w, cx| {
+                        if let Some(j) = &mut p.workspace.jump {
+                            j.offset = value;
+                            j.message.clear();
+                            j.field.update(cx, |s, cx| {
+                                s.focus(w, cx);
+                                s.select_all(w, cx);
+                            });
+                            cx.notify();
+                        }
+                    }))
+            };
+            let label = |s: &'static str| div().w(px(162.)).flex_shrink_0().child(s);
+            let row = || div().flex().items_center().min_h(px(29.)).gap_2();
+            let body = div()
+                .flex()
+                .flex_col()
+                .p_3()
+                .gap_1()
                 .child(
-                    div()
-                        .w(px(150.))
-                        .child(Input::new(&jump.field).aria_label("Line number")),
+                    row()
+                        .child(choice("Line", false))
+                        .when(!paged, |s| s.child(choice("Offset", true))),
+                )
+                .child(row().child(label("You are here:")).child(here))
+                .child(
+                    row()
+                        .child(label("You want to go to:"))
+                        .child(div().flex_1().min_w_0().child(
+                            Input::new(&jump.field).aria_label(if offset {
+                                "Byte offset"
+                            } else {
+                                "Line number"
+                            }),
+                        ))
+                        .child(
+                            button("Go")
+                                .w(px(130.))
+                                .bg(rgb(ink))
+                                .text_color(rgb(soft))
+                                .hover(move |s| s.bg(rgb(ink)).opacity(0.85))
+                                .on_click(cx.listener(|p, _, w, cx| p.jump_to_line(w, cx))),
+                        ),
                 )
                 .child(
-                    button("Go")
-                        .bg(rgb(ink))
-                        .text_color(rgb(soft))
-                        .hover(|s| s.bg(rgb(ink)).opacity(0.85))
-                        .on_click(cx.listener(|p, _, w, cx| p.jump_to_line(w, cx))),
+                    row()
+                        .child(label("You can’t go further than:"))
+                        .child(div().flex_1().truncate().child(limit))
+                        .child(
+                            button("I'm going nowhere")
+                                .w(px(130.))
+                                .on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
+                        ),
                 )
-                .child(div().flex_1().truncate().child(jump.message.clone()));
+                .when(!jump.message.is_empty(), |s| s.child(jump.message.clone()));
+            return Some(self.tool_card("Go To…", 495., body, cx));
         } else {
             row = row
                 .child(div().flex_1().child(if self.workspace.recent.is_empty() {
@@ -520,7 +616,7 @@ impl Pad {
                     })),
             );
         }
-        Some(panel)
+        Some(self.tool_card("Recent Files", 640., panel, cx))
     }
 }
 

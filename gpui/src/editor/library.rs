@@ -123,7 +123,7 @@ impl Pad {
         line: u32,
         ink: u32,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
+    ) -> Option<AnyElement> {
         let name = self.library.name.as_ref()?;
         let button = |id: &'static str, primary: bool| {
             div()
@@ -146,8 +146,9 @@ impl Pad {
         let mut head = div()
             .flex()
             .gap_2()
+            .flex_wrap()
             .items_center()
-            .child("Saved macros")
+            .child("Name:")
             .child(
                 div()
                     .max_w(px(280.))
@@ -250,6 +251,6 @@ impl Pad {
                     })),
             );
         }
-        Some(panel)
+        Some(self.tool_card("Saved Macros", 625., panel, cx))
     }
 }

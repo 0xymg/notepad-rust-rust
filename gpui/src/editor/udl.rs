@@ -156,6 +156,7 @@ fn from_xml(xml: &str) -> Result<UserLanguage, String> {
 }
 
 pub(super) struct Designer {
+    comments: bool,
     fields: [Entity<InputState>; 7],
     original: Option<String>,
     ignore_case: bool,
@@ -204,6 +205,7 @@ impl Designer {
         fields[0].focus_handle(cx).focus(w, cx);
         Self {
             fields,
+            comments: false,
             original,
             ignore_case: d.ignore_case,
             confirm: false,
@@ -406,31 +408,24 @@ impl Pad {
                 .hover(move |s| s.bg(rgb(soft)))
                 .child(label)
         };
-        let fields = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(form.fields.iter().enumerate().map(|(i, f)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().w(px(115.)).flex_shrink_0().child(LABELS[i]))
-                    .child(Input::new(f).aria_label(LABELS[i]).flex_1())
-            }));
-        let list = div()
-            .id("definitions")
-            .flex()
-            .flex_wrap()
-            .gap_1()
-            .child(button("+ New").on_click(cx.listener(|p, _, w, cx| {
-                p.designer = Some(Designer::new(Default::default(), false, w, cx));
-                cx.notify();
-            })))
-            .child(
-                button("Import XML…").on_click(cx.listener(|p, _, w, cx| p.import_language(w, cx))),
-            )
-            .children(self.definitions.iter().enumerate().map(|(i, d)| {
+        let field = |i: usize| {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(108.))
+                        .flex_shrink_0()
+                        .text_right()
+                        .child(LABELS[i]),
+                )
+                .child(Input::new(&form.fields[i]).aria_label(LABELS[i]).flex_1())
+        };
+        let list = div().id("definitions").flex().flex_wrap().gap_1().children(
+            self.definitions.iter().enumerate().map(|(i, d)| {
                 div()
                     .id(("def", i))
                     .px_2()
@@ -448,7 +443,8 @@ impl Pad {
                             cx.notify();
                         }
                     }))
-            }));
+            }),
+        );
         let case_label = if form.ignore_case {
             "✓ Ignore case"
         } else {
@@ -461,28 +457,23 @@ impl Pad {
             }
         }));
         let hint = "Separate words with spaces. Custom extensions override built-in detection.";
-        let content = div()
+        let head = div()
             .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .child(list)
-            .child(div().text_color(rgb(muted)).child(hint))
-            .child(fields)
-            .child(div().flex().child(case_toggle));
-        let body = div()
-            .id("language-form")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .child(content);
-        let actions = div()
-            .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
-            .border_t_1()
-            .border_color(rgb(line))
-            .p_3()
+            .child(field(0))
+            .child(button("Create new…").on_click(cx.listener(|p, _, w, cx| {
+                p.designer = Some(Designer::new(Default::default(), false, w, cx));
+                cx.notify();
+            })))
+            .child(
+                button("Save language")
+                    .bg(rgb(ink))
+                    .text_color(rgb(bg))
+                    .hover(move |s| s.bg(rgb(ink)).opacity(0.85))
+                    .on_click(cx.listener(|p, _, w, cx| p.save_language(false, w, cx))),
+            )
             .when(form.original.is_some(), |s| {
                 s.child(
                     button(if form.confirm {
@@ -492,22 +483,89 @@ impl Pad {
                     })
                     .on_click(cx.listener(|p, _, w, cx| p.save_language(true, w, cx))),
                 )
-            })
-            .child(div().flex_1())
-            .child(button("Cancel").on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))))
+            });
+        let tabs = div()
+            .id("language-tabs")
+            .role(Role::TabList)
+            .flex()
+            .gap_1()
+            .border_b_1()
+            .border_color(rgb(line))
+            .children([("Keywords Lists", false), ("Comment & Number", true)].map(
+                |(name, comments)| {
+                    div()
+                        .id(name)
+                        .role(Role::Tab)
+                        .aria_label(name)
+                        .aria_selected(form.comments == comments)
+                        .px_3()
+                        .py_2()
+                        .rounded_t_md()
+                        .cursor_pointer()
+                        .when(form.comments == comments, |s| {
+                            s.bg(rgb(soft)).font_weight(FontWeight::MEDIUM)
+                        })
+                        .hover(move |s| s.bg(rgb(soft)))
+                        .child(name)
+                        .on_click(cx.listener(move |p, _, w, cx| {
+                            if let Some(form) = &mut p.designer {
+                                form.comments = comments;
+                                form.fields[if comments { 3 } else { 2 }]
+                                    .focus_handle(cx)
+                                    .focus(w, cx);
+                                cx.notify();
+                            }
+                        }))
+                },
+            ));
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .child(head)
             .child(
-                button("Save language")
-                    .bg(rgb(ink))
-                    .text_color(rgb(bg))
-                    .hover(move |s| s.bg(rgb(ink)).opacity(0.85))
-                    .on_click(cx.listener(|p, _, w, cx| p.save_language(false, w, cx))),
-            );
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        button("Import XML…")
+                            .on_click(cx.listener(|p, _, w, cx| p.import_language(w, cx))),
+                    )
+                    .child(case_toggle)
+                    .child(field(1)),
+            )
+            .when(!self.definitions.is_empty(), |s| s.child(list))
+            .child(tabs)
+            .when(form.comments, |s| {
+                s.child(field(3)).child(field(4)).child(field(5))
+            })
+            .when(!form.comments, |s| {
+                s.child(field(2))
+                    .child(field(6))
+                    .child(div().text_color(rgb(muted)).child(hint))
+            });
+        let body = div()
+            .id("language-form")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(content);
+        let actions = div()
+            .flex()
+            .justify_end()
+            .p_3()
+            .border_t_1()
+            .border_color(rgb(line))
+            .child(button("Close").on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))));
         let card = div()
             .flex()
             .flex_col()
-            .w(px(570.))
+            .w(px(736.))
             .max_w_full()
-            .h(px(550.))
+            .h(px(455.))
             .max_h_full()
             .rounded_lg()
             .shadow_lg()

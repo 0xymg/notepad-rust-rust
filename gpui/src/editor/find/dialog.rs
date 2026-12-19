@@ -1,0 +1,740 @@
+use super::*;
+use TabKind::*;
+use chrome::Colors;
+
+impl TabKind {
+    fn title(self) -> &'static str {
+        match self {
+            Find => "Find",
+            Replace => "Replace",
+            Files => "Find in Files",
+            Mark => "Mark",
+        }
+    }
+}
+
+impl Panel {
+    fn bounds(&self, w: &Window) -> Bounds<Pixels> {
+        let viewport = w.viewport_size();
+        let width = px(656.).min(viewport.width - px(16.));
+        let height = px(412.).min(viewport.height - px(16.));
+        let max_x = viewport.width - width - px(8.);
+        let max_y = viewport.height - height - px(8.);
+        let origin = self.position.unwrap_or(point(max_x - px(12.), px(114.)));
+        Bounds::new(
+            point(origin.x.clamp(px(8.), max_x), origin.y.clamp(px(8.), max_y)),
+            size(width, height),
+        )
+    }
+}
+
+fn button(label: &'static str, primary: bool, colors: Colors) -> Stateful<Div> {
+    let Colors {
+        bg,
+        ink,
+        line,
+        soft,
+        ..
+    } = colors;
+    div()
+        .id(label)
+        .role(Role::Button)
+        .aria_label(label)
+        .flex()
+        .justify_center()
+        .items_center()
+        .text_center()
+        .min_h(px(27.))
+        .px_2()
+        .py_1()
+        .rounded(px(5.))
+        .border_1()
+        .border_color(rgb(if primary { ink } else { line }))
+        .bg(rgb(if primary { ink } else { bg }))
+        .text_color(rgb(if primary { bg } else { ink }))
+        .hover(move |s| {
+            if primary {
+                s.opacity(0.85)
+            } else {
+                s.bg(rgb(soft))
+            }
+        })
+        .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+        .cursor_pointer()
+        .child(
+            div()
+                .min_w_0()
+                .max_w_full()
+                .whitespace_normal()
+                .child(match label {
+                    "Find All in All Opened Documents" => "Find All in All\nOpened Documents",
+                    "Find All in Current Document" => "Find All in\nCurrent Document",
+                    _ => label,
+                }),
+        )
+}
+
+fn option(
+    label: &'static str,
+    checked: bool,
+    radio: bool,
+    colors: Colors,
+    change: impl Fn(&mut Panel) + 'static,
+    cx: &Context<Pad>,
+) -> Stateful<Div> {
+    let Colors {
+        ink,
+        bg,
+        line,
+        muted,
+        ..
+    } = colors;
+    div()
+        .id(label)
+        .role(Role::Button)
+        .aria_label(label)
+        .aria_selected(checked)
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_h(px(21.))
+        .cursor_pointer()
+        .hover(move |s| s.bg(rgb(line)))
+        .child(
+            div()
+                .size(px(14.))
+                .flex_shrink_0()
+                .flex()
+                .justify_center()
+                .items_center()
+                .border_1()
+                .border_color(rgb(if checked { ink } else { muted }))
+                .bg(rgb(bg))
+                .rounded(px(if radio { 7. } else { 3. }))
+                .when(checked && radio, |s| {
+                    s.child(div().rounded_full().size(px(8.)).bg(rgb(ink)))
+                })
+                .when(checked && !radio, |s| {
+                    s.bg(rgb(ink)).text_color(rgb(bg)).child("✓")
+                }),
+        )
+        .child(label)
+        .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+        .on_click(cx.listener(move |pad, _, _, cx| {
+            if let Some(panel) = &mut pad.find {
+                panel.reset();
+                change(panel);
+                cx.notify();
+            }
+        }))
+}
+
+fn field(label: &'static str, input: impl IntoElement, narrow: bool) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_h(px(31.))
+        .child(
+            div()
+                .flex_shrink_0()
+                .w(px(if narrow { 76. } else { 95. }))
+                .text_right()
+                .child(label),
+        )
+        .child(div().flex_1().min_w_0().child(input))
+}
+
+impl Pad {
+    pub(in crate::editor) fn find_contains(&self, pos: Point<Pixels>, w: &Window) -> bool {
+        self.find
+            .as_ref()
+            .is_some_and(|s| !s.collapsed && s.bounds(w).contains(&pos))
+    }
+
+    pub(in crate::editor) fn find_panel(
+        &self,
+        colors: Colors,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let panel = self.find.as_ref().filter(|s| !s.collapsed)?;
+        let Colors {
+            bg,
+            ink,
+            line,
+            muted,
+            soft,
+        } = colors;
+        let bounds = panel.bounds(w);
+        let narrow = bounds.size.width < px(560.);
+        let paged = self.tabs[self.active]
+            .file
+            .as_ref()
+            .and_then(Source::page)
+            .is_some();
+        let tab = panel.tab;
+        let selection = panel.scope == Scope::Selection;
+        let can_step = !selection
+            && ((!paged && matches!(tab, Find | Replace))
+                || (tab == Find && panel.scope == Scope::Page));
+        let title = div()
+            .flex()
+            .items_center()
+            .bg(rgb(soft))
+            .h(px(32.))
+            .flex_shrink_0()
+            .px_3()
+            .border_b_1()
+            .border_color(rgb(line))
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(tab.title())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |p, ev: &MouseDownEvent, w, _| {
+                            w.prevent_default();
+                            if let Some(s) = &mut p.find {
+                                s.drag = Some(ev.position - bounds.origin);
+                            }
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("close-find")
+                    .role(Role::Button)
+                    .aria_label("Close search")
+                    .text_size(px(17.))
+                    .cursor_pointer()
+                    .px_1()
+                    .rounded_sm()
+                    .hover(move |s| s.bg(rgb(line)))
+                    .child("×")
+                    .on_click(cx.listener(|p, _, w, cx| p.hide_find(w, cx))),
+            );
+        let tabs = div()
+            .id("find-tabs")
+            .role(Role::TabList)
+            .flex()
+            .items_end()
+            .px_3()
+            .pt_2()
+            .bg(rgb(soft))
+            .flex_shrink_0()
+            .children([Find, Replace, Files, Mark].into_iter().map(|kind| {
+                let active = tab == kind;
+                div()
+                    .id(kind.title())
+                    .role(Role::Tab)
+                    .aria_label(kind.title())
+                    .aria_selected(active)
+                    .px_3()
+                    .py_1()
+                    .rounded_t_md()
+                    .cursor_pointer()
+                    .text_color(rgb(if active { ink } else { muted }))
+                    .when(active, |s| s.bg(rgb(bg)).font_weight(FontWeight::MEDIUM))
+                    .when(!active, |s| {
+                        s.hover(move |s| s.text_color(rgb(ink)).bg(rgb(line)))
+                    })
+                    .child(kind.title())
+                    .on_click(cx.listener(move |p, _, w, cx| p.show_find(kind, w, cx)))
+            }));
+        let mut fields = div().flex().flex_col().min_h(px(74.)).gap_1().child(field(
+            "Find what:",
+            Input::new(&panel.needle)
+                .aria_label("Find what")
+                .cleanable(true),
+            narrow,
+        ));
+        if tab == Replace {
+            fields = fields.child(field(
+                "Replace with:",
+                Input::new(&panel.replacement)
+                    .aria_label("Replace with")
+                    .cleanable(true),
+                narrow,
+            ));
+        }
+        if tab == Files {
+            let path = panel
+                .folder
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "Choose a folder".into());
+            fields = fields
+                .child(field(
+                    "Filters:",
+                    Input::new(&panel.filters).aria_label("Filters"),
+                    narrow,
+                ))
+                .child(field(
+                    "Directory:",
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().flex_1().min_w_0().truncate().child(path))
+                        .child(
+                            button("Browse…", false, colors)
+                                .on_click(cx.listener(|p, _, w, cx| p.folder_dialog(w, cx))),
+                        ),
+                    narrow,
+                ));
+        }
+        let mut options = div()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .min_h(px(if tab == Files { 78. } else { 92. }))
+            .pl_1();
+        if tab == Mark {
+            options = options.child(option(
+                "Purge for each search",
+                panel.purge,
+                false,
+                colors,
+                |s| s.purge = !s.purge,
+                cx,
+            ));
+        }
+        if can_step {
+            options = options.child(option(
+                "Backward direction",
+                panel.backward,
+                false,
+                colors,
+                |s| s.backward = !s.backward,
+                cx,
+            ));
+        }
+        options = options
+            .child(option(
+                "Match whole word only",
+                panel.word,
+                false,
+                colors,
+                |s| s.word = !s.word,
+                cx,
+            ))
+            .child(option(
+                "Match case",
+                panel.case,
+                false,
+                colors,
+                |s| s.case = !s.case,
+                cx,
+            ));
+        if can_step {
+            options = options.child(option(
+                "Wrap around",
+                panel.wrap,
+                false,
+                colors,
+                |s| s.wrap = !s.wrap,
+                cx,
+            ));
+        }
+        let mut checks = div().flex().flex_col().gap_1();
+        if tab == Files {
+            checks = checks.child(option(
+                "In all sub-folders",
+                panel.recursive,
+                false,
+                colors,
+                |s| s.recursive = !s.recursive,
+                cx,
+            ));
+        }
+        if tab != Files {
+            checks = checks.child(option(
+                "In selection",
+                selection,
+                false,
+                colors,
+                |s| {
+                    s.scope = if s.scope == Scope::Selection {
+                        Scope::Document
+                    } else {
+                        Scope::Selection
+                    };
+                },
+                cx,
+            ));
+        }
+        if tab == Find && paged {
+            checks = checks.child(option(
+                "Current page only",
+                panel.scope == Scope::Page,
+                false,
+                colors,
+                |s| {
+                    s.scope = if s.scope == Scope::Page {
+                        Scope::Document
+                    } else {
+                        Scope::Page
+                    };
+                },
+                cx,
+            ));
+        }
+        let mut modes = div()
+            .flex()
+            .flex_col()
+            .border_1()
+            .rounded_md()
+            .border_color(rgb(line))
+            .px_2()
+            .py_1()
+            .mt_1()
+            .child(
+                div()
+                    .text_color(rgb(muted))
+                    .text_size(px(11.))
+                    .child("Search Mode"),
+            );
+        for (label, mode) in [
+            ("Normal", Mode::Literal),
+            (r"Extended (\n, \r, \t)", Mode::Escaped),
+            ("Regular expression", Mode::Regex),
+        ] {
+            let choice = option(
+                label,
+                panel.mode == mode,
+                true,
+                colors,
+                move |s| s.mode = mode,
+                cx,
+            );
+            if mode == Mode::Regex && panel.mode == mode {
+                modes = modes.child(div().flex().flex_wrap().gap_x_3().child(choice).child(
+                    option(
+                        ". matches newline",
+                        panel.dot_all,
+                        false,
+                        colors,
+                        |s| s.dot_all = !s.dot_all,
+                        cx,
+                    ),
+                ));
+            } else {
+                modes = modes.child(choice);
+            }
+        }
+        let left = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(fields)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(if tab == Files { 82. } else { 97. }))
+                    .items_end()
+                    .justify_between()
+                    .when(narrow, |s| s.flex_col().items_start())
+                    .child(options)
+                    .child(
+                        div()
+                            .when(!narrow && tab != Files, |s| s.self_start().pt_1())
+                            .child(checks),
+                    ),
+            )
+            .child(modes);
+        let mut right = div()
+            .flex()
+            .flex_col()
+            .w(px(if narrow { 133. } else { 186. }))
+            .flex_shrink_0()
+            .gap_1();
+        let run = |label, primary, action| {
+            button(label, primary, colors)
+                .on_click(cx.listener(move |p, _, w, cx| p.search(action, w, cx)))
+        };
+        if panel.job.is_some() {
+            right = right.child(button("Stop", true, colors).on_click(cx.listener(
+                |p, _, _, cx| {
+                    if let Some(s) = &mut p.find {
+                        s.reset();
+                        cx.notify();
+                    }
+                },
+            )));
+        } else {
+            if can_step {
+                right = right.child(run(
+                    if panel.backward {
+                        "Find Previous"
+                    } else {
+                        "Find Next"
+                    },
+                    true,
+                    SearchAction::Step,
+                ));
+            }
+            match tab {
+                Find => {
+                    if !paged || panel.scope != Scope::Document {
+                        right = right.child(run("Count", false, SearchAction::Count));
+                    }
+                    right = right
+                        .child(run(
+                            match panel.scope {
+                                Scope::Selection => "Find All in Selection",
+                                Scope::Page if paged => "Find All on Page",
+                                _ if paged => "Find All in All Pages",
+                                _ => "Find All in Current Document",
+                            },
+                            !can_step,
+                            SearchAction::Find,
+                        ))
+                        .child(run(
+                            "Find All in All Opened Documents",
+                            false,
+                            SearchAction::AllTabs,
+                        ));
+                }
+                Replace if !paged => {
+                    if can_step {
+                        right = right.child(run("Replace", false, SearchAction::ReplaceOne));
+                    }
+                    right = right.child(run("Replace All", !can_step, SearchAction::Replace));
+                }
+                Files => right = right.child(run("Find All", true, SearchAction::Find)),
+                Mark if !paged => {
+                    right = right
+                        .child(run("Bookmark All", true, SearchAction::Bookmark))
+                        .child(
+                            button("Clear Bookmarks", false, colors).on_click(cx.listener(
+                                |p, _, w, cx| {
+                                    if let Some(s) = &mut p.find {
+                                        s.reset();
+                                    }
+                                    w.dispatch_action(Box::new(ClearMarks), cx);
+                                },
+                            )),
+                        )
+                        .child(button("Copy Bookmarked Lines", false, colors).on_click(
+                            cx.listener(|p, _, w, cx| {
+                                p.marked_lines(bookmarks::Operation::Copy, w, cx)
+                            }),
+                        ));
+                }
+                _ => {
+                    right = right.child(
+                        div()
+                            .text_color(rgb(muted))
+                            .child("Paged files are read-only."),
+                    )
+                }
+            }
+        }
+        let transparency = div()
+            .flex()
+            .flex_col()
+            .border_1()
+            .rounded_md()
+            .border_color(rgb(line))
+            .px_2()
+            .py_1()
+            .mt_1()
+            .child(option(
+                "Transparency",
+                panel.transparency,
+                false,
+                colors,
+                |s| s.transparency = !s.transparency,
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .when(!panel.transparency, |s| s.opacity(0.55))
+                    .child(option(
+                        "On losing focus",
+                        !panel.always,
+                        true,
+                        colors,
+                        |s| {
+                            s.transparency = true;
+                            s.always = false;
+                        },
+                        cx,
+                    ))
+                    .child(option(
+                        "Always",
+                        panel.always,
+                        true,
+                        colors,
+                        |s| {
+                            s.transparency = true;
+                            s.always = true;
+                        },
+                        cx,
+                    )),
+            );
+        right = right.child(div().flex_1()).child(
+            button("Close", false, colors).on_click(cx.listener(|p, _, w, cx| p.hide_find(w, cx))),
+        );
+        right = right.child(transparency);
+        let fade = panel.transparency
+            && (panel.always || self.tabs[self.active].editor.focus_handle(cx).is_focused(w));
+        let hint = match tab {
+            Find => "Find text in the active document or all open tabs.",
+            Replace => "Replace a selected match or find the next one.",
+            Files => "Separate filename filters with semicolons, e.g. *.rs;*.toml.",
+            Mark => "Add matching lines to this tab’s bookmarks.",
+        };
+        let message = if panel.message.is_empty() {
+            hint.to_owned()
+        } else {
+            panel.message.clone()
+        };
+        let content = div()
+            .id("find-form")
+            .overflow_y_scroll()
+            .min_h_0()
+            .flex_1()
+            .child(
+                div()
+                    .flex()
+                    .min_h(px(311.))
+                    .p_3()
+                    .gap_3()
+                    .child(left)
+                    .child(right),
+            );
+        Some(
+            div()
+                .id("search-dialog")
+                .when(fade, |s| s.opacity(0.70))
+                .role(Role::Dialog)
+                .aria_label(tab.title())
+                .absolute()
+                .left(bounds.origin.x)
+                .top(bounds.origin.y)
+                .w(bounds.size.width)
+                .h(bounds.size.height)
+                .occlude()
+                .shadow_lg()
+                .rounded_lg()
+                .overflow_hidden()
+                .border_1()
+                .border_color(rgb(line))
+                .bg(rgb(bg))
+                .flex()
+                .flex_col()
+                .on_mouse_move(cx.listener(|p, ev: &MouseMoveEvent, _, cx| {
+                    if let Some(s) = &mut p.find
+                        && let Some(delta) = s.drag
+                        && ev.dragging()
+                    {
+                        s.position = Some(ev.position - delta);
+                        cx.notify();
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|p, _, _, _| {
+                        if let Some(s) = &mut p.find {
+                            s.drag = None;
+                        }
+                    }),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|p, _, _, _| {
+                        if let Some(s) = &mut p.find {
+                            s.drag = None;
+                        }
+                    }),
+                )
+                .child(title)
+                .child(tabs)
+                .child(content)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .bg(rgb(soft))
+                        .border_t_1()
+                        .border_color(rgb(line))
+                        .px_3()
+                        .py_1()
+                        .text_color(rgb(muted))
+                        .truncate()
+                        .child(message),
+                )
+                .into_any_element(),
+        )
+    }
+
+    pub(in crate::editor) fn find_results(
+        &self,
+        colors: Colors,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let panel = self.find.as_ref().filter(|s| !s.rows.is_empty())?;
+        let tab = panel.tab;
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(rgb(colors.line))
+                .bg(rgb(colors.soft))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .px_2()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .child(format!("Search results   ·   {}", panel.message)),
+                        )
+                        .child(
+                            button("Edit search", false, colors)
+                                .on_click(cx.listener(move |p, _, w, cx| p.show_find(tab, w, cx))),
+                        )
+                        .child(
+                            button("Close results", false, colors)
+                                .on_click(cx.listener(|p, _, w, cx| p.hide_find(w, cx))),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("search-results")
+                        .max_h(px(168.).min(w.viewport_size().height * 0.25))
+                        .overflow_y_scroll()
+                        .children(panel.rows.iter().enumerate().map(|(i, row)| {
+                            div()
+                                .id(("search-result", i))
+                                .px_2()
+                                .py_1()
+                                .truncate()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(rgb(colors.line)))
+                                .child(format!(
+                                    "{}  ·  {}     {}",
+                                    row.label, row.hit.line, row.hit.preview
+                                ))
+                                .on_click(cx.listener(move |p, _, w, cx| p.jump(i, w, cx)))
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+}

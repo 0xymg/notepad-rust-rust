@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct Mapper {
+    macros: bool,
     extra: BTreeMap<String, String>,
     defaults: Vec<KeyBinding>,
     listener: Option<Subscription>,
@@ -14,6 +15,7 @@ fn commands() -> Vec<(SharedString, Box<dyn Action>)> {
     document_menus(languages::AUTO, &[], 0, &[], false)
         .into_iter()
         .flat_map(|m| m.items)
+        .chain(bookmarks::menu().items)
         .filter_map(|item| {
             if let MenuItem::Action { name, action, .. } = item
                 && !action.as_any().is::<syntax::SetLanguage>()
@@ -144,59 +146,146 @@ impl Pad {
         };
         let bindings = cx.key_bindings();
         let keys = bindings.borrow();
-        div().flex().flex_col().gap_2().child(msg.to_owned()).child(
-            div()
-                .id("shortcut-commands")
-                .h(px(255.))
-                .overflow_y_scroll()
-                .child(div().flex().flex_col().children(commands().into_iter().map(
-                    |(label, action)| {
-                        let command = action.name();
-                        let custom = self.shortcuts.extra.contains_key(command);
-                        let shortcut = keys
-                            .bindings_for_action(action.as_ref())
-                            .next_back()
-                            .and_then(|b| b.keystrokes().first())
-                            .map(|s| s.unparse(cx.platform_info().os))
-                            .unwrap_or_else(|| "—".into());
+        let macro_tab = self.shortcuts.macros;
+        let tabs = div()
+            .flex()
+            .gap_1()
+            .id("shortcut-tabs")
+            .role(Role::TabList)
+            .children(
+                [("Main menu", false), ("Macros", true)].map(|(name, macros)| {
+                    div()
+                        .id(name)
+                        .role(Role::Tab)
+                        .aria_label(name)
+                        .aria_selected(macros == macro_tab)
+                        .rounded_t_md()
+                        .px_3()
+                        .py_2()
+                        .cursor_pointer()
+                        .when(macros == macro_tab, |s| {
+                            s.bg(rgb(colors.soft)).font_weight(FontWeight::MEDIUM)
+                        })
+                        .hover(move |s| s.bg(rgb(colors.soft)))
+                        .child(name)
+                        .on_click(cx.listener(move |p, _, _, cx| {
+                            p.shortcuts.cancel();
+                            p.shortcuts.macros = macros;
+                            cx.notify();
+                        }))
+                }),
+            );
+        let entries = commands().into_iter().filter(move |(_, a)| {
+            let action = a.as_any();
+            macro_tab
+                == (action.is::<RecordMacro>()
+                    || action.is::<PlayMacro>()
+                    || action.is::<SavedMacros>()
+                    || action.is::<ClearMacro>())
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(tabs)
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .px_2()
+                    .py_1()
+                    .bg(rgb(colors.soft))
+                    .child("Name")
+                    .child("Shortcut"),
+            )
+            .child(
+                div()
+                    .id("shortcut-commands")
+                    .h(px(255.))
+                    .overflow_y_scroll()
+                    .child(
                         div()
                             .flex()
-                            .items_center()
-                            .child(
+                            .flex_col()
+                            .children(entries.map(|(label, action)| {
+                                let command = action.name();
+                                let custom = self.shortcuts.extra.contains_key(command);
+                                let shortcut = keys
+                                    .bindings_for_action(action.as_ref())
+                                    .next_back()
+                                    .and_then(|b| b.keystrokes().first())
+                                    .map(|s| s.unparse(cx.platform_info().os))
+                                    .unwrap_or_else(|| "—".into());
                                 div()
-                                    .id(command)
-                                    .role(Role::Button)
-                                    .aria_label(label.clone())
-                                    .flex_1()
-                                    .min_w_0()
                                     .flex()
                                     .items_center()
-                                    .justify_between()
-                                    .px_2()
-                                    .py_1()
-                                    .cursor_pointer()
-                                    .rounded_md()
-                                    .hover(move |s| s.bg(rgb(colors.soft)))
-                                    .child(div().flex_1().truncate().child(label.clone()))
-                                    .child(div().text_color(rgb(colors.muted)).child(shortcut))
-                                    .on_click(cx.listener(move |p, _, _, cx| {
-                                        p.capture_shortcut(command, label.clone(), cx)
-                                    })),
-                            )
-                            .when(custom, |s| {
-                                s.child(
-                                    div()
-                                        .id(SharedString::from(format!("reset-{command}")))
-                                        .cursor_pointer()
-                                        .px_2()
-                                        .child("Reset")
-                                        .on_click(cx.listener(move |p, _, _, cx| {
-                                            p.assign_key(command, None, cx)
-                                        })),
-                                )
-                            })
-                    },
-                ))),
-        )
+                                    .child(
+                                        div()
+                                            .id(command)
+                                            .role(Role::Button)
+                                            .aria_label(label.clone())
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .px_2()
+                                            .py_1()
+                                            .cursor_pointer()
+                                            .rounded_md()
+                                            .hover(move |s| s.bg(rgb(colors.soft)))
+                                            .child(div().flex_1().truncate().child(label.clone()))
+                                            .child(
+                                                div().text_color(rgb(colors.muted)).child(shortcut),
+                                            )
+                                            .on_click(cx.listener(move |p, _, _, cx| {
+                                                p.capture_shortcut(command, label.clone(), cx)
+                                            })),
+                                    )
+                                    .when(custom, |s| {
+                                        s.child(
+                                            div()
+                                                .id(SharedString::from(format!("reset-{command}")))
+                                                .cursor_pointer()
+                                                .px_2()
+                                                .child("Reset")
+                                                .on_click(cx.listener(move |p, _, _, cx| {
+                                                    p.assign_key(command, None, cx)
+                                                })),
+                                        )
+                                    })
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .py_1()
+                    .text_color(rgb(colors.muted))
+                    .child(msg.to_owned()),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn bookmark_menu_actions_are_mappable_once() {
+        let actions = super::commands();
+        let mut count = 0;
+        for item in super::bookmarks::menu().items {
+            if let super::MenuItem::Action { action, .. } = item {
+                assert_eq!(
+                    actions
+                        .iter()
+                        .filter(|(_, other)| other.name() == action.name())
+                        .count(),
+                    1,
+                    "{}",
+                    action.name()
+                );
+                count += 1;
+            }
+        }
+        assert_eq!(count, 9);
     }
 }
