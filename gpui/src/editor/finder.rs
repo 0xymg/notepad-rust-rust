@@ -5,9 +5,28 @@ use url::Url;
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
+    #[cfg(not(feature = "diagnostics"))]
+    fn nrr_startup_check();
+    fn nrr_is_default_text() -> std::ffi::c_int;
     fn nrr_manage_finder();
     fn nrr_finder_enabled() -> std::ffi::c_int;
     fn nrr_default_text();
+}
+
+#[cfg(all(target_os = "macos", not(feature = "diagnostics")))]
+pub(crate) fn startup_check() {
+    // SAFETY: GPUI runs the first frame callback on the AppKit main thread.
+    unsafe { nrr_startup_check() }
+}
+
+pub(super) fn is_default_text() -> bool {
+    #[cfg(target_os = "macos")]
+    // SAFETY: the File Association panel refreshes on the main thread.
+    unsafe {
+        nrr_is_default_text() != 0
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 pub(super) fn extension_enabled() -> bool {

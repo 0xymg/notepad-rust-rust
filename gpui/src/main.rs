@@ -80,6 +80,8 @@ fn main() {
                     editor::Pad::receive_files(requests, window, cx);
                     pad
                 });
+                #[cfg(all(feature = "editor", target_os = "macos", not(feature = "diagnostics")))]
+                window.on_next_frame(|_, _| editor::finder::startup_check());
                 #[cfg(not(feature = "editor"))]
                 let view = cx.new(|_| Shell);
                 #[cfg(feature = "diagnostics")]

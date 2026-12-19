@@ -49,6 +49,7 @@ pub(super) struct Settings {
     pub visible: bool,
     pub page: Page,
     finder_enabled: bool,
+    default_text: bool,
     pending: Vec<Change>,
 }
 
@@ -402,6 +403,7 @@ impl Pad {
     pub(super) fn refresh_finder_status(&mut self, cx: &mut Context<Self>) {
         if self.settings.visible && self.settings.page == Page::FileAssociation {
             self.settings.finder_enabled = finder::extension_enabled();
+            self.settings.default_text = finder::is_default_text();
             cx.notify();
         }
     }
@@ -642,9 +644,13 @@ impl Pad {
                     })))),
             Page::FileAssociation => centered()
                 .child(group("Default editor")
-                    .child(format!("Open plain text files (.txt) in {}.", PRODUCT.trim()))
-                    .child(row().child(button("Set as default…")
-                        .on_click(cx.listener(|_,_,_,_| finder::default_text()))))
+                    .child(if self.settings.default_text {
+                        format!("{} is the default for plain text files (.txt).", PRODUCT.trim())
+                    } else {
+                        format!("Open plain text files (.txt) in {}.", PRODUCT.trim())
+                    })
+                    .when(!self.settings.default_text, |g| g.child(row().child(button("Set as default…")
+                        .on_click(cx.listener(|_,_,_,_| finder::default_text())))))
                     .child("For other types, select a file in Finder and use Get Info → Open with → Change All."))
                 .child(group("Finder context menu")
                     .child(if self.settings.finder_enabled {

@@ -10,6 +10,10 @@ To use the short name in your shell after installation, run `alias nrr='open -a 
 
 Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the package and Finder extension are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
 
+At launch, the installed app checks the Finder extension and the default editor for `.txt` after opening the first window. If the extension is off, the warning opens System Settings. If the extension is missing from the app bundle, reinstall the complete app. **Not Now** postpones setup until the next launch.
+
+If another editor handles plain text, choose **Set as Default** or **Keep Current Editor**. When the Finder warning is also present, the same choice appears as a checked box. Clear it before continuing to keep the current editor. NotepadRR remembers that decision and still checks Finder on later launches. Changing the default may open a macOS confirmation. Source code and structured files remain available through Open With.
+
 **Open With** works independently of the extension. Select text files and choose NotepadRR from the standard Finder menu. A new launch waits for session recovery, then opens the files in tabs. Selecting a file already open activates its tab and keeps unsaved changes.
 
 **Settings → Preferences → File Association → Set as default…** asks before changing the macOS handler for the plain text type associated with `.txt`. To choose another type or undo a change, select a representative file in Finder, press ⌘I, choose the app under **Open with** and click **Change All**.

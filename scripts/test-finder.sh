@@ -13,3 +13,7 @@ xcrun clang -Wall -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
     -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
     -framework FinderSync mac/Finder/MenuIconTests.m -o "$contents/MacOS/MenuTest"
 "$contents/MacOS/MenuTest"
+xcrun clang -Wall -Wextra -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
+    -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
+    -framework FinderSync mac/Finder/SetupTests.m -o "$stage/SetupTests"
+"$stage/SetupTests"

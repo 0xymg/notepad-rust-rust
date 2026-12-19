@@ -30,7 +30,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>25</string>
+<key>CFBundleVersion</key><string>27</string>
 <key>CFBundleShortVersionString</key><string>0.9.9</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -44,11 +44,16 @@ from pathlib import Path
 path = Path(sys.argv[1])
 info = plistlib.loads(path.read_bytes())
 info["CFBundleDocumentTypes"] = [{
+    "CFBundleTypeName": "Plain text",
+    "CFBundleTypeRole": "Editor",
+    "LSHandlerRank": "Default",
+    "LSItemContentTypes": ["public.plain-text"],
+}, {
     "CFBundleTypeName": "Text and source code",
     "CFBundleTypeRole": "Editor",
     "LSHandlerRank": "Alternate",
     "LSItemContentTypes": [
-        "public.plain-text", "public.source-code", "public.script",
+        "public.source-code", "public.script",
         "public.utf8-plain-text", "public.utf16-plain-text",
         "public.json", "public.xml", "public.html", "public.yaml",
         "public.delimited-values-text", "public.comma-separated-values-text",
