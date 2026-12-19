@@ -8,7 +8,10 @@ fn main() {
     println!("cargo:rerun-if-changed={source}");
     println!("cargo:rerun-if-changed=../mac/Finder/WelcomePanel.h");
     println!("cargo:rerun-if-changed=../mac/Finder/WelcomePanel.m");
+    println!("cargo:rerun-if-changed=../mac/Finder/Selection.h");
+    println!("cargo:rerun-if-changed=../mac/Finder/Selection.m");
     cc::Build::new()
+        .file("../mac/Finder/Selection.m")
         .file("../mac/Finder/WelcomePanel.m")
         .file(source)
         .flag("-fobjc-arc")

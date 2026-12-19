@@ -11,9 +11,12 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$icon" "$contents/Resources/"
 xcrun clang -Wall -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
     -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
-    -framework FinderSync mac/Finder/MenuIconTests.m -o "$contents/MacOS/MenuTest"
+    -framework FinderSync mac/Finder/MenuIconTests.m mac/Finder/Selection.m -o "$contents/MacOS/MenuTest"
 "$contents/MacOS/MenuTest"
 xcrun clang -Wall -Wextra -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
     -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
     -framework FinderSync mac/Finder/SetupTests.m mac/Finder/WelcomePanel.m mac/Finder/Preferences.m -o "$stage/SetupTests"
 "$stage/SetupTests"
+xcrun clang -Wall -Wextra -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
+    -framework Foundation -framework AppKit mac/Finder/SelectionTests.m -o "$stage/SelectionTests"
+"$stage/SelectionTests"

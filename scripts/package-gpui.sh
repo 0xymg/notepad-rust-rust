@@ -5,6 +5,8 @@ name=$(cat PRODUCT_NAME)
 [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9.\ _-]*$ ]] || exit 1
 id="me.ymg.notepadrr"
 short_name=nrr
+version=$(awk -F '"' '/^version = "/ {print $2; exit}' gpui/Cargo.toml)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 if [[ "${1:-}" == "--diagnostics" ]]; then
     directory=$(mktemp -d "$PWD/target/test-gpui-XXXXXX")
     id="$id.check.$(basename "$directory")"
@@ -30,8 +32,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>29</string>
-<key>CFBundleShortVersionString</key><string>0.9.9</string>
+<key>CFBundleVersion</key><string>30</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>
@@ -63,7 +65,7 @@ info["CFBundleDocumentTypes"] = [{
 }]
 info["CFBundleURLTypes"] = [{
     "CFBundleURLName": info["CFBundleIdentifier"] + ".new",
-    "CFBundleURLSchemes": ["nrr-new"],
+    "CFBundleURLSchemes": ["nrr-new", "nrr-open"],
     "CFBundleTypeRole": "Editor",
 }]
 path.write_bytes(plistlib.dumps(info))

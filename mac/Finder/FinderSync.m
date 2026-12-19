@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import "Selection.h"
 #import <FinderSync/FinderSync.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -134,16 +135,19 @@ static NSMenuItem *item(NSString *label, SEL action, MenuIcon icon) {
     return menu;
 }
 
-- (void)deliver:(NSArray<NSURL *> *)urls {
-    if (!urls.count) return;
+- (void)deliver:(NSURL *)request {
+    if (!request) return;
     NSURL *app = NSBundle.mainBundle.bundleURL;
     // NotepadRR.app/Contents/PlugIns/NotepadRR.appex
     for (int i = 0; i < 3; i++) app = app.URLByDeletingLastPathComponent;
     if (![app.pathExtension isEqual:@"app"]) return;
-    [NSWorkspace.sharedWorkspace openURLs:urls withApplicationAtURL:app
+    [NSWorkspace.sharedWorkspace openURLs:@[request] withApplicationAtURL:app
         configuration:[NSWorkspaceOpenConfiguration configuration]
         completionHandler:^(NSRunningApplication *running, NSError *error) {
-            if (error) NSLog(@"NotepadRR could not launch (%ld)", (long)error.code);
+            if (error) {
+                NRRDiscardSelection(request);
+                NSLog(@"NotepadRR could not launch (%ld)", (long)error.code);
+            }
         }];
 }
 
@@ -154,13 +158,20 @@ static NSMenuItem *item(NSString *label, SEL action, MenuIcon icon) {
     request.scheme = @"nrr-new";
     request.host = kind;
     request.path = folder.path;
-    if (request.URL) [self deliver:@[request.URL]];
+    [self deliver:request.URL];
 }
 
 - (IBAction)newText:(id)sender { [self create:@"text"]; }
 - (IBAction)newRich:(id)sender { [self create:@"rich"]; }
 - (IBAction)newBlank:(id)sender { [self create:@"blank"]; }
 - (IBAction)openText:(id)sender {
-    [self deliver:FIFinderSyncController.defaultController.selectedItemURLs];
+    NSArray<NSURL *> *urls = FIFinderSyncController.defaultController.selectedItemURLs;
+    for (NSURL *url in urls) if (!isText(url)) return;
+    NSURL *request = NRRPublishSelection(urls);
+    if (!request) {
+        NSLog(@"NotepadRR could not prepare the Finder selection");
+        return;
+    }
+    [self deliver:request];
 }
 @end

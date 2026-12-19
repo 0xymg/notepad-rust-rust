@@ -23,6 +23,10 @@ The first time you open a version with **Welcome to NotepadRR**, the editor show
 
 **Start Editing** or Escape closes the welcome screen without changing either setting. On later launches, the editor only shows a reminder if the Finder extension is off or missing. **Not Now** dismisses that reminder until the next launch. If the extension is missing, reinstall the complete app from the disk image.
 
+**Open with NotepadRR** in the Finder extension sends the selected paths to the editor using a temporary named pasteboard. The launch URL carries a one-time identifier. The editor accepts the selection for up to 60 seconds and releases it on receipt. The extension leaves the general clipboard alone. macOS may still ask the editor for access to a protected folder.
+
+After an update, quit the previous app and replace the entire bundle in Applications. Eject the installer, launch the installed copy, then try the shortcut on a sample CSV. If Finder still shows the old permission alert, relaunch Finder. Use **File → Open…** (⌘O) to pick the file directly.
+
 **Open With** works independently of the extension. Select text files and choose NotepadRR from the standard Finder menu. A new launch waits for session recovery, then opens the files in tabs. Selecting a file already open activates its tab and keeps unsaved changes.
 
 **Settings → Preferences → File Association → Set as default…** asks before changing the macOS handler for the plain text type associated with `.txt`. To choose another type or undo a change, select a representative file in Finder, press ⌘I, choose the app under **Open with** and click **Change All**.

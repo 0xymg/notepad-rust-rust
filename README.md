@@ -33,6 +33,10 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
 
+## Open files from Finder in 0.9.10
+
+Select one or more text files in Finder, then right-click and choose **Open with NotepadRR**. The editor opens the selection in tabs, including CSV and TSV files. When updating, replace the entire app in Applications so Finder gets the matching extension. See [Finder integration](docs/guide.md#finder-integration) for setup.
+
 ## Switch files and follow search results in 0.9.9
 
 1. Open **View → Document List**. Click **Name** to sort open files without moving your tabs. Right-click the header to show paths.

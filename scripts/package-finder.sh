@@ -12,7 +12,7 @@ sips -z 32 32 assets/AppIcon.png --out "$plugin/Contents/Resources/MenuIcon.png"
 xcrun clang -Os -Wall -Werror -fobjc-arc -fblocks -fapplication-extension \
     -mmacosx-version-min=14.0 -framework AppKit -framework Foundation \
     -framework UniformTypeIdentifiers -framework FinderSync -Wl,-e,_NSExtensionMain \
-    mac/Finder/FinderSync.m -o "$plugin/Contents/MacOS/NotepadRR"
+    mac/Finder/FinderSync.m mac/Finder/Selection.m -o "$plugin/Contents/MacOS/NotepadRR"
 cat > "$plugin/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

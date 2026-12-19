@@ -11,6 +11,11 @@ unsafe extern "C" {
     fn nrr_manage_finder();
     fn nrr_finder_enabled() -> std::ffi::c_int;
     fn nrr_default_text();
+    fn nrr_take_selection(
+        request: *const std::ffi::c_char,
+        context: *mut std::ffi::c_void,
+        receive: extern "C" fn(*mut std::ffi::c_void, *const std::ffi::c_char),
+    );
 }
 
 #[cfg(all(target_os = "macos", not(feature = "diagnostics")))]
@@ -125,6 +130,42 @@ fn parse(raw: &str) -> Option<Request> {
     (path.is_absolute() && !path.as_os_str().as_encoded_bytes().contains(&0)).then_some(request)
 }
 
+// Resolve the one-use request on the AppKit thread before waiting for session
+// restore. Standalone nrr-open links never supply a path to the editor.
+#[cfg(target_os = "macos")]
+fn selection(raw: &str) -> Vec<Request> {
+    use std::ffi::{CStr, CString, OsStr, c_char, c_void};
+    use std::os::unix::ffi::OsStrExt;
+
+    extern "C" fn receive(context: *mut c_void, path: *const c_char) {
+        // SAFETY: nrr_take_selection calls us synchronously with a borrowed,
+        // NUL-terminated UTF-8 path and our original vector.
+        let (requests, bytes) = unsafe {
+            (
+                &mut *context.cast::<Vec<Request>>(),
+                CStr::from_ptr(path).to_bytes(),
+            )
+        };
+        let path = PathBuf::from(OsStr::from_bytes(bytes));
+        if path.is_absolute() {
+            requests.push(Request::Open(path));
+        }
+    }
+
+    let mut requests = Vec::<Request>::new();
+    if let Ok(request) = CString::new(raw) {
+        // SAFETY: neither pointer escapes the synchronous call.
+        unsafe {
+            nrr_take_selection(
+                request.as_ptr(),
+                std::ptr::from_mut(&mut requests).cast(),
+                receive,
+            );
+        }
+    }
+    requests
+}
+
 pub(crate) fn listen(app: &Application) -> Receiver<Request> {
     let (sender, receiver) = async_channel::unbounded();
     for arg in std::env::args_os()
@@ -134,8 +175,16 @@ pub(crate) fn listen(app: &Application) -> Receiver<Request> {
         let _ = sender.try_send(Request::Open(PathBuf::from(arg)));
     }
     app.on_open_urls(move |urls| {
-        for request in urls.iter().filter_map(|s| parse(s)) {
-            let _ = sender.try_send(request);
+        for raw in urls {
+            if let Some(request) = parse(&raw) {
+                let _ = sender.try_send(request);
+            }
+            #[cfg(target_os = "macos")]
+            if raw.starts_with("nrr-open://selection/") {
+                for request in selection(&raw) {
+                    let _ = sender.try_send(request);
+                }
+            }
         }
     });
     receiver
@@ -229,6 +278,8 @@ mod tests {
             "https://example.com/",
             "file://server/path",
             "nrr-new://run/tmp",
+            "nrr-open://selection/tmp/sample.csv",
+            "nrr-open://file/Users/sample.txt",
             "nrr-new://rich/tmp?x=y",
             "file:///tmp/%00",
             "nrr-new://blank/tmp#x",
