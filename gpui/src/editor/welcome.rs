@@ -6,6 +6,7 @@ use gpui_kit::component::{Icon, tooltip::Tooltip};
 
 impl Pad {
     pub(super) fn show_welcome(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.follow = None;
         self.active = 0;
         self.frame.dirty = true;
         self.status.clear();

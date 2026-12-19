@@ -248,7 +248,13 @@ impl Pad {
                             pad.select(index, w, cx);
                             return Some(Task::ready(()));
                         }
-                        Some(pad.load_task(path.clone(), String::new(), None, w, cx))
+                        Some(pad.load_task(
+                            path.clone(),
+                            OpenMode::Text(String::new()),
+                            None,
+                            w,
+                            cx,
+                        ))
                     }) {
                         Ok(Some(task)) => {
                             task.await;

@@ -33,6 +33,7 @@ mod folders;
 mod library;
 mod lines;
 mod macros;
+mod monitor;
 mod paging;
 mod panes;
 mod projects;
@@ -106,6 +107,8 @@ actions!(
         MoveOtherWindow,
         CloneView,
         Open,
+        OpenLog,
+        ToggleMonitoring,
         Save,
         SaveAs,
         SaveAll,
@@ -177,6 +180,7 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("cmd-alt-u", LineLower, None),
         KeyBinding::new("cmd-[", PreviousPage, None),
         KeyBinding::new("cmd-]", NextPage, None),
+        KeyBinding::new("cmd-shift-y", ToggleMonitoring, None),
         KeyBinding::new("cmd-shift-b", FirstPage, None),
         KeyBinding::new("cmd-shift-e", LastPage, None),
         KeyBinding::new("cmd-shift-f", AdvancedFind, Some("Input")),
@@ -247,6 +251,7 @@ fn file_menu(has_document: bool) -> Menu {
         MenuItem::action("New Tab", NewTab),
         MenuItem::action("New Window", NewWindow),
         MenuItem::action("Open…", Open),
+        MenuItem::action("Open Log…", OpenLog),
         MenuItem::action("Open Folder as Workspace…", OpenFolder),
         MenuItem::action("Open as Windows-1252…", OpenWestern),
         MenuItem::action("Open as Windows-1254…", OpenTurkish),
@@ -336,6 +341,8 @@ fn document_menus(
             MenuItem::action("Unfold All", Unfold),
             MenuItem::action("Toggle Word Wrap", Wrap),
             MenuItem::Separator,
+            MenuItem::action("Monitoring (tail -f)", ToggleMonitoring)
+                .checked(tabs.get(active).is_some_and(|t| t.monitor.is_some())),
             MenuItem::action("First Page", FirstPage),
             MenuItem::action("Previous Page", PreviousPage),
             MenuItem::action("Next Page", NextPage),
@@ -389,7 +396,13 @@ fn document_menus(
     ]
 }
 
+enum OpenMode {
+    Text(String),
+    Log,
+}
+
 struct Tab {
+    monitor: Option<monitor::Monitor>,
     editor: Entity<EditorState>,
     file: Option<Source>,
     title: String,
@@ -414,6 +427,7 @@ impl Tab {
 pub struct Pad {
     handle: AnyWindowHandle,
     tabs: Vec<Tab>,
+    follow: Option<Task<()>>,
     active: usize,
     counter: u32,
     status: String,
@@ -467,6 +481,7 @@ impl Pad {
         let mut pad = Self {
             handle: window.window_handle(),
             tabs: vec![],
+            follow: None,
             active: 0,
             counter: 0,
             status: String::new(),
@@ -621,6 +636,7 @@ impl Pad {
         });
         let (edits, changes, cursor) = Self::subscriptions(&editor, window, cx);
         self.tabs.push(Tab {
+            monitor: None,
             _cursor: cursor,
             marks,
             editor,
@@ -689,6 +705,14 @@ impl Pad {
             });
             if current != last_cursor || map_view != last_map_view {
                 last_map_view = map_view;
+                if !current.1.is_empty()
+                    && pad
+                        .tabs
+                        .get(pad.active)
+                        .is_some_and(|t| t.editor == buffer && t.following())
+                {
+                    pad.pause_monitor(cx);
+                }
                 last_cursor = current;
                 if pad
                     .tabs
@@ -721,11 +745,15 @@ impl Pad {
         w.set_window_title(&format!("{} — {}", tab.title, PRODUCT.trim()));
         w.set_document_path(tab.file.as_ref().map(Source::path));
         tab.editor.focus_handle(cx).focus(w, cx);
+        self.follow_active(w, cx);
         self.schedule(cx);
         cx.notify();
     }
 
     fn choose(&mut self, hint: &'static str, w: &mut Window, cx: &mut Context<Self>) {
+        self.choose_mode(OpenMode::Text(hint.to_owned()), w, cx)
+    }
+    fn choose_mode(&mut self, mode: OpenMode, w: &mut Window, cx: &mut Context<Self>) {
         let dialog = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -736,9 +764,8 @@ impl Pad {
             if let Ok(Ok(Some(paths))) = dialog.await
                 && let Some(path) = paths.into_iter().next()
             {
-                let _ = view.update_in(cx, |p, w, cx| {
-                    p.load_file(path, hint.to_owned(), None, w, cx)
-                });
+                let _ =
+                    view.update_in(cx, |p, w, cx| p.load_task(path, mode, None, w, cx).detach());
             }
         })
         .detach();
@@ -765,13 +792,14 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.load_task(path, hint, hit, w, cx).detach();
+        self.load_task(path, OpenMode::Text(hint), hit, w, cx)
+            .detach();
     }
 
     fn load_task(
         &mut self,
         path: PathBuf,
-        hint: String,
+        mode: OpenMode,
         hit: Option<rspad::search::Hit>,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -781,7 +809,8 @@ impl Pad {
             cx.notify();
             return Task::ready(());
         }
-        if self.focus_existing(&path, hit.as_ref(), cx) {
+        let log = matches!(mode, OpenMode::Log);
+        if self.focus_existing(&path, hit.as_ref(), log, cx) {
             return Task::ready(());
         }
         self.open_request += 1;
@@ -794,7 +823,14 @@ impl Pad {
         let initial = current(self);
         self.status = "Opening…".into();
         cx.notify();
-        let load = cx.background_spawn(async move { Source::open_with_hint(&path, &hint) });
+        let load = cx.background_spawn(async move {
+            match mode {
+                OpenMode::Text(hint) => Source::open_with_hint(&path, &hint),
+                OpenMode::Log => {
+                    rspad::document::monitor::Tail::open(&path).map(|t| (t.source, t.text))
+                }
+            }
+        });
         cx.spawn_in(w, async move |view, cx| {
             let result = load.await;
             let _ = view.update_in(cx, |p, w, cx| {
@@ -805,7 +841,8 @@ impl Pad {
                 let unchanged = current(p) == initial;
                 match result {
                     Ok((source, text)) => {
-                        if p.replacing(cx) || p.focus_existing(source.path(), hit.as_ref(), cx) {
+                        if p.replacing(cx) || p.focus_existing(source.path(), hit.as_ref(), log, cx)
+                        {
                             p.status.clear();
                             cx.notify();
                             return;
@@ -816,6 +853,9 @@ impl Pad {
                         }) {
                             if unchanged {
                                 p.select(i, w, cx);
+                                if log && p.tabs[i].monitor.is_none() {
+                                    p.toggle_monitor(w, cx);
+                                }
                                 if let Some(hit) = &hit {
                                     p.highlight_hit(hit, cx);
                                 }
@@ -833,6 +873,9 @@ impl Pad {
                             p.tabs.clear()
                         }
                         p.insert(Some(source), text, w, cx);
+                        if log {
+                            p.begin_monitor(None, w, cx);
+                        }
                         if !unchanged {
                             p.select(active, w, cx)
                         } else if let Some(hit) = &hit {
@@ -1095,6 +1138,7 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &ToggleRecovery, w, cx| p.toggle_recovery(w, cx)))
             .on_action(cx.listener(|p, _: &NewWindow, _, cx| p.new_window(None, cx)))
             .on_action(cx.listener(|p, _: &NewTab, w, cx| p.insert(None, String::new(), w, cx)))
+            .on_action(cx.listener(|p, _: &OpenLog, w, cx| p.choose_mode(OpenMode::Log, w, cx)))
             .on_action(cx.listener(|p, _: &Open, w, cx| p.choose("", w, cx)))
             .on_action(cx.listener(|p, _: &CloseTab, w, cx| {
                 if p.library.visible() {
@@ -1229,6 +1273,9 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &ClearMacro, _, cx| p.clear_macro(cx)))
             .when(self.panes.review.is_none(), |root| {
                 root.on_action(cx.listener(|p, _: &ChooseLanguage, w, cx| p.toggle_language(w, cx)))
+                    .on_action(
+                        cx.listener(|p, _: &ToggleMonitoring, w, cx| p.toggle_monitor(w, cx)),
+                    )
                     .on_action(cx.listener(|p, _: &GoLine, w, cx| p.go_line(w, cx)))
                     .on_action(cx.listener(|p, _: &ReloadFile, w, cx| p.reload(w, cx)))
                     .on_action(cx.listener(|p, _: &LineDuplicate, w, cx| {
@@ -1405,7 +1452,8 @@ impl Render for Pad {
             }))
             .children(self.language_panel(soft, line, ink, cx))
             .children(self.external_banner(soft, line, cx))
-            .children(page.map(|page| {
+            .children(self.monitor_bar(colors, cx))
+            .children(page.filter(|_| !current.following()).map(|page| {
                 div()
                     .flex()
                     .items_center()
@@ -1415,16 +1463,32 @@ impl Render for Pad {
                     .bg(rgb(soft))
                     .border_b_1()
                     .border_color(rgb(line))
-                    .child(format!(
-                        "Read only   ·   Page {} of {}   ·   {:.2} MiB",
-                        if page.extended {
-                            format!("{}–{}", page.index + 1, page.index + 2)
-                        } else {
-                            (page.index + 1).to_string()
-                        },
-                        page.count,
-                        page.size as f64 / 1048576.0
-                    ))
+                    .child(
+                        div()
+                            .id("page-position")
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .role(Role::Button)
+                            .aria_label("Go to page")
+                            .cursor_pointer()
+                            .hover(move |s| s.underline())
+                            .on_click(cx.listener(|p, _, w, cx| p.go_page(w, cx)))
+                            .child(if current.monitor.as_ref().is_some_and(|m| m.at_tail()) {
+                                format!("Read only   ·   Tail   ·   {} pages", page.count)
+                            } else {
+                                format!(
+                                    "Read only   ·   Page {} of {}   ·   {:.2} MiB",
+                                    if page.extended {
+                                        format!("{}–{}", page.index + 1, page.index + 2)
+                                    } else {
+                                        (page.index + 1).to_string()
+                                    },
+                                    page.count,
+                                    page.size as f64 / 1048576.0
+                                )
+                            }),
+                    )
                     .child(
                         div().flex().items_center().gap_1().children(
                             [

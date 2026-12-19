@@ -164,6 +164,7 @@ fn search_seed(
 
 impl Pad {
     pub(super) fn show_find(&mut self, tab: TabKind, w: &mut Window, cx: &mut Context<Self>) {
+        self.pause_monitor(cx);
         self.dismiss_tools();
         self.library.close();
         if self.find.is_none() {

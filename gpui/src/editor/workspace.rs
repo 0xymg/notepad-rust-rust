@@ -23,8 +23,14 @@ impl Render for DragTab {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JumpMode {
+    Line,
+    Offset,
+    Page,
+}
 struct Jump {
-    offset: bool,
+    mode: JumpMode,
     field: Entity<InputState>,
     _subscription: Subscription,
     cancel: Arc<AtomicBool>,
@@ -157,7 +163,14 @@ impl Pad {
         }
     }
 
+    pub(super) fn go_page(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.go_line(w, cx);
+        if let Some(jump) = &mut self.workspace.jump {
+            jump.mode = JumpMode::Page;
+        }
+    }
     pub(super) fn go_line(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.pause_monitor(cx);
         self.find = None;
         self.library.close();
         self.dismiss_tools();
@@ -169,7 +182,7 @@ impl Pad {
         });
         field.focus_handle(cx).focus(w, cx);
         self.workspace.jump = Some(Jump {
-            offset: false,
+            mode: JumpMode::Line,
             field,
             _subscription: sub,
             cancel: Arc::default(),
@@ -186,7 +199,33 @@ impl Pad {
             return;
         }
         let tab = &self.tabs[self.active];
-        if jump.offset && tab.file.as_ref().and_then(Source::page).is_none() {
+        if let Some(page) = tab.file.as_ref().and_then(Source::page)
+            && jump.mode != JumpMode::Line
+        {
+            let value = jump.field.read(cx).value().trim().parse::<u64>().ok();
+            let direction = match (jump.mode, value) {
+                (JumpMode::Page, Some(n)) if n > 0 && n <= page.count => Direction::Page(n - 1),
+                (JumpMode::Offset, Some(n)) if n <= page.size => Direction::Offset(n),
+                _ => {
+                    jump.message = if jump.mode == JumpMode::Page {
+                        format!("Enter a page from 1 to {}", page.count)
+                    } else {
+                        format!("Enter a byte offset from 0 to {}", page.size)
+                    };
+                    cx.notify();
+                    return;
+                }
+            };
+            if tab.reading {
+                jump.message = "Wait for the current page".into();
+                cx.notify();
+                return;
+            }
+            self.close_tools(w, cx);
+            self.navigate(direction, w, cx);
+            return;
+        }
+        if jump.mode == JumpMode::Offset {
             let text = tab.editor.read(cx).text();
             let offset = jump.field.read(cx).value().trim().parse::<usize>().ok();
             let Some(pos) = offset.filter(|&n| {
@@ -277,6 +316,9 @@ impl Pad {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
                 let Ok(file) = view.read_with(cx, |p, _| {
                     let t = p.tabs.get(p.active)?;
+                    if t.monitor.is_some() {
+                        return None;
+                    }
                     t.file
                         .clone()
                         .filter(|_| !t.saving && !t.reading)
@@ -299,7 +341,8 @@ impl Pad {
                         let Some(t) = p.tabs.get_mut(p.active) else {
                             return;
                         };
-                        if t.editor.entity_id() == id
+                        if t.monitor.is_none()
+                            && t.editor.entity_id() == id
                             && !t.saving
                             && !t.reading
                             && t.file.as_ref().is_some_and(|s| {
@@ -335,6 +378,7 @@ impl Pad {
             cx.notify();
             return;
         }
+        self.pause_monitor(cx);
         self.dismiss_tools();
         self.stop_recording();
         let tab = &mut self.tabs[self.active];
@@ -366,11 +410,18 @@ impl Pad {
                         p.panes.end_clone();
                         let paged = source.page().is_some();
                         let cursor = editor.read(cx).cursor_position();
-                        let marks = tab.marked_rows(cx);
+                        let (marks, wrap) = tab
+                            .monitor
+                            .take()
+                            .map(|m| m.previous())
+                            .unwrap_or_else(|| (tab.marked_rows(cx), tab.wrap));
+                        p.frame.dirty = true;
+                        tab.wrap = wrap;
                         tab.wrap &= !paged;
                         editor.update(cx, |state, cx| {
                             state.set_value(text, w, cx);
                             state.set_readonly(paged, cx);
+                            state.set_scroll_beyond_last_line(None, w, cx);
                             state.set_soft_wrap(tab.wrap, w, cx);
 
                             let row = cursor
@@ -486,33 +537,40 @@ impl Pad {
         if let Some(jump) = &self.workspace.jump {
             let t = &self.tabs[self.active];
             let state = t.editor.read(cx);
-            let paged = t.file.as_ref().and_then(Source::page).is_some();
-            let offset = jump.offset && !paged;
-            let (here, limit) = if paged {
-                ("Paged file".to_owned(), "Scanned on demand".to_owned())
-            } else if offset {
-                (state.cursor().to_string(), state.text().len().to_string())
-            } else {
-                (
+            let page = t.file.as_ref().and_then(Source::page);
+            let (here, limit) = match (jump.mode, page) {
+                (JumpMode::Page, Some(p)) => ((p.index + 1).to_string(), p.count.to_string()),
+                (JumpMode::Offset, Some(p)) => (
+                    (p.start + state.cursor() as u64).to_string(),
+                    p.size.to_string(),
+                ),
+                (JumpMode::Offset, None) => {
+                    (state.cursor().to_string(), state.text().len().to_string())
+                }
+                (_, Some(_)) => ("Paged file".to_owned(), "Scanned on demand".to_owned()),
+                (_, None) => (
                     (state.cursor_position().line + 1).to_string(),
                     state.text().lines_len().to_string(),
-                )
+                ),
             };
-            let choice = |label: &'static str, value: bool| {
+            let choice = |label: &'static str, value: JumpMode| {
                 div()
                     .id(label)
                     .role(Role::Button)
                     .aria_label(label)
-                    .aria_selected(value == offset)
-                    .w(px(162.))
+                    .aria_selected(value == jump.mode)
+                    .w(px(126.))
                     .cursor_pointer()
                     .child(format!(
                         "{}  {label}",
-                        if offset == value { "◉" } else { "○" }
+                        if jump.mode == value { "◉" } else { "○" }
                     ))
                     .on_click(cx.listener(move |p, _, w, cx| {
                         if let Some(j) = &mut p.workspace.jump {
-                            j.offset = value;
+                            if j.scanning {
+                                return;
+                            }
+                            j.mode = value;
                             j.message.clear();
                             j.field.update(cx, |s, cx| {
                                 s.focus(w, cx);
@@ -524,47 +582,49 @@ impl Pad {
             };
             let label = |s: &'static str| div().w(px(162.)).flex_shrink_0().child(s);
             let row = || div().flex().items_center().min_h(px(29.)).gap_2();
-            let body = div()
-                .flex()
-                .flex_col()
-                .p_3()
-                .gap_1()
-                .child(
-                    row()
-                        .child(choice("Line", false))
-                        .when(!paged, |s| s.child(choice("Offset", true))),
-                )
-                .child(row().child(label("You are here:")).child(here))
-                .child(
-                    row()
-                        .child(label("You want to go to:"))
-                        .child(div().flex_1().min_w_0().child(
-                            Input::new(&jump.field).aria_label(if offset {
-                                "Byte offset"
-                            } else {
-                                "Line number"
-                            }),
-                        ))
-                        .child(
-                            button("Go")
-                                .w(px(130.))
-                                .bg(rgb(ink))
-                                .text_color(rgb(soft))
-                                .hover(move |s| s.bg(rgb(ink)).opacity(0.85))
-                                .on_click(cx.listener(|p, _, w, cx| p.jump_to_line(w, cx))),
-                        ),
-                )
-                .child(
-                    row()
-                        .child(label("You can’t go further than:"))
-                        .child(div().flex_1().truncate().child(limit))
-                        .child(
-                            button("I'm going nowhere")
-                                .w(px(130.))
-                                .on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
-                        ),
-                )
-                .when(!jump.message.is_empty(), |s| s.child(jump.message.clone()));
+            let body =
+                div()
+                    .flex()
+                    .flex_col()
+                    .p_3()
+                    .gap_1()
+                    .child(
+                        row()
+                            .child(choice("Line", JumpMode::Line))
+                            .child(choice("Offset", JumpMode::Offset))
+                            .when(page.is_some(), |s| s.child(choice("Page", JumpMode::Page))),
+                    )
+                    .child(row().child(label("You are here:")).child(here))
+                    .child(
+                        row()
+                            .child(label("You want to go to:"))
+                            .child(div().flex_1().min_w_0().child(
+                                Input::new(&jump.field).aria_label(match jump.mode {
+                                    JumpMode::Line => "Line number",
+                                    JumpMode::Offset => "Byte offset",
+                                    JumpMode::Page => "Page number",
+                                }),
+                            ))
+                            .child(
+                                button("Go")
+                                    .w(px(130.))
+                                    .bg(rgb(ink))
+                                    .text_color(rgb(soft))
+                                    .hover(move |s| s.bg(rgb(ink)).opacity(0.85))
+                                    .on_click(cx.listener(|p, _, w, cx| p.jump_to_line(w, cx))),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .child(label("You can’t go further than:"))
+                            .child(div().flex_1().truncate().child(limit))
+                            .child(
+                                button("I'm going nowhere")
+                                    .w(px(130.))
+                                    .on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
+                            ),
+                    )
+                    .when(!jump.message.is_empty(), |s| s.child(jump.message.clone()));
             return Some(self.tool_card("Go To…", 495., body, cx));
         } else {
             row = row

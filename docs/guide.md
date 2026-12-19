@@ -142,6 +142,20 @@ The first window prepares Metal pipelines in parallel with AppKit startup. If th
 - Restoring a draft retains its original encoding and on-disk revision. If another program changed the file, use Save As. Unmodified tabs reopen from disk. A second process cannot write the same recovery profile.
 - UTF-8 files of 10 MiB or more and files with lines reaching 256 KiB use a read-only viewer with 64 KiB pages. Use ⌘[ and ⌘] for previous and next, ⇧⌘B and ⇧⌘E for first and last. The gutter uses the loaded text. Choose Current page only in Find to restrict a search. Use File → Reload from Disk after an external change.
 
+### Monitoring and large files
+
+**File → Open Log…** opens the latest 64 KiB of a UTF-8 log, with or without a byte order mark. **View → Monitoring (tail -f)**, the radio icon on the toolbar and **⇧⌘Y** toggle monitoring for the current file. Save any local edits first. Monitoring uses a read-only snapshot and clears editor undo history.
+
+The selected log in each window checks for changes every half second. It follows the file path through truncation and rotation. If the file temporarily disappears or becomes unreadable, the last good text stays on screen while the editor retries. A partial UTF-8 character at the end appears once its remaining bytes arrive. A busy log can advance by more than one screen between checks. Use the original file to inspect earlier output.
+
+| Control | Behavior |
+| --- | --- |
+| **Pause** | Freeze the current text. Selecting text, opening Find or Go To, and paging also pause monitoring. |
+| **Resume** | Return to the latest output. Switching back to a live tab also catches up with the file. |
+| **Stop** | Reload the file using the normal editor size limits. Large files stay in the paged viewer. |
+
+Press **⌘G** in the read-only viewer or click the page indicator. **Page** counts from 1. **Offset** counts bytes from 0, including any UTF-8 BOM. Offsets inside the BOM, a multibyte character or a CRLF pair are rejected. The status bar shows the current absolute byte offset and total file size. **Line** scans for LF boundaries in the background. Press Escape to cancel the scan. A search result belongs to the revision that produced it. Run the search again if the file changed.
+
 ### Window and document controls in 0.9.1
 
 The app draws the macOS window controls in the menu row. Drag the empty title area to move the window. Green toggles full screen, and Option-clicking it zooms the window. The grouped toolbar and document tabs each have their own row. Use View → Toggle Toolbar to recover space.

@@ -4,6 +4,8 @@ use rspad::search::Hit;
 
 #[derive(Clone, Copy)]
 pub(super) enum Direction {
+    Page(u64),
+    Offset(u64),
     First,
     Previous,
     Next,
@@ -22,27 +24,66 @@ impl Pad {
         w: &Window,
         cx: &mut Context<Self>,
     ) {
+        self.pause_monitor(cx);
         let tab = &mut self.tabs[self.active];
         let Some(source) = tab.file.clone() else {
             return;
         };
         let Some(page) = source.page() else { return };
         let index = match direction.unwrap_or(Direction::First) {
+            Direction::Page(index) => index,
+            Direction::Offset(_) => page.index,
             Direction::First => 0,
             Direction::Previous => page.index.saturating_sub(1),
             Direction::Next => (page.index + 1).min(page.count - 1),
             Direction::Last => page.count - 1,
         };
-        if (hit.is_none() && index == page.index && !page.extended) || tab.reading || tab.saving {
+        let direct = matches!(direction, Some(Direction::Page(_) | Direction::Offset(_)));
+        if (hit.is_none()
+            && !direct
+            && tab.monitor.is_none()
+            && index == page.index
+            && !page.extended)
+            || tab.reading
+            || tab.saving
+        {
             return;
         }
         tab.reading = true;
         let editor = tab.editor.clone();
+        let monitoring = tab.monitor.is_some();
         let task = cx.background_spawn(async move {
-            if let Some(hit) = hit {
+            let source = if monitoring && hit.is_none() {
+                rspad::document::monitor::Tail::navigation_source(source)?
+            } else {
                 source
-                    .read_match(&hit)
-                    .map(|v| (v.source, v.text, Some((v.range, hit.line))))
+            };
+            let index = if matches!(direction, Some(Direction::Last)) {
+                source.page().unwrap().count - 1
+            } else {
+                index
+            };
+            if let Some(Direction::Offset(pos)) = direction {
+                source.read_offset(pos).map(|v| {
+                    (
+                        v.source,
+                        v.text,
+                        Some((v.range, format!("Byte offset {pos}"))),
+                    )
+                })
+            } else if let Some(hit) = hit {
+                source.read_match(&hit).map(|v| {
+                    let description = if v.range.is_empty() {
+                        "File line"
+                    } else {
+                        "Match on file line"
+                    };
+                    (
+                        v.source,
+                        v.text,
+                        Some((v.range, format!("{description} {}", hit.line))),
+                    )
+                })
             } else {
                 source.read_page(index).map(|(s, t)| (s, t, None))
             }
@@ -57,6 +98,11 @@ impl Pad {
                 tab.reading = false;
                 match result {
                     Ok((source, text, selection)) => {
+                        if let Some(monitor) = tab.monitor.as_mut() {
+                            monitor.navigated();
+                            tab.revision += 1;
+                            tab.saved = tab.revision;
+                        }
                         tab.file = Some(source);
                         editor.update(cx, |state, cx| {
                             state.set_value(text, w, cx);
@@ -72,13 +118,7 @@ impl Pad {
                         });
                         if i == pad.active {
                             pad.status = selection
-                                .map(|(range, line)| {
-                                    if range.is_empty() {
-                                        format!("File line {line}")
-                                    } else {
-                                        format!("Match on file line {line}")
-                                    }
-                                })
+                                .map(|(_, description)| description)
                                 .unwrap_or_default();
                         }
                         pad.schedule(cx);

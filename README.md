@@ -33,6 +33,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
 
+## Follow a log in 0.9.16
+
+Choose **File → Open Log…** to see the last 64 KiB of a UTF-8 log. For an open file, press **⇧⌘Y** to start or stop monitoring. Pause to inspect an error, then resume to catch up, even after log rotation.
+
+In a large file, press **⌘G** to jump to a line, page or byte offset. Page and offset jumps go directly to the target without scanning from the start. [Monitoring and large files](docs/guide.md#monitoring-and-large-files).
+
 ## Multiple windows and Clone View in 0.9.15
 
 Press **⇧⌘N** for a new window. Right-click a tab to move it to a new or existing window with its unsaved text, bookmarks and undo history. With local recovery enabled, **⌘Q** saves all windows together.

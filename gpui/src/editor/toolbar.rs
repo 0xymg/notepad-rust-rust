@@ -9,6 +9,7 @@ assets::icon_assets!(
     ExtraIcons,
     [
         FilePlus,
+        Radio,
         Save,
         SavePen,
         SaveAll,
@@ -126,6 +127,7 @@ impl Tool {
 #[derive(Default)]
 struct State {
     paged: bool,
+    monitoring: bool,
     busy: bool,
     comparing: bool,
     split: bool,
@@ -151,6 +153,9 @@ impl State {
                 Tool::new("Save  ⌘S", I::Save, Save).enabled(save),
                 Tool::new("Save as  ⇧⌘S", I::SavePen, SaveAs).enabled(save),
                 Tool::new("Save all  ⌥⌘S", I::SaveAll, SaveAll).enabled(normal && !self.busy),
+                Tool::new("Monitoring (tail -f)  ⇧⌘Y", I::Radio, ToggleMonitoring)
+                    .enabled(normal && !self.busy)
+                    .active(self.monitoring),
                 Tool::new("Print  ⌘P", I::Printer, PrintDocument).enabled(save),
                 Tool::new("Close tab  ⌘W", I::FileX, CloseTab).enabled(!self.busy && normal),
             ],
@@ -244,6 +249,7 @@ impl Pad {
     ) -> impl IntoElement + use<> {
         let tab = &self.tabs[self.active];
         let state = State {
+            monitoring: tab.monitor.is_some(),
             paged: tab.file.as_ref().and_then(Source::page).is_some(),
             busy: tab.saving || tab.reading,
             comparing: self.panes.comparing(),
@@ -364,6 +370,26 @@ mod tests {
         ] {
             assert!(!enabled(icon));
         }
-        assert!(enabled(I::Copy) && enabled(I::Search));
+        assert!(enabled(I::Copy) && enabled(I::Search) && enabled(I::Radio));
+    }
+
+    #[test]
+    fn monitor_is_visible_while_paused_and_unavailable_during_compare() {
+        for comparing in [true, false] {
+            let state = State {
+                paged: true,
+                monitoring: true,
+                comparing,
+                ..State::default()
+            };
+            let button = state
+                .groups()
+                .into_iter()
+                .flatten()
+                .find(|t| t.icon == super::I::Radio)
+                .unwrap();
+            assert!(button.active);
+            assert_eq!(button.enabled, !comparing);
+        }
     }
 }

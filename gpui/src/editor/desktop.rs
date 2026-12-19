@@ -150,6 +150,7 @@ impl Pad {
         &self,
         path: &std::path::Path,
         hit: Option<&Hit>,
+        log: bool,
         cx: &mut Context<Self>,
     ) -> bool {
         for peer in self.peers(cx) {
@@ -169,6 +170,9 @@ impl Pad {
                             {
                                 w.activate_window();
                                 p.select(i, w, cx);
+                                if log && p.tabs[i].monitor.is_none() {
+                                    p.toggle_monitor(w, cx);
+                                }
                                 if let Some(hit) = hit {
                                     p.highlight_hit(&hit, cx);
                                 }

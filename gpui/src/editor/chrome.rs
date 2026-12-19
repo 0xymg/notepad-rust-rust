@@ -329,8 +329,12 @@ impl Pad {
         let language = syntax::label(&state.language_name());
         let prefs = self.settings.prefs;
         let width = w.viewport_size().width;
-        let stats = if paged {
-            format!("Page · {} lines", text.lines_len())
+        let stats = if let Some(page) = tab.file.as_ref().and_then(Source::page) {
+            format!(
+                "Byte {} / {}",
+                page.start + state.cursor() as u64,
+                page.size
+            )
         } else {
             format!("Length {}    Lines {}", text.len_chars(), text.lines_len())
         };

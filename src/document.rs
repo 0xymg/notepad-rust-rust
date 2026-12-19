@@ -1,4 +1,5 @@
 //! Typed I/O for native Rust front ends. No second editor buffer lives here.
+pub mod monitor;
 use crate::files;
 use std::path::{Path, PathBuf};
 
@@ -154,6 +155,38 @@ impl Source {
         Ok((source, text))
     }
 
+    /// Absolute, zero-based file byte position. Read a bounded page,
+    /// checking its neighbor when a character straddles the grid.
+    pub fn read_offset(&self, offset: u64) -> Result<MatchPage, String> {
+        let page = self.page.ok_or("Not a paged file")?;
+        if offset > page.size {
+            return Err("Offset outside the file".into());
+        }
+        let mut index = (offset / files::PAGE as u64).min(page.count - 1);
+        let (mut source, mut text) = self.read_page(index)?;
+        let mut start = source.page.unwrap().start;
+        if offset < start && index > 0 {
+            index -= 1;
+            (source, text) = self.read_page(index)?;
+            start = source.page.unwrap().start;
+        }
+        let relative = offset
+            .checked_sub(start)
+            .ok_or("Offset inside the byte order mark")? as usize;
+        if !text.is_char_boundary(relative)
+            || (relative > 0
+                && text.as_bytes().get(relative) == Some(&b'\n')
+                && text.as_bytes()[relative - 1] == b'\r')
+        {
+            return Err("Choose a UTF-8 boundary outside a CRLF pair".into());
+        }
+        Ok(MatchPage {
+            source,
+            text,
+            range: relative..relative,
+        })
+    }
+
     /// Fetch only the page containing the match and any continuation.
     pub fn read_match(&self, hit: &crate::search::Hit) -> Result<MatchPage, String> {
         let page = self.page.ok_or("Not a paged file")?;
@@ -200,7 +233,7 @@ impl Source {
             let size = data["size"].as_u64().ok_or("Missing size")?;
             Some(Page {
                 index: offset.unwrap_or_default() / files::PAGE as u64,
-                count: size.div_ceil(files::PAGE as u64),
+                count: size.div_ceil(files::PAGE as u64).max(1),
                 size,
                 start: data["offset"].as_u64().ok_or("Missing page offset")?
                     + if data["encoding"] == "UTF-8 BOM" {
@@ -402,6 +435,41 @@ mod page_tests {
         fs,
         io::{Seek, SeekFrom, Write},
     };
+
+    #[test]
+    fn seek_absolute_offsets_without_splitting_unicode_or_crlf() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("offset.log");
+        let page = files::PAGE;
+        let mut bytes = vec![b'x'; 7 * page];
+        bytes[..3].copy_from_slice(b"\xef\xbb\xbf");
+        bytes[page - 1..page + 3].copy_from_slice("🦀".as_bytes());
+        bytes[2 * page - 1..2 * page + 1].copy_from_slice(b"\r\n");
+        fs::write(&path, &bytes).unwrap();
+        let (source, _) = Source::open_editor(&path).unwrap();
+        for pos in [
+            3,
+            page - 1,
+            page + 3,
+            2 * page - 1,
+            2 * page + 1,
+            4 * page,
+            7 * page,
+        ] {
+            let view = source.read_offset(pos as u64).unwrap();
+            assert!(view.range.is_empty());
+            assert_eq!(
+                view.source.page().unwrap().start + view.range.start as u64,
+                pos as u64
+            );
+            assert!(view.text.is_char_boundary(view.range.start));
+        }
+        for pos in [0, 1, 2, page, page + 1, page + 2, 2 * page, 7 * page + 1] {
+            assert!(source.read_offset(pos as u64).is_err(), "{pos}");
+        }
+        fs::write(&path, "changed").unwrap();
+        assert!(source.read_offset(3).is_err());
+    }
 
     #[test]
     fn bounded_sparse_gigabyte_and_rotation() {

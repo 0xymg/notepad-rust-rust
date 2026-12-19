@@ -135,6 +135,11 @@ impl Pad {
     pub(super) fn rename_file(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let peer_busy = self.peer_busy(cx);
         let tab = &mut self.tabs[self.active];
+        if tab.monitor.is_some() {
+            self.status = "Stop monitoring before renaming".into();
+            cx.notify();
+            return;
+        }
         let Some(mut file) = tab.file.clone() else {
             return self.save(SaveMode::As, w, cx);
         };
