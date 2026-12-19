@@ -340,6 +340,8 @@ fn file_menu(has_document: bool) -> Menu {
             MenuItem::action("Print…", PrintDocument),
             MenuItem::Separator,
             MenuItem::action("Close Tab", CloseTab),
+            MenuItem::action("Close All", windows::CloseGroup::All),
+            windows::close_menu(),
             MenuItem::Separator,
             MenuItem::action("Toggle Local Recovery…", ToggleRecovery),
         ]);
@@ -419,6 +421,20 @@ fn document_menus(
         Menu::new("Format").items([
             MenuItem::action("Uppercase", LineUpper),
             MenuItem::action("Lowercase", LineLower),
+            MenuItem::action("Proper Case", transform::Edit(transform::Op::Proper(true))),
+            MenuItem::action(
+                "Proper Case (blend)",
+                transform::Edit(transform::Op::Proper(false)),
+            ),
+            MenuItem::action(
+                "Sentence case",
+                transform::Edit(transform::Op::Sentence(true)),
+            ),
+            MenuItem::action(
+                "Sentence case (blend)",
+                transform::Edit(transform::Op::Sentence(false)),
+            ),
+            MenuItem::action("Invert Case", transform::Edit(transform::Op::Invert)),
             MenuItem::Separator,
             MenuItem::action("Convert to LF", LineLf),
             MenuItem::action("Convert to CRLF", LineCrlf),
@@ -435,8 +451,22 @@ fn document_menus(
             MenuItem::action("Sort Z to A", LineDesc),
             MenuItem::action("Sort Numbers Ascending", LineNumeric),
             MenuItem::action("Sort Numbers Descending", LineNumericDesc),
+            MenuItem::submenu(transform::sort_menu()),
+            MenuItem::action(
+                "Reverse Line Order",
+                transform::Edit(transform::Op::Reverse),
+            ),
             MenuItem::action("Remove Duplicate Lines", LineUnique),
+            MenuItem::action(
+                "Remove Consecutive Duplicate Lines",
+                transform::Edit(transform::Op::DedupAdjacent),
+            ),
+            MenuItem::action(
+                "Remove Empty Lines",
+                transform::Edit(transform::Op::Nonempty),
+            ),
             MenuItem::action("Remove Blank Lines", LineNonblank),
+            MenuItem::submenu(transform::trim_menu()),
             MenuItem::Separator,
             MenuItem::action("Toggle Bookmark", ToggleMark),
             MenuItem::action("Next Bookmark", NextMark),
@@ -932,7 +962,7 @@ impl Pad {
                                     p.terminal_goto(pos, w, cx);
                                 }
                                 if let Some(hit) = &hit {
-                                    p.highlight_hit(hit, cx);
+                                    p.highlight_hit(hit, w, cx);
                                 }
                             }
                             return;
@@ -957,7 +987,7 @@ impl Pad {
                         } else if let Some(pos) = location {
                             p.terminal_goto(pos, w, cx);
                         } else if let Some(hit) = &hit {
-                            p.highlight_hit(hit, cx);
+                            p.highlight_hit(hit, w, cx);
                         }
                     }
                     Err(e) => {
@@ -1294,6 +1324,9 @@ impl Render for Pad {
                 p.choose_language(&action.0, w, cx)
             }))
             .on_action(cx.listener(|p, _: &ShowWindows, w, cx| p.show_windows(w, cx)))
+            .on_action(
+                cx.listener(|p, group: &windows::CloseGroup, w, cx| p.close_group(*group, w, cx)),
+            )
             .on_action(cx.listener(|p, action: &windows::Sort, _, cx| p.sort_tabs(*action, cx)))
             .on_action(
                 cx.listener(|p, action: &windows::Activate, w, cx| p.activate(action.0, w, cx)),
@@ -1389,6 +1422,9 @@ impl Render for Pad {
                     .on_action(cx.listener(|p, _: &LineNumericDesc, w, cx| {
                         p.transform(transform::Op::NumericDesc, w, cx)
                     }))
+                    .on_action(
+                        cx.listener(|p, edit: &transform::Edit, w, cx| p.transform(edit.0, w, cx)),
+                    )
                     .on_action(cx.listener(|p, _: &LineUnique, w, cx| {
                         p.transform(transform::Op::Unique, w, cx)
                     }))

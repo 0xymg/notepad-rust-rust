@@ -57,19 +57,20 @@ impl Pad {
     ) {
         let n = plan.paths().len();
         let skipped = plan.skipped;
+        let summary = plan.scan_skips.summary();
         let files = quantity(n, "file");
         let protected = quantity(skipped, "open or protected file");
         let changes = quantity(plan.matches(), "replacement");
         if n == 0 {
             self.finish_batch(
                 &job,
-                format!("No files to change · {protected} skipped"),
+                format!("No files to change · {protected} skipped{summary}"),
                 cx,
             );
             return;
         }
         let mut detail = format!(
-            "{changes} in {files}. {protected} skipped. Changes on disk cannot be undone in the editor.\n"
+            "{changes} in {files}. {protected} skipped{summary}. Changes on disk cannot be undone in the editor.\n"
         );
         for path in plan.paths().take(6) {
             detail.push_str(&format!("\n{}", path.display()));
@@ -115,7 +116,9 @@ impl Pad {
                     let _ = view.update_in(cx, |p, _, cx| {
                         p.writing_files = false;
                         let message = match result {
-                            Ok(()) => format!("{changes} · {files} saved · {skipped} skipped"),
+                            Ok(()) => {
+                                format!("{changes} · {files} saved · {protected} skipped{summary}")
+                            }
                             Err(e) => e,
                         };
                         p.finish_batch(&job, message, cx);

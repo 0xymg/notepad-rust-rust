@@ -179,7 +179,7 @@ Press **⌘G** in the read-only viewer or click the page indicator. **Page** cou
 
 The app draws the macOS window controls in the menu row. Drag the empty title area to move the window. Green toggles full screen, and Option-clicking it zooms the window. The grouped toolbar and document tabs each have their own row. Use View → Toggle Toolbar to recover space.
 
-Window lists the open tabs and provides navigation, movement and sorting commands. Use Window → Windows… (⇧⌘L) for the document list. Click a column to preview the order, click again to reverse it and choose Sort Tabs to apply it. The active document stays selected in the editor. Size is measured in bytes of editor text or the total file size for paged files. Modified shows the disk timestamp at the last load or save in UTC.
+Window lists the open tabs and provides navigation, movement and sorting commands. Use Window → Windows… (⇧⌘L) for the document list. Click a column to preview the order, click again to reverse it and choose Sort Tabs to apply it. Pinned tabs stay on the left in both sort directions. Each group sorts independently. The active document stays selected in the editor. Size is measured in bytes of editor text or the total file size for paged files. Modified shows the disk timestamp at the last load or save in UTC.
 
 Double-click a row or press Return on a single selection to activate it. Use ⌘-click to toggle rows, Shift to extend a selection, the arrow keys to navigate or ⌘A to select all. Save and Close process the selection in list order. Each modified tab prompts separately on close. Cancel stops the remaining operations. Earlier saves and closes stay in effect.
 
@@ -265,6 +265,10 @@ Drag a tab onto a different tab to move it to that position while keeping the sa
 Go To accepts line numbers starting at 1. In editable tabs, Offset accepts zero-based byte positions in the UTF-8 editor buffer. A position inside a multibyte character or a CRLF pair is invalid. In the read-only viewer the editor scans LF boundaries from the start of the file in a background task. Escape cancels the scan. The gutter still shows page-local lines.
 
 Use Lines for ascending or descending text and numeric sorting, removing duplicate lines and removing whitespace-only lines. These commands use complete selected lines, or the entire document when the selection is empty. A selection ending at the start of another line excludes that line. Text sort is case-sensitive and uses Unicode order. Numeric sort reads the first whitespace-delimited field as a floating-point number and keeps nonnumeric rows at the end. Duplicate removal keeps the first exact occurrence.
+
+**Lines → More Sort Options** sorts in either direction by lowercase text, number of Unicode scalar values or decimal-comma numbers such as `-1,25`. Equal keys retain their original order. **Reverse Line Order** flips the rows. **Remove Consecutive Duplicate Lines** collapses adjacent runs. **Remove Empty Lines** keeps whitespace-only rows. **Blank Operations** trims spaces and tabs from either end of each line.
+
+**Format → Proper Case** capitalizes words. **Sentence case** starts again after a period, exclamation mark, question mark or line break. The blend versions preserve existing capitals inside words or sentences. **Invert Case** swaps letter case. Each command uses the selected text or the current line.
 
 Duplicate, Delete and Move use the current line or complete selected lines. Format → Uppercase and Lowercase use the exact selection or the current line and Unicode default case mapping. Format → Convert to LF or CRLF normalizes the whole document. These text edits require one selection in an editable tab. Each edit uses a single undo transaction. Bookmarks retain their line numbers.
 
@@ -360,7 +364,11 @@ Folders restored from 0.9.6 carry a **↗** marker. They continue to search the 
 
 Review the count and sample paths in the confirmation dialog. **Cancel** leaves every file untouched. **Replace** saves directly to disk and cannot be undone in the editor. The app checks all file versions before starting, then checks each again during its individual atomic save. If a later save fails, earlier saves stay in place. The error reports how many files were saved.
 
-Folder scans skip symlinks, binary data, files over 4 MiB, hidden files, common build folders and simple per-directory `.gitignore` matches. **In hidden folders** includes hidden subfolders in Find in Files. Version control folders remain excluded during traversal. Disk operations accept UTF-8 and BOM-marked UTF-16. Replacement preserves the encoding and untouched line endings.
+Folder scans exclude symlinks, hidden files, common build folders and simple per-directory `.gitignore` matches. **In hidden folders** includes hidden subfolders in Find in Files. Version control folders remain excluded during traversal.
+
+**Find in Files** and **Find in Projects** read UTF-8 and BOM-marked UTF-16 below 10 MiB. At 10 MiB and above, the scanner streams UTF-8 and requires a bounded match width of at most 65,528 bytes. For example, use `ERROR.{0,80}` to limit the match. Results show the first match per line. Click a result to load its page. The status and results header report skipped files, including unsupported data, changed or unreadable files and patterns too wide for streaming. Hover over the summary to read the full text.
+
+**Replace in Files** and **Replace in Projects** report and skip files over 4 MiB. Replacement preserves encoding and untouched line endings.
 
 Search stops at 50,000 directory entries. Disk replacement refuses an incomplete scan at this limit, more than 500 changed files or more than 64 MiB of combined output. The same 64 MiB output limit applies to replacing across tabs.
 
@@ -406,6 +414,8 @@ Bookmark All and Invert Bookmarks allow up to 10,000 resulting bookmarks. If an 
 Choose **File → Save Session…** and select an unused filename such as `work.nrrsession`. The file records the current window’s absolute file paths, active document, cursor and scroll positions, page numbers, bookmarks, pins, wrapping, language overrides, decoding hints and pane layout. It omits untitled tabs, unsaved text, file contents, project trees and recent history. Save edits separately if you want to open them later. Anyone who reads this file can see the saved paths.
 
 Use **File → Load Session…**, the welcome screen or `nrr --session work.nrrsession` to add the saved files to a window. The editor reads the latest contents from disk. Existing tabs stay open. Already open and unavailable files are skipped, with a count in the status bar. For a separate window use `nrr -n --session work.nrrsession`. A session supports up to 256 files, 4 MiB of metadata and 128 MiB of loaded text. Large files count only their loaded page.
+
+**File → Close All** applies to the current window, including pinned tabs. **Close Multiple Documents** lets you keep the active document, keep pinned tabs, close tabs to the left or right, or close unchanged files. Only the keep-pinned command explicitly exempts every pin. Save prompts appear for modified tabs. Cancelling leaves the remaining tabs open. Tabs already closed stay closed.
 
 Right-click a tab and choose **Pin Tab** or **Unpin Tab**. Pinned tabs stay at the left of the strip, hide their close button and ignore double-click closing. You can still close them with ⌘W or the context menu. Automatic recovery stores pins, pane layout and draft text separately from saved session files.
 

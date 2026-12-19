@@ -5,7 +5,9 @@ use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
-const MAX_FILE: u64 = 4 * 1024 * 1024;
+use crate::document::{PAGED_THRESHOLD, Source};
+
+const MAX_REPLACE_FILE: u64 = 4 * 1024 * 1024;
 const MAX_ENTRIES: usize = 50_000;
 const MAX_ROWS: usize = 500;
 
@@ -16,11 +18,75 @@ pub struct FileScope {
     pub hidden: bool,
 }
 
+#[derive(Default, Debug, Clone, Copy, serde::Serialize)]
+pub struct ScanSkips {
+    pub unreadable: usize,
+    pub unsupported: usize,
+    pub oversized: usize,
+    pub unbounded: usize,
+    pub paged_failed: usize,
+}
+
+impl ScanSkips {
+    pub fn summary(self) -> String {
+        let mut reasons = Vec::new();
+        for (n, reason) in [
+            (self.unreadable, "unreadable or changed"),
+            (self.unsupported, "binary or unsupported encoding"),
+            (self.oversized, "over 4 MiB"),
+            (self.unbounded, "need a bounded pattern"),
+            (
+                self.paged_failed,
+                "unreadable or invalid UTF-8 in large files",
+            ),
+        ] {
+            if n > 0 {
+                reasons.push(format!("{n} {reason}"));
+            }
+        }
+        if reasons.is_empty() {
+            String::new()
+        } else {
+            format!(" · skipped {}", reasons.join(", "))
+        }
+    }
+}
+
 struct Document {
     path: PathBuf,
     text: String,
     encoding: String,
     meta: fs::Metadata,
+}
+
+fn read_document(path: PathBuf, meta: fs::Metadata, skipped: &mut ScanSkips) -> Option<Document> {
+    let read = || -> std::io::Result<Vec<u8>> {
+        let file = fs::File::open(&path)?;
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        if files::version(&file.metadata()?) == files::version(&meta) {
+            (&file).take(meta.len() + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 == meta.len()
+                && files::version(&file.metadata()?) == files::version(&meta)
+            {
+                return Ok(bytes);
+            }
+        }
+        Err(std::io::Error::other("File changed"))
+    };
+    let Ok(bytes) = read() else {
+        skipped.unreadable += 1;
+        return None;
+    };
+    let Ok((text, encoding)) = files::decode(&bytes, "") else {
+        skipped.unsupported += 1;
+        return None;
+    };
+    Some(Document {
+        path,
+        text,
+        encoding,
+        meta,
+    })
 }
 
 fn ignores(dir: &Path) -> Vec<globset::GlobMatcher> {
@@ -43,7 +109,8 @@ impl FileScope {
     fn visit(
         &self,
         cancelled: &impl Fn() -> bool,
-        mut visit: impl FnMut(Document) -> Result<bool>,
+        skipped: &mut ScanSkips,
+        mut visit: impl FnMut(PathBuf, fs::Metadata, &mut ScanSkips) -> Result<bool>,
     ) -> Result<bool> {
         if self.paths.is_empty() {
             return Err("Select a project panel or directory".into());
@@ -79,6 +146,7 @@ impl FileScope {
                 return Err("Cancelled".into());
             }
             let Ok(meta) = fs::symlink_metadata(&path) else {
+                skipped.unreadable += 1;
                 continue;
             };
             let identity = (meta.dev(), meta.ino());
@@ -106,6 +174,7 @@ impl FileScope {
                         continue;
                     }
                     let Ok(kind) = entry.file_type() else {
+                        skipped.unreadable += 1;
                         continue;
                     };
                     if kind.is_dir() {
@@ -122,7 +191,7 @@ impl FileScope {
                 }
                 continue;
             }
-            if !meta.is_file() || meta.len() > MAX_FILE {
+            if !meta.is_file() {
                 continue;
             }
             let Some(name) = path.file_name() else {
@@ -134,41 +203,58 @@ impl FileScope {
             if !seen.insert(identity) {
                 continue;
             }
-            let Ok(f) = fs::File::open(&path) else {
-                continue;
-            };
-            if files::version(&f.metadata()?) != files::version(&meta) {
-                continue;
-            }
-            let mut bytes = Vec::new();
-            if f.take(MAX_FILE + 1).read_to_end(&mut bytes).is_err()
-                || bytes.len() as u64 > MAX_FILE
-            {
-                continue;
-            }
-            let Ok((text, encoding)) = files::decode(&bytes, "") else {
-                continue;
-            };
-            if visit(Document {
-                path,
-                text,
-                encoding,
-                meta,
-            })? {
+            if visit(path, meta, skipped)? {
                 return Ok(true);
             }
         }
         Ok(false)
     }
 
-    pub(super) fn search(&self, pat: &Regex, cancelled: impl Fn() -> bool) -> Result<FileResults> {
+    pub(super) fn search(
+        &self,
+        query: &Query,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<FileResults> {
         let mut rows = Vec::new();
-        let limited = self.visit(&cancelled, |doc| {
-            let stamp = files::version(&doc.meta);
+        let mut skipped = ScanSkips::default();
+        let mut width = None;
+        let limited = self.visit(&cancelled, &mut skipped, |path, meta, skipped| {
+            let stamp = files::version(&meta);
+            if meta.len() >= PAGED_THRESHOLD {
+                let Some(width) = *width.get_or_insert_with(|| query.paged_width()) else {
+                    skipped.unbounded += 1;
+                    return Ok(false);
+                };
+                let hits = Source::open_editor(&path).and_then(|(source, _)| {
+                    if source.stamp() != stamp {
+                        return Err("File changed".into());
+                    }
+                    query.scan_pages(&source, MAX_ROWS - rows.len(), width, true, &cancelled)
+                });
+                match hits {
+                    Ok(hits) => rows.extend(hits.into_iter().map(|hit| (path.clone(), hit))),
+                    Err(_) if cancelled() => return Err("Cancelled".into()),
+                    Err(_) => skipped.paged_failed += 1,
+                }
+                return Ok(rows.len() == MAX_ROWS);
+            }
+            let Some(doc) = read_document(path, meta, skipped) else {
+                return Ok(false);
+            };
+            // A very long line also selects the paged viewer. Its byte offsets
+            // include the BOM, unlike offsets into a decoded editor buffer.
+            let bom = usize::from(
+                doc.encoding == "UTF-8 BOM"
+                    && doc
+                        .text
+                        .split(['\r', '\n'])
+                        .enumerate()
+                        .any(|(i, s)| s.len() + if i == 0 { 3 } else { 0 } >= files::LONG_LINE),
+            ) * 3;
             let mut line = 1;
             let mut offset = 0;
             let mut last_line = 0;
-            for m in pat.find_iter(&doc.text) {
+            for m in query.regex.find_iter(&doc.text) {
                 if cancelled() {
                     return Err("Cancelled".into());
                 }
@@ -187,7 +273,7 @@ impl FileScope {
                 rows.push((
                     doc.path.clone(),
                     Hit {
-                        range: m.range(),
+                        range: m.start() + bom..m.end() + bom,
                         line,
                         preview: preview.trim().to_owned(),
                         stamp: Some(stamp.clone()),
@@ -199,7 +285,11 @@ impl FileScope {
             }
             Ok(false)
         })?;
-        Ok(FileResults { rows, limited })
+        Ok(FileResults {
+            rows,
+            limited,
+            skipped,
+        })
     }
 }
 
@@ -214,6 +304,7 @@ struct Change {
 pub struct ReplacementPlan {
     changes: Vec<Change>,
     pub skipped: usize,
+    pub scan_skips: ScanSkips,
 }
 
 impl ReplacementPlan {
@@ -250,9 +341,7 @@ impl Query {
         scope: &FileScope,
         cancelled: impl Fn() -> bool,
     ) -> std::result::Result<FileResults, String> {
-        scope
-            .search(&self.regex, cancelled)
-            .map_err(|e| e.to_string())
+        scope.search(self, cancelled).map_err(|e| e.to_string())
     }
 
     pub fn plan_replacement(
@@ -270,7 +359,14 @@ impl Query {
         let mut plan = ReplacementPlan::default();
         let mut bytes_total = 0;
         let limited = scope
-            .visit(&cancelled, |doc| {
+            .visit(&cancelled, &mut plan.scan_skips, |path, meta, skipped| {
+                if meta.len() > MAX_REPLACE_FILE {
+                    skipped.oversized += 1;
+                    return Ok(false);
+                }
+                let Some(doc) = read_document(path, meta, skipped) else {
+                    return Ok(false);
+                };
                 if !self.regex.is_match(&doc.text) {
                     return Ok(false);
                 }
@@ -321,6 +417,77 @@ mod tests {
     }
     fn query() -> Query {
         Query::new("x([0-9])", Mode::Regex, true, false).unwrap()
+    }
+
+    #[test]
+    fn searches_beyond_four_mib_without_expanding_disk_writes() {
+        let d = tempdir().unwrap();
+        let path = d.path().join("medium.txt");
+        let body = format!("{}x1", "abc\n".repeat(1_048_576));
+        fs::write(&path, &body).unwrap();
+        fs::write(d.path().join("binary.txt"), b"x2\0").unwrap();
+        fs::write(d.path().join("filtered.bin"), b"x3\0").unwrap();
+        let scope = scope(d.path());
+        let results = query().search_in(&scope, || false).unwrap();
+        assert_eq!(results.rows.len(), 1);
+        assert_eq!(results.rows[0].1.line, 1_048_577);
+        assert_eq!(results.skipped.unsupported, 1);
+        let plan = query()
+            .plan_replacement(&scope, "edited", &[], || false)
+            .unwrap();
+        assert_eq!(plan.paths().len(), 0);
+        assert_eq!(plan.scan_skips.oversized, 1);
+        assert_eq!(plan.scan_skips.unsupported, 1);
+        assert!(plan.scan_skips.summary().contains("over 4 MiB"));
+        assert_eq!(fs::read_to_string(path).unwrap(), body);
+    }
+
+    #[test]
+    fn folder_search_streams_large_files_once_per_line_and_reopens_a_cross_page_hit() {
+        let d = tempdir().unwrap();
+        let path = d.path().join("large.txt");
+        let mut body = "a".repeat(PAGED_THRESHOLD as usize - 1);
+        body.push_str("x1 x2\r\nx3");
+        fs::write(&path, &body).unwrap();
+        let scope = scope(d.path());
+        let hits = query().search_in(&scope, || false).unwrap();
+        assert_eq!(hits.skipped.summary(), "");
+        assert_eq!(hits.rows.len(), 2);
+        let source = Source::open_editor(&path).unwrap().0;
+        for (i, expected) in ["x1", "x3"].into_iter().enumerate() {
+            let hit = &hits.rows[i].1;
+            assert_eq!(hit.line, i + 1);
+            let page = source.read_match(hit).unwrap();
+            assert_eq!(&page.text[page.range], expected);
+        }
+        let unbounded = Query::new("x.*", Mode::Regex, true, false).unwrap();
+        let partial = unbounded.search_in(&scope, || false).unwrap();
+        assert!(partial.rows.is_empty());
+        assert_eq!(partial.skipped.unbounded, 1);
+        let checks = std::cell::Cell::new(0);
+        let cancelled = query().search_in(&scope, || {
+            checks.set(checks.get() + 1);
+            checks.get() > 15
+        });
+        assert!(cancelled.is_err());
+    }
+
+    #[test]
+    fn long_line_bom_offsets_are_physical_only_for_the_paged_viewer() {
+        let d = tempdir().unwrap();
+        for n in [7, files::LONG_LINE] {
+            let path = d.path().join("test.txt");
+            fs::write(&path, format!("\u{feff}{}x4", "a".repeat(n))).unwrap();
+            let results = query().search_in(&scope(d.path()), || false).unwrap();
+            let hit = &results.rows[0].1;
+            let (source, text) = Source::open_editor(&path).unwrap();
+            if source.page().is_some() {
+                let page = source.read_match(hit).unwrap();
+                assert_eq!(&page.text[page.range], "x4");
+            } else {
+                assert_eq!(&text[hit.range.clone()], "x4");
+            }
+        }
     }
 
     #[test]

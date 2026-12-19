@@ -5,6 +5,7 @@ use std::os::unix::fs::{FileExt, MetadataExt};
 use tempfile::NamedTempFile;
 
 pub const PAGE: usize = 65536;
+pub(crate) const LONG_LINE: usize = 256 * 1024;
 pub const LIMIT: u64 = 100 * 1024 * 1024;
 
 pub fn decode(bytes: &[u8], hint: &str) -> Result<(String, String)> {
@@ -179,7 +180,7 @@ pub fn load(p: &Path, hint: &str, offset: Option<u64>) -> Result<Value> {
             } else {
                 run += 1
             }
-            if run >= 256 * 1024 {
+            if run >= LONG_LINE {
                 viewer = true;
                 break;
             }

@@ -118,7 +118,7 @@ enum Output {
     Tabs(Vec<replace::Edit>, usize),
     Step(EntityId, u64, Range<usize>, Option<Range<usize>>),
     Bookmarks(EntityId, u64, Range<usize>, Vec<usize>),
-    Results(Vec<Row>, bool),
+    Results(Vec<Row>, bool, String),
     Edit(EntityId, u64, Range<usize>, String, usize),
 }
 
@@ -494,6 +494,7 @@ impl Pad {
             let query = Query::new(&needle, mode, case, word)?;
             let mut rows = vec![];
             let mut limited = false;
+            let mut scan_summary = String::new();
             let mut edits = Vec::new();
             let mut bytes = 0;
             if scope == Scope::Folder {
@@ -526,6 +527,7 @@ impl Pad {
                 }
                 let found = query.search_in(&files, cancelled)?;
                 limited = found.limited;
+                scan_summary = found.skipped.summary();
                 for (path, hit) in found.rows {
                     let label = if projects {
                         path.display().to_string()
@@ -622,7 +624,7 @@ impl Pad {
             if action == SearchAction::ReplaceTabs {
                 return Ok(Output::Tabs(edits, skipped));
             }
-            Ok(Output::Results(rows, limited))
+            Ok(Output::Results(rows, limited, scan_summary))
         });
         cx.spawn_in(w, async move |view, cx| {
             let outcome = task.await;
@@ -668,12 +670,13 @@ impl Pad {
                             "No match found".into()
                         }
                     }
-                    Ok(Output::Results(rows, limited)) => {
+                    Ok(Output::Results(rows, limited, scan_summary)) => {
                         let count = rows.len();
                         pad.results = Results::new(
                             rows,
                             panel.needle.read(cx).value().to_string(),
                             limited || count == LIMIT,
+                            &scan_summary,
                         );
                         panel.collapsed = count > 0 && !pad.settings.prefs.find_stay_open;
                         if panel.collapsed {
@@ -686,7 +689,7 @@ impl Pad {
                             _ => "matches",
                         };
                         format!(
-                            "{count} {unit}{}",
+                            "{count} {unit}{}{scan_summary}",
                             if limited || count == LIMIT {
                                 " · limit reached"
                             } else {
@@ -809,14 +812,14 @@ impl Pad {
         };
         if let Some(i) = destination {
             self.select(i, w, cx);
-            self.highlight_hit(&row.hit, cx);
+            self.highlight_hit(&row.hit, w, cx);
         } else {
             self.status = "Result changed. Run the search again.".into();
             cx.notify();
         }
     }
 
-    pub(super) fn highlight_hit(&mut self, hit: &Hit, cx: &mut Context<Self>) {
+    pub(super) fn highlight_hit(&mut self, hit: &Hit, w: &Window, cx: &mut Context<Self>) {
         let t = &self.tabs[self.active];
         let text = t.editor.read(cx).text();
         if let Some(stamp) = &hit.stamp
@@ -824,6 +827,12 @@ impl Pad {
         {
             self.status = "File changed. Search the open tab again.".into();
             cx.notify();
+            return;
+        }
+        // Disk results are absolute. Page-only results have no stamp and
+        // their ranges already refer to the current editor buffer.
+        if hit.stamp.is_some() && t.file.as_ref().and_then(Source::page).is_some() {
+            self.load_page(None, Some(hit.clone()), w, cx);
             return;
         }
         if hit.range.end <= text.len()

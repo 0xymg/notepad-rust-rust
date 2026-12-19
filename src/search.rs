@@ -66,13 +66,14 @@ fn stream(p: &Path, needle: &[u8], start: u64, id: u64) -> Result<Value> {
 pub struct FileResults {
     pub rows: Vec<(std::path::PathBuf, Hit)>,
     pub limited: bool,
+    pub skipped: ScanSkips,
 }
 mod batch;
-pub use batch::{FileScope, ReplacementPlan};
+pub use batch::{FileScope, ReplacementPlan, ScanSkips};
 
 fn folder(
     root: &Path,
-    pat: &Regex,
+    pat: &Query,
     filters: &str,
     recursive: bool,
     cancelled: impl Fn() -> bool,
@@ -102,7 +103,16 @@ pub fn run(q: &Value, p: &Path) -> Result<Value> {
             id,
         ),
         Some("folder") => {
-            let data = folder(p, &pattern(q)?, "", true, || {
+            let query = Query {
+                regex: pattern(q)?,
+                case: q["case"] == true,
+                mode: if q["mode"] == "Regex" {
+                    Mode::Regex
+                } else {
+                    Mode::Literal
+                },
+            };
+            let data = folder(p, &query, "", true, || {
                 CURRENT.load(Ordering::Relaxed) != id
             })?;
             let results = data
@@ -114,7 +124,7 @@ pub fn run(q: &Value, p: &Path) -> Result<Value> {
                     })
                 })
                 .collect::<Vec<_>>();
-            Ok(json!({"results":results,"limited":data.limited}))
+            Ok(json!({"results":results,"limited":data.limited,"skipped":data.skipped}))
         }
         _ => {
             let pat = pattern(q)?;
@@ -216,7 +226,7 @@ impl Query {
         if filters.len() > 4096 || filters.split(';').count() > 64 {
             return Err("Use up to 64 filters and 4096 bytes".into());
         }
-        folder(root, &self.regex, filters, recursive, cancelled).map_err(|e| e.to_string())
+        folder(root, self, filters, recursive, cancelled).map_err(|e| e.to_string())
     }
 
     pub fn hits(&self, text: &str, scope: std::ops::Range<usize>, limit: usize) -> Vec<Hit> {

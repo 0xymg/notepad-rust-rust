@@ -29,7 +29,7 @@ pub(in crate::editor) struct Results {
 }
 
 impl Results {
-    pub(super) fn new(rows: Vec<Row>, needle: String, limited: bool) -> Self {
+    pub(super) fn new(rows: Vec<Row>, needle: String, limited: bool, scan_summary: &str) -> Self {
         let mut groups = Vec::new();
         let mut start = 0;
         // Both the project search and tab search return contiguous file runs.
@@ -56,7 +56,7 @@ impl Results {
         let more = if limited { " · limit reached" } else { "" };
         let suffix = if files == 1 { "" } else { "s" };
         let summary = format!(
-            "Search “{}”  ({count} {unit} in {files} file{suffix}{more})",
+            "Search “{}”  ({count} {unit} in {files} file{suffix}{more}{scan_summary})",
             needle.chars().take(160).collect::<String>()
         );
         let mut results = Self {
@@ -314,7 +314,9 @@ mod tests {
             vec![hit("/a/file.txt"), hit("/a/file.txt"), hit("/b/file.txt")],
             "x".into(),
             false,
+            " · skipped 1 unreadable or changed",
         );
+        assert!(r.summary.contains("skipped 1 unreadable"));
         assert_eq!(r.groups.len(), 2);
         assert_eq!(r.adjacent(true), Some(2));
         r.folded = true;

@@ -226,7 +226,7 @@ impl Pad {
                                     p.terminal_goto(pos, w, cx);
                                 }
                                 if let Some(hit) = hit {
-                                    p.highlight_hit(&hit, cx);
+                                    p.highlight_hit(&hit, w, cx);
                                 }
                             }
                         })

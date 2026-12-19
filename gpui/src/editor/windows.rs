@@ -28,6 +28,41 @@ pub(super) struct Sort(pub Column, pub bool);
 #[action(namespace=rspad, no_json)]
 pub(super) struct Activate(pub EntityId);
 
+#[derive(Action, Clone, Copy, Debug, PartialEq)]
+#[action(namespace=rspad, no_json)]
+pub(super) enum CloseGroup {
+    All,
+    Others,
+    Unpinned,
+    Left,
+    Right,
+    Unchanged,
+}
+
+impl CloseGroup {
+    fn includes(self, index: usize, active: usize, pinned: bool, dirty: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Others => index != active,
+            Self::Unpinned => !pinned,
+            Self::Left => index < active,
+            Self::Right => index > active,
+            Self::Unchanged => !dirty,
+        }
+    }
+}
+
+pub(super) fn close_menu() -> MenuItem {
+    use CloseGroup::*;
+    MenuItem::submenu(Menu::new("Close Multiple Documents").items([
+        MenuItem::action("Close All but Active Document", Others),
+        MenuItem::action("Close All but Pinned Documents", Unpinned),
+        MenuItem::action("Close All to the Left", Left),
+        MenuItem::action("Close All to the Right", Right),
+        MenuItem::action("Close All Unchanged", Unchanged),
+    ]))
+}
+
 #[derive(Default)]
 pub(super) struct Manager {
     selected: Vec<EntityId>,
@@ -67,6 +102,7 @@ pub(super) struct Batch {
     pending: std::collections::VecDeque<(EntityId, u64)>,
     pub close: bool,
     all: bool,
+    restore: Option<EntityId>,
 }
 
 impl Batch {
@@ -79,6 +115,7 @@ impl Batch {
                 .collect(),
             all: true,
             close: false,
+            restore: None,
         }
     }
 
@@ -92,6 +129,7 @@ impl Batch {
 
 struct Row {
     index: usize,
+    pinned: bool,
     name: String,
     path: String,
     kind: String,
@@ -100,6 +138,10 @@ struct Row {
 }
 
 fn compare(a: &Row, b: &Row, sort: Sort) -> Ordering {
+    // Pin groups always precede regular tabs, including in descending order.
+    if a.pinned != b.pinned {
+        return b.pinned.cmp(&a.pinned);
+    }
     let order = match sort.0 {
         Name => a.name.cmp(&b.name),
         Path => a.path.cmp(&b.path),
@@ -175,6 +217,7 @@ impl Pad {
                 let page = t.file.as_ref().and_then(Source::page);
                 Row {
                     index,
+                    pinned: t.pinned,
                     name: t.title.to_lowercase(),
                     path: t
                         .file
@@ -291,10 +334,40 @@ impl Pad {
                 pending,
                 close,
                 all: false,
+                restore: None,
             },
             w,
             cx,
         );
+    }
+
+    pub(super) fn close_group(
+        &mut self,
+        group: CloseGroup,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.loading() || self.busy() || self.replacing(cx) || self.panes.comparing() {
+            self.status = "Finish file operations and close Compare first".into();
+            cx.notify();
+            return;
+        }
+        let mut batch = Batch::closing();
+        for (index, tab) in self.tabs.iter().enumerate() {
+            let id = tab.editor.entity_id();
+            if group.includes(index, self.active, tab.pinned, tab.dirty()) {
+                batch.pending.push_back((id, tab.revision));
+            } else if index == self.active {
+                batch.restore = Some(id);
+            }
+        }
+        if batch.pending.is_empty() {
+            self.status = "No matching tabs to close".into();
+            cx.notify();
+            return;
+        }
+        self.close_tools(w, cx);
+        self.run_batch(batch, w, cx);
     }
 
     pub(super) fn save_all(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -344,6 +417,12 @@ impl Pad {
                 self.save_then(i, SaveMode::Save, Some(batch), w, cx);
             }
             return;
+        }
+        if let Some(id) = batch.restore
+            && let Some(i) = self.tabs.iter().position(|t| t.editor.entity_id() == id)
+            && i != self.active
+        {
+            self.select(i, w, cx);
         }
         if batch.all {
             self.status = if self.tabs.iter().any(Tab::dirty) {
@@ -615,9 +694,28 @@ mod tests {
     }
 
     #[test]
+    fn close_filters_use_the_original_tab_order_and_keep_dirty_tabs_when_unchanged() {
+        use super::CloseGroup::*;
+        for (group, expected) in [
+            (All, vec![0, 1, 2, 3]),
+            (Others, vec![0, 1, 3]),
+            (Unpinned, vec![1, 2, 3]),
+            (Left, vec![0, 1]),
+            (Right, vec![3]),
+            (Unchanged, vec![0, 2]),
+        ] {
+            let selected: Vec<_> = (0..4)
+                .filter(|&i| group.includes(i, 2, i == 0, i % 2 == 1))
+                .collect();
+            assert_eq!(selected, expected);
+        }
+    }
+
+    #[test]
     fn stable_window_sort_in_both_directions() {
         let row = |index, size, date| Row {
             index,
+            pinned: false,
             name: "same".into(),
             path: format!("/{index}"),
             kind: "Rust".into(),
@@ -639,6 +737,14 @@ mod tests {
         ] {
             rows.sort_by(|a, b| compare(a, b, sort));
             assert_eq!(rows.each_ref().map(|r| r.index), expected);
+        }
+        rows[1].pinned = true;
+        for column in [Name, Path, Type, Size, Modified] {
+            for reverse in [false, true] {
+                rows.sort_by(|a, b| compare(a, b, Sort(column, reverse)));
+                assert_eq!(rows.partition_point(|r| r.pinned), 1);
+                assert_eq!(rows[0].index, 1);
+            }
         }
         assert_eq!(display_time(None), "—");
         assert_eq!(display_time(Some((0, 0))), "1970-01-01 00:00");

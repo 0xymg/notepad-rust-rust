@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ops::Range;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Op {
     Duplicate,
     Delete,
@@ -14,6 +14,18 @@ pub(super) enum Op {
     Desc,
     Numeric,
     NumericDesc,
+    IgnoreCase(bool),
+    ByLength(bool),
+    DecimalComma(bool),
+    Reverse,
+    DedupAdjacent,
+    Nonempty,
+    TrimStart,
+    TrimEnd,
+    TrimBoth,
+    Invert,
+    Proper(bool),
+    Sentence(bool),
     Unique,
     Nonblank,
     Upper,
@@ -23,19 +35,83 @@ pub(super) enum Op {
 }
 use Op::*;
 
+#[derive(Action, Clone, Copy, Debug, PartialEq)]
+#[action(namespace=rspad, no_json)]
+pub(super) struct Edit(pub Op);
+
+pub(super) fn sort_menu() -> Menu {
+    Menu::new("More Sort Options").items([
+        MenuItem::action("Ascending Ignoring Case", Edit(IgnoreCase(false))),
+        MenuItem::action("Descending Ignoring Case", Edit(IgnoreCase(true))),
+        MenuItem::action("By Length Ascending", Edit(ByLength(false))),
+        MenuItem::action("By Length Descending", Edit(ByLength(true))),
+        MenuItem::action("Decimals (Comma) Ascending", Edit(DecimalComma(false))),
+        MenuItem::action("Decimals (Comma) Descending", Edit(DecimalComma(true))),
+    ])
+}
+
+pub(super) fn trim_menu() -> Menu {
+    Menu::new("Blank Operations").items([
+        MenuItem::action("Trim Trailing Space", Edit(TrimEnd)),
+        MenuItem::action("Trim Leading Space", Edit(TrimStart)),
+        MenuItem::action("Trim Leading and Trailing Space", Edit(TrimBoth)),
+    ])
+}
+
+fn change_case(body: &str, op: Op) -> String {
+    let mut result = String::with_capacity(body.len());
+    let mut start = true;
+    for ch in body.chars() {
+        if op == Invert {
+            if ch.is_lowercase() {
+                result.extend(ch.to_uppercase());
+            } else {
+                result.extend(ch.to_lowercase());
+            }
+        } else if ch.is_alphabetic() {
+            if start {
+                result.extend(ch.to_uppercase());
+            } else if matches!(op, Proper(true) | Sentence(true)) {
+                result.extend(ch.to_lowercase());
+            } else {
+                result.push(ch);
+            }
+            start = false;
+        } else {
+            result.push(ch);
+            if matches!(op, Proper(_)) {
+                if !ch.is_numeric() && !matches!(ch, '\'' | '’') {
+                    start = true;
+                }
+            } else if matches!(ch, '.' | '!' | '?' | '\n' | '\r') {
+                start = true;
+            }
+        }
+    }
+    result
+}
+
 struct Patch {
     range: Range<usize>,
     replacement: String,
     selection: Range<usize>,
 }
 
-fn number(line: &str) -> Option<f64> {
-    let n = line.split_whitespace().next()?.parse::<f64>().ok()?;
+fn number(line: &str, comma: bool) -> Option<f64> {
+    let token = line.split_whitespace().next()?;
+    let n = if comma {
+        if token.contains('.') {
+            return None;
+        }
+        token.replace(',', ".").parse::<f64>().ok()?
+    } else {
+        token.parse::<f64>().ok()?
+    };
     n.is_finite().then_some(n)
 }
 
-fn numeric(a: &str, b: &str, descending: bool) -> Ordering {
-    match (number(a), number(b)) {
+fn numeric(a: Option<f64>, b: Option<f64>, descending: bool) -> Ordering {
+    match (a, b) {
         (Some(a), Some(b)) => if descending {
             b.partial_cmp(&a)
         } else {
@@ -59,8 +135,9 @@ fn separator(text: &Rope, at: usize) -> &'static str {
 fn transform(text: &Rope, selected: Range<usize>, op: Op) -> Option<Patch> {
     let len = text.len();
     let single = selected.is_empty();
+    let case = matches!(op, Upper | Lower | Invert | Proper(_) | Sentence(_));
     let whole = matches!(op, Lf | Crlf)
-        || (single && matches!(op, Asc | Desc | Numeric | NumericDesc | Unique | Nonblank));
+        || (single && !case && !matches!(op, Duplicate | Delete | Up | Down));
     let first = text.offset_to_point(selected.start).row;
     let end = text.offset_to_point(selected.end);
     let last = end.row - usize::from(end.column == 0 && end.row > first);
@@ -75,7 +152,7 @@ fn transform(text: &Rope, selected: Range<usize>, op: Op) -> Option<Patch> {
     let stop = start_of(last + 1);
     let mut range = if whole {
         0..len
-    } else if !single && matches!(op, Upper | Lower) {
+    } else if !single && case {
         selected.clone()
     } else {
         start..stop
@@ -86,6 +163,7 @@ fn transform(text: &Rope, selected: Range<usize>, op: Op) -> Option<Patch> {
     let replacement = match op {
         Upper => body.to_uppercase(),
         Lower => body.to_lowercase(),
+        Invert | Proper(_) | Sentence(_) => change_case(&body, op),
         Lf | Crlf => {
             let lf = body.replace("\r\n", "\n").replace('\r', "\n");
             if op == Crlf {
@@ -142,12 +220,44 @@ fn transform(text: &Rope, selected: Range<usize>, op: Op) -> Option<Patch> {
             focus = Some(if single { pos..pos } else { new_start..new_end });
             format!("{}{}{}{}", &right[..b], &left[a..], &left[..a], &right[b..])
         }
-        Asc | Desc | Numeric | NumericDesc | Unique | Nonblank => {
+        Asc | Desc | Numeric | NumericDesc | Unique | Nonblank | IgnoreCase(_) | ByLength(_)
+        | DecimalComma(_) | Reverse | DedupAdjacent | Nonempty | TrimStart | TrimEnd | TrimBoth => {
             let mut rows: Vec<_> = body.lines().collect();
             match op {
                 Asc => rows.sort_unstable(),
                 Desc => rows.sort_unstable_by(|a, b| b.cmp(a)),
-                Numeric | NumericDesc => rows.sort_by(|a, b| numeric(a, b, op == NumericDesc)),
+                Numeric | NumericDesc | DecimalComma(_) => {
+                    let comma = matches!(op, DecimalComma(_));
+                    let descending = matches!(op, NumericDesc | DecimalComma(true));
+                    // Parse each numeric key once and preserve the order of ties.
+                    let mut keys: Vec<_> = rows
+                        .iter()
+                        .map(|&line| (number(line, comma), line))
+                        .collect();
+                    keys.sort_by(|a, b| numeric(a.0, b.0, descending));
+                    for (row, (_, line)) in rows.iter_mut().zip(keys) {
+                        *row = line;
+                    }
+                }
+                IgnoreCase(false) => rows.sort_by_cached_key(|s| s.to_lowercase()),
+                IgnoreCase(true) => {
+                    rows.sort_by_cached_key(|s| std::cmp::Reverse(s.to_lowercase()))
+                }
+                ByLength(false) => rows.sort_by_cached_key(|s| s.chars().count()),
+                ByLength(true) => rows.sort_by_cached_key(|s| std::cmp::Reverse(s.chars().count())),
+                Reverse => rows.reverse(),
+                DedupAdjacent => rows.dedup(),
+                Nonempty => rows.retain(|line| !line.is_empty()),
+                TrimStart | TrimEnd | TrimBoth => {
+                    for row in &mut rows {
+                        if op != TrimEnd {
+                            *row = row.trim_start_matches([' ', '\t']);
+                        }
+                        if op != TrimStart {
+                            *row = row.trim_end_matches([' ', '\t']);
+                        }
+                    }
+                }
                 Unique => {
                     let mut seen = HashSet::new();
                     rows.retain(|line| seen.insert(*line));
@@ -284,6 +394,47 @@ mod tests {
         let p = transform(&Rope::from("zzz\r\na\r\n"), 2..2, Asc).unwrap();
         assert_eq!(p.selection, 1..1);
     }
+    #[test]
+    fn extended_sorts_are_stable_and_keep_line_endings() {
+        assert_eq!(
+            apply("b\r\nA\na\nB", 0..0, IgnoreCase(false)),
+            "A\r\na\nb\nB"
+        );
+        assert_eq!(apply("a\nb\nB", 0..0, IgnoreCase(true)), "b\nB\na");
+        assert_eq!(apply("ab\n🦀\nz", 0..0, ByLength(false)), "🦀\nz\nab");
+        assert_eq!(apply("a\nbb\ncc", 0..0, ByLength(true)), "bb\ncc\na");
+        assert_eq!(
+            apply("z\n2,1\n-3,4\n2,01", 0..0, DecimalComma(false)),
+            "-3,4\n2,01\n2,1\nz"
+        );
+        assert_eq!(
+            apply("z\n2,1\n-3,4\n2,01", 0..0, DecimalComma(true)),
+            "2,1\n2,01\n-3,4\nz"
+        );
+        assert_eq!(apply("x\na\nb\nc", 2..6, Reverse), "x\nb\na\nc");
+    }
+
+    #[test]
+    fn spaces_and_repeats_are_distinct_operations() {
+        assert_eq!(apply(" a\t\r\n\tb \n", 0..0, TrimBoth), "a\r\nb\n");
+        assert_eq!(apply(" a \nb", 0..1, TrimStart), "a \nb");
+        assert_eq!(apply(" a \nb", 0..0, TrimEnd), " a\nb");
+        assert_eq!(apply("a\n\n \nb", 0..0, Nonempty), "a\n \nb");
+        assert_eq!(apply("a\na\nb\na", 0..0, DedupAdjacent), "a\nb\na");
+    }
+
+    #[test]
+    fn case_commands_handle_unicode_and_blend_preserves_capitals() {
+        assert_eq!(apply("aa Çß 🦀", 3..7, Invert), "aa çSS 🦀");
+        assert_eq!(apply("hELLO can't", 0..0, Proper(true)), "Hello Can't");
+        assert_eq!(apply("hELLO rUST", 0..0, Proper(false)), "HELLO RUST");
+        assert_eq!(apply("çAY? 'aBC'!", 0..0, Sentence(true)), "Çay? 'Abc'!");
+        assert_eq!(
+            apply("hi. XML parser", 0..0, Sentence(false)),
+            "Hi. XML parser"
+        );
+    }
+
     #[test]
     fn sorting_and_cleanup() {
         assert_eq!(apply("z\r\na\nb", 0..0, Asc), "a\r\nb\nz");

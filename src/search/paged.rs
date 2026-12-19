@@ -13,20 +13,36 @@ impl Query {
         limit: usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<Hit>, String> {
-        let page = source.page().ok_or("Expected a paged file")?;
+        let width = self
+            .paged_width()
+            .ok_or("Use a bounded pattern for paged files, e.g. .{0,80} instead of .*")?;
+        self.scan_pages(source, limit, width, false, cancelled)
+    }
+
+    pub(super) fn paged_width(&self) -> Option<usize> {
         // Reserve a complete trailing match plus context for Unicode boundaries.
         // An unbounded expression cannot be answered reliably with fixed overlap.
-        let width = regex_syntax::ParserBuilder::new()
+        regex_syntax::ParserBuilder::new()
             .case_insensitive(!self.case)
             .multi_line(true)
             .crlf(self.mode == super::Mode::Regex)
             .build()
             .parse(self.regex.as_str())
-            .map_err(|e| e.to_string())?
+            .ok()?
             .properties()
             .maximum_len()
             .filter(|n| *n <= PAGE - 8)
-            .ok_or("Use a bounded pattern for paged files, e.g. .{0,80} instead of .*")?;
+    }
+
+    pub(super) fn scan_pages(
+        &self,
+        source: &Source,
+        limit: usize,
+        width: usize,
+        one_per_line: bool,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<Hit>, String> {
+        let page = source.page().ok_or("Expected a paged file")?;
         let mut file = fs::File::open(source.path()).map_err(|e| e.to_string())?;
         let changed = "File changed on disk. Close and reopen it.";
         let metadata = file.metadata().map_err(|e| e.to_string())?;
@@ -91,6 +107,10 @@ impl Query {
                 }
                 line += memchr::memchr_iter(b'\n', &text.as_bytes()[scanned..m.start()]).count();
                 scanned = m.start();
+                last_end = Some(end);
+                if one_per_line && hits.last().is_some_and(|h: &Hit| h.line == line) {
+                    continue;
+                }
                 let from = text.ceil_char_boundary(m.start().saturating_sub(45));
                 let to = text.floor_char_boundary((m.start() + 140).min(text.len()));
                 let preview = format!(
@@ -104,7 +124,6 @@ impl Query {
                     preview: preview.trim().to_owned(),
                     stamp: Some(source.stamp().into()),
                 });
-                last_end = Some(end);
             }
             if eof || hits.len() >= limit {
                 break;

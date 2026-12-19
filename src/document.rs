@@ -1,5 +1,7 @@
 //! Typed I/O for native Rust front ends. No second editor buffer lives here.
 pub mod monitor;
+
+pub(crate) const PAGED_THRESHOLD: u64 = 10 * 1024 * 1024;
 use crate::files;
 use std::path::{Path, PathBuf};
 
@@ -74,7 +76,7 @@ impl Source {
 
     pub fn open_with_hint(path: &Path, hint: &str) -> Result<(Self, String), String> {
         let size = path.metadata().map_err(|e| e.to_string())?.len();
-        Self::load(path, (size >= 10 * 1024 * 1024).then_some(0), hint)
+        Self::load(path, (size >= PAGED_THRESHOLD).then_some(0), hint)
     }
 
     pub fn legacy_hint(&self) -> &'static str {

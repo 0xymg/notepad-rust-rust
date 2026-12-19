@@ -1,6 +1,7 @@
 use super::*;
 use TabKind::*;
 use chrome::Colors;
+use gpui_kit::component::tooltip::Tooltip;
 
 impl TabKind {
     fn title(self) -> &'static str {
@@ -810,7 +811,10 @@ impl Pad {
                         .py_1()
                         .text_color(rgb(muted))
                         .truncate()
-                        .child(message),
+                        .id("find-status")
+                        .aria_label(message.clone())
+                        .child(message.clone())
+                        .tooltip(move |w, cx| Tooltip::new(message.clone()).build(w, cx)),
                 )
                 .into_any_element(),
         )

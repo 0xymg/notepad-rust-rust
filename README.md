@@ -33,6 +33,14 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## Search large folders and clean up text in 0.9.19
+
+**Find in Files** and **Find in Projects** can now search past the old 4 MiB cutoff. For a large UTF-8 log, try a literal like `ERROR` or a bounded expression like `ERROR.{0,80}`. Open a result to jump to the matching page. The search summary reports skipped files. Disk replacement still leaves files over 4 MiB untouched.
+
+Use **File → Close Multiple Documents** to keep just your pinned tabs or close unchanged files. Sorting keeps pinned tabs on the left. **Lines → More Sort Options** handles case, line length and decimal commas. **Format** adds proper, sentence and inverted case.
+
+See the [Notepad++ comparison](docs/parity.md) for remaining differences and the macOS features we intend to preserve.
+
 ## Sessions and Terminal in 0.9.18
 
 Choose **File → Save Session…** to keep a window’s file list and layout in a `.nrrsession` file. Open it later with **Load Session…** from File or the welcome screen. Right-click a tab and choose **Pin Tab** to keep it on the left. Local recovery also remembers split panes, Clone View and scroll positions.
