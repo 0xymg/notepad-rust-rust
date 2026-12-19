@@ -30,6 +30,17 @@ fn test_dir() -> std::path::PathBuf {
 }
 
 fn main() {
+    // Let the packager enumerate supported extensions without launching GPUI.
+    #[cfg(feature = "editor")]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--list-file-associations"))
+    {
+        println!(
+            "{}",
+            serde_json::to_string(&editor::finder::associations(&[])).expect("string map")
+        );
+        return;
+    }
     #[cfg(feature = "diagnostics")]
     let started = std::time::Instant::now();
     let application = gpui_kit::application();

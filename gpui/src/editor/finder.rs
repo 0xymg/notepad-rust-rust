@@ -7,10 +7,9 @@ use url::Url;
 unsafe extern "C" {
     #[cfg(not(feature = "diagnostics"))]
     fn nrr_startup_check();
-    fn nrr_is_default_text() -> std::ffi::c_int;
     fn nrr_manage_finder();
     fn nrr_finder_enabled() -> std::ffi::c_int;
-    fn nrr_default_text();
+    fn nrr_manage_associations(data: *const u8, size: usize);
     fn nrr_take_selection(
         request: *const std::ffi::c_char,
         context: *mut std::ffi::c_void,
@@ -22,16 +21,6 @@ unsafe extern "C" {
 pub(crate) fn startup_check() {
     // SAFETY: GPUI runs the first frame callback on the AppKit main thread.
     unsafe { nrr_startup_check() }
-}
-
-pub(super) fn is_default_text() -> bool {
-    #[cfg(target_os = "macos")]
-    // SAFETY: the File Association panel refreshes on the main thread.
-    unsafe {
-        nrr_is_default_text() != 0
-    }
-    #[cfg(not(target_os = "macos"))]
-    false
 }
 
 pub(super) fn extension_enabled() -> bool {
@@ -52,12 +41,33 @@ pub(super) fn manage_extension() {
     }
 }
 
-pub(super) fn default_text() {
-    #[cfg(target_os = "macos")]
-    // SAFETY: settings actions run on the AppKit main thread.
-    unsafe {
-        nrr_default_text()
+// Packaging and Preferences share the same registry. The user's language
+// definitions override built-in labels exactly as they do during detection.
+pub(crate) fn associations(definitions: &[UserLanguage]) -> std::collections::BTreeMap<&str, &str> {
+    let mut entries = std::collections::BTreeMap::new();
+    for mode in languages::MODES {
+        for &ext in mode.extensions {
+            entries.entry(ext).or_insert(mode.label);
+        }
     }
+    for definition in definitions {
+        for ext in definition.extensions.split_whitespace() {
+            entries.insert(ext, definition.name.as_str());
+        }
+    }
+    entries
+}
+
+pub(super) fn manage_associations(definitions: &[UserLanguage]) {
+    #[cfg(target_os = "macos")]
+    {
+        let data = serde_json::to_vec(&associations(definitions)).expect("string map");
+        // SAFETY: the AppKit sheet decodes the JSON synchronously on the main
+        // thread and retains only its own dictionary.
+        unsafe { nrr_manage_associations(data.as_ptr(), data.len()) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = definitions;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,6 +271,30 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{PathBuf, Request, Template, parse};
+    #[test]
+    fn file_associations_follow_language_detection() {
+        let entries = super::associations(&[]);
+        for mode in super::languages::MODES {
+            for &ext in mode.extensions {
+                assert!(entries.contains_key(ext));
+            }
+        }
+        assert_eq!(entries["txt"], "Plain Text");
+        assert_eq!(entries["conf"], "INI");
+        assert_eq!(entries["c++"], "C++");
+        assert_eq!(entries["json"], "JSON");
+        assert!(!entries.contains_key(""));
+        let custom = [super::UserLanguage {
+            name: "Custom".into(),
+            extensions: "rs custom-ext".into(),
+            ..Default::default()
+        }];
+        let updated = super::associations(&custom);
+        assert_eq!(updated.len(), entries.len() + 1);
+        assert_eq!(updated["rs"], "Custom");
+        assert_eq!(updated["custom-ext"], "Custom");
+    }
+
     #[test]
     fn local_paths_decode_once() {
         assert_eq!(

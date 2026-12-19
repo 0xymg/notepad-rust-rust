@@ -33,6 +33,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
 
+## Choose default apps by extension in 0.9.13
+
+On the first launch of the installed app after this update, NotepadRR asks macOS to make it the default for `.txt`. macOS may ask you to confirm. NotepadRR remembers the attempt and respects later changes.
+
+For other files, open **Settings → Preferences → File Association → Manage file associations…**. Search by extension or language, check the current app and choose **Set as Default…**. The confirmation lists extensions that share a macOS file type. [Learn more](docs/guide.md#default-editor).
+
 ## Preview text in Finder in 0.9.12
 
 Select a text file in Finder and press **Space**. Press **Space** again to close Quick Look. The bundled extension prepares plain text without launching the editor. It shows up to the first 128 KiB of a large file and marks the cutoff. See [Quick Look](docs/guide.md#quick-look) for supported formats and setup.
@@ -96,8 +102,8 @@ Suggestions come from nearby words and local keyword lists. No language server o
 Open the Apple Silicon DMG, drag the app to **Applications**, eject the image and launch the installed copy. Local builds use an ad hoc signature. The release script labels a DMG `-notarized` only after Apple accepts it and the stapled ticket passes validation.
 
 - Select one or more text files in Finder and choose **Open With → NotepadRR**.
-- On first launch, **Welcome to NotepadRR** shows two optional settings. Choose **Open Settings…** for Finder shortcuts or **Set as Default** for `.txt` files. Choose **Start Editing** to continue with your current choices.
-- **Settings → Preferences → File Association** shows the current status. Choose **Set as default…** to open plain text files with NotepadRR.
+- If the welcome sheet appears, choose **Open Settings…** for Finder shortcuts or **Start Editing** to continue with your current choices.
+- **Settings → Preferences → File Association** includes Finder shortcut settings and a searchable list of file associations.
 - For the optional **New File** submenu and **Open with NotepadRR** shortcut, choose **Manage Finder Extensions…**. Under **By App**, click ⓘ beside **NotepadRR** and turn on **File Provider** (called **Finder** on some macOS versions). See the [Finder guide](docs/guide.md#finder-integration).
 
 ## Build on macOS

@@ -24,7 +24,7 @@ For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepa
 
 Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the app and both extensions are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
 
-If Finder shortcuts are enabled and NotepadRR is already your default text editor, the setup sheet stays hidden, even on first launch. Otherwise **Welcome to NotepadRR** introduces two independent settings.
+On first launch from Applications after installing or upgrading to 0.9.13, NotepadRR requests the plain text association from macOS once. If Finder shortcuts are enabled and NotepadRR is already your default text editor, the setup sheet stays hidden, even on first launch. Otherwise **Welcome to NotepadRR** introduces two independent settings.
 
 - **Finder shortcuts → Open Settings…** opens the macOS extension controls. Enable NotepadRR under File Providers, then switch back to the editor. A green check appears when Finder reports that the extension is enabled.
 - **Default text editor → Set as Default** asks macOS to open plain text files with NotepadRR. Confirm if macOS asks. Leave this option alone to keep your current editor.
@@ -36,8 +36,6 @@ If Finder shortcuts are enabled and NotepadRR is already your default text edito
 After an update, quit the previous app and replace the entire bundle in Applications. Eject the installer, launch the installed copy, then try the shortcut on a sample CSV. If Finder still shows the old permission alert, relaunch Finder. Use **File → Open…** (⌘O) to pick the file directly.
 
 **Open With** works independently of the extension. Select text files and choose NotepadRR from the standard Finder menu. A new launch waits for session recovery, then opens the files in tabs. Selecting a file already open activates its tab and keeps unsaved changes.
-
-**Settings → Preferences → File Association → Set as default…** asks before changing the macOS handler for the plain text type associated with `.txt`. To choose another type or undo a change, select a representative file in Finder, press ⌘I, choose the app under **Open with** and click **Change All**.
 
 The Finder context menu section shows whether macOS enabled the extension. Click **Manage Finder Extensions…** to open System Settings. On macOS 27, go to **General → Login Items & Extensions → By App**, click ⓘ next to **NotepadRR**, enable **File Provider** and click **Done**. Earlier versions may call this setting **Finder**. Switch back to NotepadRR to refresh the status, or click **Refresh**. The standard Open With menu and the default editor setting also work with the extension off.
 
@@ -51,6 +49,18 @@ Try the menu in a local folder. If it is missing, check that you launched the co
 | One or more recognized text or source files | **Open with NotepadRR** opens the selection in tabs. |
 
 The save dialog starts in the clicked folder. Choose an unused name and confirm to create the file. The editor will not overwrite an existing file from this menu. Text and blank files open in NotepadRR. The extension requests menus for folders under the filesystem root. It does not scan directories, read document contents or apply badges.
+
+### Default editor
+
+NotepadRR requests the `.txt` default once from the installed copy in **Applications** or **~/Applications**. If prompted by macOS, confirm or decline. After that, changing the default in Finder or declining the request prevents another automatic attempt. The welcome sheet still offers a manual retry.
+
+1. Open **Settings → Preferences → File Association → Manage file associations…**.
+2. Search for a suffix such as `.csv` or a language such as **Rust**. The list includes 306 built-in extensions and extensions from your user-defined languages. The current default app appears beside each extension.
+3. Choose **Set as Default…** on the desired row and check the affected extensions before confirming. The list refreshes when macOS responds.
+
+macOS assigns defaults by file type. For example, `.md` and `.markdown` can share a default, as can `.txt` and `.text`. A filename such as `Makefile` has no extension to assign. For ambiguous extensions such as `.ts`, NotepadRR targets a text type when available. Other formats using the same suffix can still open in their own apps.
+
+To switch to a different app, select a representative file in Finder, press ⌘I, choose the app under **Open with** and click **Change All**.
 
 ### Quick Look
 

@@ -17,7 +17,7 @@ pub enum Engine {
 pub struct Mode {
     pub id: &'static str,
     pub label: &'static str,
-    extensions: &'static [&'static str],
+    pub(super) extensions: &'static [&'static str],
     #[cfg(feature = "syntax")]
     pub engine: Engine,
 }
@@ -91,7 +91,7 @@ modes! {
     Lexical "haskell" => "Haskell" ["hs"],
     Tree "html" => "HTML" ["htm", "html"],
     Syntect "http" => "HTTP" ["http", "restclient"],
-    Lexical "ini" => "INI" ["ini", "cfg", "inf", "desktop"],
+    Lexical "ini" => "INI" ["ini", "cfg", "conf", "inf", "desktop"],
     Tree "java" => "Java" ["java"],
     Tree "javascript" => "JavaScript" ["js", "mjs", "cjs", "jsx"],
     Syntect "jinja2" => "Jinja2" ["j2", "jinja2", "jinja"],

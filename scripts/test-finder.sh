@@ -20,3 +20,8 @@ xcrun clang -Wall -Wextra -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 
 xcrun clang -Wall -Wextra -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
     -framework Foundation -framework AppKit mac/Finder/SelectionTests.m -o "$stage/SelectionTests"
 "$stage/SelectionTests"
+"$app/Contents/MacOS/$(cat PRODUCT_NAME)" --list-file-associations > "$stage/extensions.json"
+xcrun clang -Wall -Wextra -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
+    -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
+    mac/Finder/AssociationTests.m -o "$stage/AssociationTests"
+"$stage/AssociationTests" "$stage/extensions.json"

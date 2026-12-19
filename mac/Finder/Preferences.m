@@ -4,10 +4,6 @@
 
 #import "WelcomePanel.h"
 
-static NSString *appName(void) {
-    return [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @"NotepadRR";
-}
-
 static UTType *plainText(void) {
     UTType *type = [UTType typeWithFilenameExtension:@"txt"];
     return type && !type.isDynamic ? type : UTTypePlainText;
@@ -37,31 +33,7 @@ void nrr_request_plain_text(void (^completion)(BOOL changed, NSError *error)) {
     }];
 }
 
-void nrr_default_text(void) {
-    NSWindow *window = NSApp.keyWindow;
-    if (!window || window.attachedSheet) return;
-    NSAlert *prompt = [NSAlert new];
-    if (nrr_is_default_text()) {
-        prompt.messageText = [NSString stringWithFormat:@"%@ is already the default for plain text.", appName()];
-        [prompt beginSheetModalForWindow:window completionHandler:nil];
-        return;
-    }
-    prompt.messageText = [NSString stringWithFormat:@"Open plain text files with %@ by default?", appName()];
-    prompt.informativeText = @"This applies to .txt and other files of the same macOS type. You can change it later in Finder → Get Info → Open with.";
-    [prompt addButtonWithTitle:@"Set as Default"];
-    [prompt addButtonWithTitle:@"Cancel"];
-    [prompt beginSheetModalForWindow:window completionHandler:^(NSModalResponse result) {
-        if (result != NSAlertFirstButtonReturn) return;
-        nrr_request_plain_text(^(BOOL changed, NSError *error) {
-            if (!window.isVisible || window.attachedSheet) return;
-            NSAlert *status = [NSAlert new];
-            status.messageText = changed ? [NSString stringWithFormat:@"%@ is now the default for plain text.", appName()]
-                                         : @"The default app did not change.";
-            if (!changed) status.informativeText = error.localizedDescription ?: @"Try Get Info → Open with → Change All on a .txt file.";
-            [status beginSheetModalForWindow:window completionHandler:nil];
-        });
-    }];
-}
+static void scheduleStartup(void);
 
 // Wait for the editor to become key. A Finder New File launch can show a
 // save panel first. Never put a setup sheet on that panel or stack sheets.
@@ -69,6 +41,14 @@ static BOOL tryStartupCheck(void) {
     NSWindow *window = NSApp.keyWindow;
     if (!window.isVisible || window.attachedSheet || window.sheetParent ||
         [window isKindOfClass:NSPanel.class]) return NO;
+    if (beginTextSetup(NSUserDefaults.standardUserDefaults, NSBundle.mainBundle.bundleURL)
+        && !nrr_is_default_text()) {
+        // Give the system consent panel priority over our own welcome sheet.
+        nrr_request_plain_text(^(__unused BOOL changed, __unused NSError *error) {
+            scheduleStartup();
+        });
+        return YES;
+    }
     NSURL *plugins = NSBundle.mainBundle.builtInPlugInsURL;
     NSURL *extension = [plugins URLByAppendingPathComponent:@"NotepadRR.appex"];
     BOOL installed = extension && [NSBundle bundleWithURL:extension].executableURL != nil;
@@ -81,8 +61,7 @@ static BOOL tryStartupCheck(void) {
     return YES;
 }
 
-void nrr_startup_check(void) {
-    if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"me.ymg.notepadrr"]) return;
+static void scheduleStartup(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (tryStartupCheck()) return;
         __block __weak id observer;
@@ -96,4 +75,8 @@ void nrr_startup_check(void) {
                 });
             }];
     });
+}
+
+void nrr_startup_check(void) {
+    if ([NSBundle.mainBundle.bundleIdentifier isEqualToString:@"me.ymg.notepadrr"]) scheduleStartup();
 }

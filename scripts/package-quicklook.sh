@@ -12,13 +12,9 @@ import plistlib, sys
 from pathlib import Path
 app = plistlib.loads(Path(sys.argv[1]).read_bytes())
 types = [uti for entry in app["CFBundleDocumentTypes"] for uti in entry["LSItemContentTypes"]]
-types.extend(entry["UTTypeIdentifier"] for entry in app["UTImportedTypeDeclarations"])
-types.extend([
-    "public.utf16-external-plain-text", "public.c-source", "public.c-header",
-    "public.c-plus-plus-source", "public.c-plus-plus-header", "public.objective-c-source",
-    "public.swift-source", "public.shell-script", "public.python-script",
-    "public.ruby-script", "com.sun.java-source",
-])
+# Leave image and potentially binary property-list previews to the system.
+types = [uti for uti in types if uti not in ("public.svg-image", "com.apple.property-list")]
+types.append("public.utf16-external-plain-text")
 info = {key: app[key] for key in ("CFBundleVersion", "CFBundleShortVersionString", "LSMinimumSystemVersion")}
 info.update({
     "CFBundleName": "NotepadRRPreview",

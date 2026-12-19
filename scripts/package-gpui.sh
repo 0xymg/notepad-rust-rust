@@ -32,7 +32,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>32</string>
+<key>CFBundleVersion</key><string>33</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -40,8 +40,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 if [[ "${1:-}" != "--diagnostics" ]]; then
     # Keep test apps out of Finder's list of document and URL handlers.
-    python3 - "$app/Contents/Info.plist" <<'PYPLIST'
-import plistlib, sys
+    python3 - "$app/Contents/Info.plist" "$app/Contents/MacOS/$name" <<'PYPLIST'
+import json, plistlib, subprocess, sys
 from pathlib import Path
 path = Path(sys.argv[1])
 info = plistlib.loads(path.read_bytes())
@@ -63,21 +63,76 @@ info["CFBundleDocumentTypes"] = [{
         "com.apple.log", "public.css", "public.javascript",
     ],
 }]
-# Fallback types for text formats that can otherwise have a dynamic UTI.
-# Imported declarations defer to the type owner when one is installed.
-info["UTImportedTypeDeclarations"] = [{
-    "UTTypeIdentifier": identifier,
-    "UTTypeDescription": description,
-    "UTTypeConformsTo": [parent],
-    "UTTypeTagSpecification": {"public.filename-extension": extensions},
-} for identifier, description, parent, extensions in [
-    ("org.rust-lang.rust-source", "Rust source", "public.source-code", ["rs"]),
-    ("org.golang.go-source", "Go source", "public.source-code", ["go"]),
-    ("org.toml-lang.toml", "TOML", "public.plain-text", ["toml"]),
-    ("public.sql", "SQL", "public.source-code", ["sql"]),
-    ("org.jsonlines.jsonl", "JSON Lines", "public.plain-text", ["jsonl", "ndjson"]),
-    (info["CFBundleIdentifier"] + ".config", "Configuration", "public.plain-text", ["ini", "cfg", "conf"]),
-]]
+# Use the platform's document identifiers when available. Do not bind
+# ambiguous source suffixes such as .ts to non-text formats like MPEG.
+registry = json.loads(subprocess.check_output([sys.argv[2], "--list-file-associations"]))
+system_types = {
+    "com.apple.applescript.text": "applescript",
+    "com.apple.log": "log",
+    "com.apple.property-list": "plist",
+    "com.apple.rez-source": "r",
+    "com.netscape.javascript-source": "js mjs",
+    "com.sun.java-source": "java",
+    "net.daringfireball.markdown": "markdown md",
+    "public.ada-source": "adb ads",
+    "public.bash-script": "bash",
+    "public.c-header": "h",
+    "public.c-plus-plus-header": "h++ hh hpp hxx ipp",
+    "public.c-plus-plus-inline-header": "inl",
+    "public.c-plus-plus-source": "c++ cc cpp cxx",
+    "public.c-source": "c",
+    "public.comma-separated-values-text": "csv",
+    "public.css": "css",
+    "public.fortran-77-source": "f77",
+    "public.fortran-90-source": "f90",
+    "public.fortran-95-source": "f95",
+    "public.fortran-source": "f for",
+    "public.geojson": "geojson",
+    "public.html": "htm html",
+    "public.json": "json",
+    "public.lex-source": "ll",
+    "public.make-source": "mak mk",
+    "public.ndjson": "ndjson",
+    "public.objective-c-plus-plus-source": "mm",
+    "public.objective-c-source": "m",
+    "public.pascal-source": "pas",
+    "public.patch-file": "diff patch",
+    "public.perl-script": "pl pm",
+    "public.php-script": "php php3 php4 phtml",
+    "public.plain-text": "text txt",
+    "public.python-script": "py",
+    "public.rss": "rss",
+    "public.ruby-script": "rb",
+    "public.shell-script": "sh",
+    "public.svg-image": "svg",
+    "public.swift-source": "swift",
+    "public.tab-separated-values-text": "tsv",
+    "public.xhtml": "xhtml",
+    "public.xml": "xml",
+    "public.yaml": "yaml yml",
+    "public.zsh-script": "zsh",
+}
+known = {ext: uti for uti, extensions in system_types.items() for ext in extensions.split()}
+imported = {
+    "rs": "org.rust-lang.rust-source", "go": "org.golang.go-source",
+    "toml": "org.toml-lang.toml", "sql": "public.sql", "jsonl": "org.jsonlines.jsonl",
+}
+# Use separate fallback types for unregistered extensions. Registering them
+# as a single type would also link their defaults in Launch Services.
+info["UTImportedTypeDeclarations"] = []
+alternate = info["CFBundleDocumentTypes"][1]["LSItemContentTypes"]
+for ext, language in registry.items():
+    uti = known.get(ext)
+    if not uti:
+        uti = imported.get(ext, info["CFBundleIdentifier"] + ".text." + ext.encode().hex())
+        info["UTImportedTypeDeclarations"].append({
+            "UTTypeIdentifier": uti,
+            "UTTypeDescription": f"{language} (.{ext})",
+            "UTTypeConformsTo": ["public.plain-text"],
+            "UTTypeTagSpecification": {"public.filename-extension": [ext]},
+        })
+    if uti != "public.plain-text" and uti not in alternate:
+        alternate.append(uti)
 info["CFBundleURLTypes"] = [{
     "CFBundleURLName": info["CFBundleIdentifier"] + ".new",
     "CFBundleURLSchemes": ["nrr-new", "nrr-open"],

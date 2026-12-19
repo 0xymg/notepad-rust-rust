@@ -6,6 +6,7 @@ fn main() {
     }
     let source = "../mac/Finder/Preferences.m";
     println!("cargo:rerun-if-changed={source}");
+    println!("cargo:rerun-if-changed=../mac/Finder/Associations.m");
     println!("cargo:rerun-if-changed=../mac/Finder/WelcomePanel.h");
     println!("cargo:rerun-if-changed=../mac/Finder/WelcomePanel.m");
     println!("cargo:rerun-if-changed=../mac/Finder/Selection.h");
@@ -15,6 +16,7 @@ fn main() {
         .file("../mac/Updates.m")
         .file("../mac/Finder/Selection.m")
         .file("../mac/Finder/WelcomePanel.m")
+        .file("../mac/Finder/Associations.m")
         .file(source)
         .flag("-fobjc-arc")
         .flag("-fblocks")
