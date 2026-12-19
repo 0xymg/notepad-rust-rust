@@ -47,6 +47,39 @@ fn window_options(cx: &App) -> WindowOptions {
 }
 
 fn main() {
+    #[cfg(feature = "editor")]
+    {
+        let mut args = std::env::args_os();
+        let via_link = args.next().is_some_and(|p| {
+            std::path::Path::new(&p)
+                .file_name()
+                .is_some_and(|n| n == "nrr")
+        });
+        let mut args = args.peekable();
+        let explicit = args.peek().is_some_and(|a| a == "--cli");
+        if explicit {
+            args.next();
+        }
+        if via_link
+            || explicit
+            || args
+                .peek()
+                .is_some_and(|a| a == "--help" || a == "--version")
+        {
+            let parsed = args
+                .map(|s| {
+                    s.into_string()
+                        .map_err(|_| "Expected UTF-8 arguments".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>();
+            if let Err(e) = parsed.and_then(|args| rspad::cli::run(args, env!("CARGO_PKG_VERSION")))
+            {
+                eprintln!("nrr: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
     // Let the packager enumerate supported extensions without launching GPUI.
     #[cfg(feature = "editor")]
     if std::env::args_os().nth(1).as_deref()

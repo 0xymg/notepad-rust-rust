@@ -90,6 +90,10 @@ impl Pad {
                     .on_click(cx.listener(|p, _, w, cx| p.choose("", w, cx))),
             )
             .child(
+                action("Load Session…", IconName::Package, "")
+                    .on_click(cx.listener(|p, _, w, cx| p.choose_session(w, cx))),
+            )
+            .child(
                 action("Open Folder…", IconName::FolderTree, "")
                     .on_click(cx.listener(|p, _, w, cx| p.choose_folders(w, cx))),
             );

@@ -67,6 +67,7 @@ impl Pad {
             .track_scroll(&self.tab_scroll)
             .children(self.tabs.iter().enumerate().map(|(i, tab)| {
                 let active = i == self.active;
+                let pinned = tab.pinned;
                 let id = tab.editor.entity_id();
                 let target = cx.weak_entity();
                 let path = tab
@@ -121,7 +122,7 @@ impl Pad {
                     .when(!active, |s| s.hover(move |s| s.bg(rgb(line))))
                     .on_click(cx.listener(move |p, ev: &ClickEvent, w, cx| {
                         p.select(i, w, cx);
-                        if prefs.double_close && ev.click_count() == 2 {
+                        if !pinned && prefs.double_close && ev.click_count() == 2 {
                             p.close(w, cx);
                         }
                     }))
@@ -155,7 +156,8 @@ impl Pad {
                             .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx))
                             .child(tab.title.clone()),
                     )
-                    .when(self.settings.prefs.close_buttons, |s| {
+                    .when(pinned, |s| s.child(icon("icons/bookmark.svg", 12.)))
+                    .when(!pinned && self.settings.prefs.close_buttons, |s| {
                         s.child(
                             div()
                                 .id(("close", i))
@@ -190,6 +192,7 @@ impl Pad {
                                     };
                                     p.select(index, w, cx);
                                     match title {
+                                        "Pin Tab" | "Unpin Tab" => p.toggle_pin(cx),
                                         "Move Tab to New Window" => p.new_window(Some(id), cx),
                                         "Move Tab to Other Window…" => p.move_other(w, cx),
                                         "Clone to Other View" => p.clone_view(w, cx),
@@ -198,7 +201,9 @@ impl Pad {
                                 });
                             })
                         };
-                        menu.item(item("Move Tab to New Window"))
+                        menu.item(item(if pinned { "Unpin Tab" } else { "Pin Tab" }))
+                            .separator()
+                            .item(item("Move Tab to New Window"))
                             .item(item("Move Tab to Other Window…"))
                             .item(item("Clone to Other View"))
                             .separator()

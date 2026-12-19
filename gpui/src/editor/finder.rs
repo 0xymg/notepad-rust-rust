@@ -1,6 +1,7 @@
 //! Queue Launch Services deliveries across startup, session restore and multi-file opens.
 use super::*;
 use async_channel::Receiver;
+use rspad::cli::Item;
 use url::Url;
 
 #[cfg(target_os = "macos")]
@@ -105,11 +106,16 @@ impl Template {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Request {
+    Cli(String),
+    Terminal(Item),
     Open(PathBuf),
     New(Template, PathBuf),
 }
 
 fn parse(raw: &str) -> Option<Request> {
+    if let Some(id) = raw.strip_prefix("nrr-open://cli/") {
+        return rspad::cli::valid_id(id).then(|| Request::Cli(id.to_owned()));
+    }
     let url = Url::parse(raw).ok()?;
     if url.query().is_some()
         || url.fragment().is_some()
@@ -136,7 +142,9 @@ fn parse(raw: &str) -> Option<Request> {
         }
         _ => return None,
     };
-    let (Request::Open(path) | Request::New(_, path)) = &request;
+    let (Request::Open(path) | Request::New(_, path)) = &request else {
+        return None;
+    };
     (path.is_absolute() && !path.as_os_str().as_encoded_bytes().contains(&0)).then_some(request)
 }
 
@@ -204,8 +212,10 @@ impl Pad {
     pub(crate) fn receive_files(requests: Receiver<Request>, w: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(w, async move |view, cx| {
             while let Ok(request) = requests.recv().await {
-                let path = match request {
-                    Request::Open(path) => path,
+                let item = match request {
+                    Request::Cli(_) => continue,
+                    Request::Terminal(item) => item,
+                    Request::Open(path) => Item::File(path, None),
                     Request::New(template, directory) => {
                         // A URL is only a suggestion. The user must choose a destination.
                         let Ok(dialog) = view.update_in(cx, |_, _, cx| {
@@ -224,7 +234,7 @@ impl Pad {
                                 let _ = view.update(cx, |_, cx| cx.open_with_system(&path));
                                 continue;
                             }
-                            Ok(path) => path,
+                            Ok(path) => Item::File(path, None),
                             Err(error) => {
                                 let _ = view.update(cx, |pad, cx| {
                                     pad.status = format!("Could not create file · {error}");
@@ -237,24 +247,14 @@ impl Pad {
                 };
                 // Opening before restore could duplicate a recovered draft. Starting
                 // the next read too early would invalidate the previous open_request.
+                let mut pending = Some(item);
                 loop {
                     match view.update_in(cx, |pad, w, cx| {
                         if pad.loading() || pad.replacing(cx) {
                             return None;
                         }
-                        if let Some(index) = pad.tabs.iter().position(|tab| {
-                            tab.file.as_ref().is_some_and(|file| file.path() == path)
-                        }) {
-                            pad.select(index, w, cx);
-                            return Some(Task::ready(()));
-                        }
-                        Some(pad.load_task(
-                            path.clone(),
-                            OpenMode::Text(String::new()),
-                            None,
-                            w,
-                            cx,
-                        ))
+                        w.activate_window();
+                        Some(pad.receive_item(pending.take().unwrap(), w, cx))
                     }) {
                         Ok(Some(task)) => {
                             task.await;
@@ -271,6 +271,135 @@ impl Pad {
             }
         })
         .detach();
+    }
+}
+
+impl Pad {
+    pub(super) fn install_cli(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let prompt=w.prompt(PromptLevel::Info,"Install the nrr command?",
+            Some("Create a link in ~/.local/bin to this copy of NotepadRR. Your shell settings and existing commands will stay unchanged."),
+            &["Cancel","Install"],cx);
+        cx.spawn_in(w, async move |view, cx| {
+            if let Ok(1) = prompt.await {
+                let result = cx.background_spawn(async { rspad::cli::install() }).await;
+                let _ = view.update_in(cx, |_, w, cx| {
+                    let (level, title, message) = match result {
+                        Ok(path) => (
+                            PromptLevel::Info,
+                            "nrr installed",
+                            format!(
+                                "{}\nInclude ~/.local/bin in your PATH, then run nrr --help.",
+                                path.display()
+                            ),
+                        ),
+                        Err(e) => (PromptLevel::Warning, "Could not install nrr", e.to_string()),
+                    };
+                    let _dialog = w.prompt(level, title, Some(&message), &["OK"], cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn receive_item(&mut self, item: Item, w: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        match item {
+            Item::Text(text) => {
+                self.insert(None, text, w, cx);
+                self.tabs[self.active].revision += 1;
+                self.schedule(cx);
+                cx.notify();
+            }
+            Item::Folder(path) => {
+                if self.tabs.is_empty() {
+                    self.insert(None, String::new(), w, cx);
+                }
+                self.restore_folders(vec![path], cx);
+                self.show_folders(cx);
+                self.schedule(cx);
+            }
+            Item::Session(path) => return self.load_session(path, w, cx),
+            Item::File(path, pos) => {
+                if let Some(i) = self
+                    .tabs
+                    .iter()
+                    .position(|t| t.file.as_ref().is_some_and(|s| s.path() == path))
+                {
+                    self.select(i, w, cx);
+                    if let Some(pos) = pos {
+                        self.terminal_goto(pos, w, cx);
+                    }
+                } else {
+                    let mode = pos.map_or_else(|| OpenMode::Text(String::new()), OpenMode::GoTo);
+                    return self.load_task(path, mode, None, w, cx);
+                }
+            }
+            Item::Log(path) => {
+                if let Some(i) = self
+                    .tabs
+                    .iter()
+                    .position(|t| t.file.as_ref().is_some_and(|s| s.path() == path))
+                {
+                    self.select(i, w, cx);
+                    if self.tabs[i].monitor.is_none() {
+                        self.toggle_monitor(w, cx);
+                    }
+                } else {
+                    return self.load_task(path, OpenMode::Log, None, w, cx);
+                }
+            }
+        }
+        Task::ready(())
+    }
+
+    pub(super) fn terminal_goto(
+        &mut self,
+        (line, column): (u32, u32),
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use input::RopeExt;
+        self.pause_monitor(cx);
+        let tab = &self.tabs[self.active];
+        let editor = tab.editor.clone();
+        if let Some(file) = tab.file.clone().filter(|s| s.page().is_some()) {
+            let job = cx.background_spawn(async move { file.position_hit(line, column) });
+            cx.spawn_in(w, async move |view, cx| {
+                let result = job.await;
+                let _ = view.update_in(cx, |pad, w, cx| {
+                    if pad.tabs.get(pad.active).is_none_or(|t| t.editor != editor) {
+                        return;
+                    }
+                    match result {
+                        Ok(hit) => pad.load_page(None, Some(hit), w, cx),
+                        Err(e) => {
+                            pad.status = e;
+                            cx.notify();
+                        }
+                    }
+                });
+            })
+            .detach();
+        } else if line as usize > editor.read(cx).text().lines_len() {
+            self.status = "Line outside the file".into();
+            cx.notify();
+        } else {
+            editor.update(cx, |state, cx| {
+                let pos = input::Position::new(line - 1, column - 1);
+                let text = state.text();
+                let mut offset = text
+                    .position_to_offset(&pos)
+                    .min(text.line_end_offset(pos.line as usize));
+                if offset > 0
+                    && text.char_at(offset - 1) == Some('\r')
+                    && text.char_at(offset) == Some('\n')
+                {
+                    offset -= 1;
+                }
+                state.set_selected_range(offset..offset, cx);
+                state.focus(w, cx);
+            });
+            self.schedule(cx);
+        }
     }
 }
 
@@ -301,6 +430,21 @@ mod tests {
         assert_eq!(updated["custom-ext"], "Custom");
     }
 
+    #[test]
+    fn cli_urls_only_accept_request_ids() {
+        let id = "request-0123456789ABCDEFGHIJKLMN";
+        assert_eq!(
+            parse(&format!("nrr-open://cli/{id}")),
+            Some(Request::Cli(id.into()))
+        );
+        for bad in [
+            "../path",
+            "/tmp/notes",
+            "request-0123456789ABCDEFGHIJKLMN?file=bad",
+        ] {
+            assert!(parse(&format!("nrr-open://cli/{bad}")).is_none());
+        }
+    }
     #[test]
     fn local_paths_decode_once() {
         assert_eq!(

@@ -1,6 +1,6 @@
 use super::*;
 use input::RopeExt;
-use rspad::recovery::{Record, Session, Store};
+use rspad::recovery::{Record, Session, Store, portable::SessionFile};
 use std::{
     cell::Cell,
     rc::Rc,
@@ -102,6 +102,7 @@ impl Prepared {
         }
         // Older versions saved a placeholder after closing the last tab.
         if let [(_, tab, _)] = records.as_slice()
+            && !tab.pinned
             && tab.file.is_none()
             && tab.draft.is_none()
             && tab
@@ -267,9 +268,40 @@ impl Pad {
                 self.workspace.recent.push(entry);
             }
         }
-        // Keep a document opened during an asynchronous restore in front.
         let untouched = self.tabs.is_empty() && self.open_request == 0;
-        let mut active = self.active;
+        let drafts =
+            self.install_records(records, session.active, session.layout, untouched, w, cx);
+        if fallback {
+            self.status = "Recovered an earlier checkpoint".into();
+        } else if skipped > 0 {
+            self.status = format!("Could not reopen {skipped} file(s)");
+        } else if drafts > 0 {
+            self.status = format!("Restored {drafts} unsaved tab(s)");
+        }
+        if !untouched {
+            self.schedule(cx);
+        }
+
+        cx.notify();
+    }
+
+    fn install_records(
+        &mut self,
+        records: Vec<(usize, Record<String>, String)>,
+        active_index: usize,
+        layout: Option<rspad::recovery::Layout>,
+        untouched: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        // Keep a document opened during an asynchronous restore in front.
+
+        let current = if untouched {
+            None
+        } else {
+            self.tabs.get(self.active).map(|t| t.editor.entity_id())
+        };
+        let mut restored = Vec::with_capacity(records.len());
         let mut drafts = 0;
         for (index, tab, text) in records {
             let dirty = tab.draft.is_some();
@@ -282,9 +314,7 @@ impl Pad {
             {
                 continue;
             }
-            if untouched && index == session.active {
-                active = self.tabs.len();
-            }
+
             let previous_counter = self.counter;
             self.insert_with_mode(
                 tab.file,
@@ -304,6 +334,9 @@ impl Pad {
                 }
                 last.title = tab.title;
             }
+            restored.resize(index + 1, None);
+            restored[index] = Some(last.editor.entity_id());
+            last.pinned = tab.pinned;
             last.output_encoding = tab.output_encoding;
             if dirty {
                 last.revision = 1;
@@ -322,28 +355,32 @@ impl Pad {
                     .0
                     .min(state.text().lines_len().saturating_sub(1) as u32);
                 state.set_cursor_position(input::Position::new(line, tab.cursor.1), w, cx);
+                if let Some(y) = tab.scroll_y {
+                    state.set_scroll_y_f64(y.clamp(-1e10, 0.), cx);
+                }
             });
         }
-        if self.active != active {
+        let saved = restored.get(active_index).copied().flatten();
+        if !self.tabs.is_empty() {
+            self.tabs.sort_by_key(|t| !t.pinned);
+            let wanted = current
+                .or(saved)
+                .or_else(|| restored.iter().flatten().next().copied());
+            let active = self
+                .tabs
+                .iter()
+                .position(|t| Some(t.editor.entity_id()) == wanted)
+                .unwrap_or(0);
             self.select(active, w, cx);
-        } else if let Some(tab) = self.tabs.get(active)
-            && tab.file.is_none()
-        {
-            w.set_window_title(&format!("{} — {}", tab.title, PRODUCT.trim()));
+            if untouched
+                && saved.is_some()
+                && let Some(layout) = layout
+            {
+                self.restore_layout(layout, &restored, w, cx);
+            }
         }
 
-        if fallback {
-            self.status = "Recovered an earlier checkpoint".into();
-        } else if skipped > 0 {
-            self.status = format!("Could not reopen {skipped} file(s)");
-        } else if drafts > 0 {
-            self.status = format!("Restored {drafts} unsaved tab(s)");
-        }
-        if !untouched {
-            self.schedule(cx);
-        }
-
-        cx.notify();
+        drafts
     }
 
     fn snapshot(&self, cx: &App) -> Session<input::Rope> {
@@ -364,6 +401,7 @@ impl Pad {
             folders: self.folders.roots.clone(),
             workspaces: std::array::from_fn(|i| self.projects.slots[i].workspace.clone()),
             active: self.active,
+            layout: self.saved_layout(cx),
             tabs: self
                 .tabs
                 .iter()
@@ -375,6 +413,8 @@ impl Pad {
                         output_encoding: tab.output_encoding.clone(),
                         manual_language: tab.manual_language.as_deref().map(str::to_owned),
                         title: tab.title.clone(),
+                        pinned: tab.pinned,
+                        scroll_y: Some(state.scroll_y_f64()),
                         bookmarks: tab.marked_rows(cx),
                         cursor: (pos.line, pos.character),
                         wrap: tab.wrap,
@@ -516,6 +556,157 @@ impl Pad {
             }
         })
         .detach();
+    }
+}
+
+impl Pad {
+    pub(super) fn save_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.loading() || self.busy() {
+            self.status = "Wait for file operations to finish".into();
+            cx.notify();
+            return;
+        }
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let folder = tab.output_folder();
+        let file = match SessionFile::capture(self.local_snapshot(cx)) {
+            Ok(file) => file,
+            Err(error) => {
+                self.status = error;
+                cx.notify();
+                return;
+            }
+        };
+        let warn=self.tabs.iter().any(|t|t.file.is_none()||t.dirty()).then(||w.prompt(
+            PromptLevel::Warning,"Save references to files on disk?",
+            Some("This session excludes untitled tabs and unsaved edits. Your open documents stay unchanged."),
+            &["Cancel","Save Session"],cx));
+        cx.spawn_in(w, async move |view, cx| {
+            if let Some(warn) = warn
+                && !matches!(warn.await, Ok(1))
+            {
+                return;
+            }
+            let Ok(dialog) = view.update(cx, |_, cx| {
+                cx.prompt_for_new_path(&folder, Some("Session.nrrsession"))
+            }) else {
+                return;
+            };
+            let Ok(Ok(Some(path))) = dialog.await else {
+                return;
+            };
+            let result = cx.background_spawn(async move { file.save(&path) }).await;
+            let _ = view.update(cx, |pad, cx| {
+                pad.status = match result {
+                    Ok(()) => "Session saved".into(),
+                    Err(e) => format!("Could not save session · {e}"),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn choose_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Load Session".into()),
+        });
+        cx.spawn_in(w, async move |view, cx| {
+            if let Ok(Ok(Some(paths))) = prompt.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = view.update_in(cx, |p, w, cx| p.load_session(path, w, cx).detach());
+            }
+        })
+        .detach();
+    }
+
+    fn session_paths(&self, cx: &App) -> std::collections::HashSet<PathBuf> {
+        let peers = self.peers(cx);
+        std::iter::once(self)
+            .chain(peers.iter().map(|p| p.read(cx)))
+            .flat_map(|pad| {
+                pad.tabs
+                    .iter()
+                    .filter_map(|t| t.file.as_ref().map(|f| f.path().to_owned()))
+            })
+            .collect()
+    }
+
+    pub(super) fn load_session(
+        &mut self,
+        path: PathBuf,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        if self.loading() || self.replacing(cx) {
+            self.status = "Wait for startup or replacement to finish".into();
+            cx.notify();
+            return Task::ready(());
+        }
+        let existing = self.session_paths(cx);
+        let before = self
+            .tabs
+            .get(self.active)
+            .map(|t| (t.editor.entity_id(), t.revision));
+        let request = self.open_request;
+        self.status = "Loading session…".into();
+        cx.notify();
+        let job = cx.background_spawn(async move { SessionFile::read(&path)?.open(existing) });
+        cx.spawn_in(w, async move |view, cx| {
+            let result = job.await;
+            let _ = view.update_in(cx, |pad, w, cx| {
+                cx.notify();
+                if pad.replacing(cx) {
+                    pad.status = "Session cancelled during replacement".into();
+                    return;
+                }
+                let mut loaded = match result {
+                    Ok(data) => data,
+                    Err(e) => {
+                        pad.status = e;
+                        return;
+                    }
+                };
+                let existing = pad.session_paths(cx);
+                let total = loaded.skipped + loaded.records.len();
+                loaded.records.retain(|(_, tab, _)| {
+                    tab.file
+                        .as_ref()
+                        .is_some_and(|file| !existing.contains(file.path()))
+                });
+                let count = loaded.records.len();
+                if count > 0 {
+                    let unchanged = pad.open_request == request
+                        && before
+                            == pad
+                                .tabs
+                                .get(pad.active)
+                                .map(|t| (t.editor.entity_id(), t.revision));
+                    if unchanged {
+                        pad.panes = Default::default();
+                    }
+                    pad.install_records(
+                        loaded.records,
+                        loaded.active,
+                        loaded.layout,
+                        unchanged,
+                        w,
+                        cx,
+                    );
+                    pad.schedule(cx);
+                }
+                pad.status = if total == count {
+                    format!("Loaded {count} session files")
+                } else {
+                    format!("Loaded {count} of {total} files · skipped open or unavailable files")
+                };
+            });
+        })
     }
 }
 

@@ -1,5 +1,7 @@
 use super::*;
 use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffState};
+use input::RopeExt;
+use rspad::recovery::Layout;
 use similar::TextDiff;
 use std::time::Duration;
 
@@ -95,7 +97,76 @@ fn differences(left: &str, right: &str) -> Result<Vec<DiffFile>, String> {
     DiffFile::parse(&patch).map_err(|e| e.to_string())
 }
 
+// Use original record indices. Missing files must never shift another
+// document into one of the user's saved panes.
+fn split_pair<T: Copy + Eq>(
+    left: usize,
+    right: usize,
+    active: T,
+    restored: &[Option<T>],
+) -> Option<[T; 2]> {
+    let pair = [(*restored.get(left)?)?, (*restored.get(right)?)?];
+    (pair[0] != pair[1] && pair.contains(&active)).then_some(pair)
+}
+
 impl Pad {
+    pub(super) fn saved_layout(&self, cx: &App) -> Option<Layout> {
+        if let Some(view) = &self.panes.cloned {
+            let mirror = view.mirror.read(cx);
+            let pos = mirror.cursor_position();
+            Some(Layout::Clone {
+                active_right: view.active_side == 1,
+                cursor: (pos.line, pos.character),
+                scroll_y: mirror.scroll_y_f64(),
+            })
+        } else {
+            self.pane_indices()
+                .map(|[left, right]| Layout::Split { left, right })
+        }
+    }
+
+    pub(super) fn restore_layout(
+        &mut self,
+        layout: Layout,
+        restored: &[Option<EntityId>],
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active) = self.tabs.get(self.active) else {
+            return;
+        };
+        match layout {
+            Layout::Split { left, right } => {
+                self.panes.pair = split_pair(left, right, active.editor.entity_id(), restored);
+            }
+            Layout::Clone {
+                active_right,
+                cursor,
+                scroll_y,
+            } => {
+                if active.file.as_ref().and_then(Source::page).is_some() {
+                    return;
+                }
+                self.clone_view(w, cx);
+                if let Some(view) = &mut self.panes.cloned {
+                    view.active_side = usize::from(active_right);
+                    view.mirror.update(cx, |mirror, cx| {
+                        // Setting the cursor with focus would swap the two panes.
+                        let line = cursor
+                            .0
+                            .min(mirror.text().lines_len().saturating_sub(1) as u32);
+                        let offset = mirror
+                            .text()
+                            .position_to_offset(&input::Position::new(line, cursor.1));
+                        mirror.set_selected_range(offset..offset, cx);
+                        mirror.set_scroll_y_f64(scroll_y.clamp(-1e10, 0.), cx);
+                    });
+                }
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn clone_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.panes.cloned.is_some() {
             self.split(w, cx);
@@ -244,6 +315,7 @@ impl Pad {
                 state.set_scroll_y_f64(by, cx);
             });
             editor.focus_handle(cx).focus(w, cx);
+            self.schedule(cx);
             cx.notify();
         } else if let Some([a, b]) = self.pane_indices() {
             self.select(if self.active == a { b } else { a }, w, cx);
@@ -483,6 +555,15 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn split_references_survive_skips_and_reordering() {
+        let ids = [None, Some(91), Some(14), Some(28)];
+        assert_eq!(super::split_pair(3, 1, 91, &ids), Some([28, 91]));
+        for (l, r) in [(0, 1), (3, 3), (3, 2), (1, usize::MAX)] {
+            assert_eq!(super::split_pair(l, r, 91, &ids), None);
+        }
+    }
+
     use super::differences;
     #[test]
     fn identical_and_empty() {

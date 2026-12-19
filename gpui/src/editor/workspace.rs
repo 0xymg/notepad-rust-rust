@@ -107,9 +107,28 @@ impl Pad {
         cx.notify();
     }
 
+    pub(super) fn toggle_pin(&mut self, cx: &mut Context<Self>) {
+        let from = self.active;
+        let boundary = self.tabs.partition_point(|t| t.pinned);
+        let pinned = !self.tabs[from].pinned;
+        let to = if pinned { boundary } else { boundary - 1 };
+        self.tabs[from].pinned = pinned;
+        self.active = move_tab(&mut self.tabs, from, from, to);
+        self.frame.dirty = true;
+        self.tab_scroll.scroll_to_item(self.active);
+        self.schedule(cx);
+        cx.notify();
+    }
+
     pub(super) fn reorder(&mut self, id: EntityId, to: usize, cx: &mut Context<Self>) {
         let Some(from) = self.tabs.iter().position(|t| t.editor.entity_id() == id) else {
             return;
+        };
+        let boundary = self.tabs.partition_point(|t| t.pinned);
+        let to = if self.tabs[from].pinned {
+            to.min(boundary - 1)
+        } else {
+            to.max(boundary)
         };
         if from == to || to >= self.tabs.len() {
             return;

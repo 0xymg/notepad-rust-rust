@@ -36,23 +36,71 @@ pub(super) fn register(cx: &mut App) {
 pub(crate) fn route_files(requests: Receiver<Request>, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok(request) = requests.recv().await {
-            // Finder can send its initial request before the first window exists.
-            loop {
-                let sender = cx.update(|cx| {
+            let (new_window, batch) = if let Request::Cli(id) = request {
+                let Ok(launch) = cx
+                    .background_spawn(async move { rspad::cli::receive(&id) })
+                    .await
+                else {
+                    continue;
+                };
+                (
+                    launch.new_window,
+                    launch
+                        .items
+                        .into_iter()
+                        .map(Request::Terminal)
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                (false, vec![request])
+            };
+            // Route the entire invocation together, including during cold start.
+            let (mut sender, parent) = loop {
+                let target = cx.update(|cx| {
                     let entries = &cx.global::<Desktop>().windows;
-                    entries
+                    let entry = entries
                         .iter()
                         .find(|e| Some(e.window) == cx.active_window())
-                        .or_else(|| entries.last())
-                        .map(|e| e.files.clone())
+                        .or_else(|| entries.last())?;
+                    let view = entry.view.upgrade()?;
+                    if new_window && view.read(cx).loading() {
+                        return None;
+                    }
+                    Some((entry.files.clone(), view))
                 });
-                if let Some(sender) = sender {
-                    let _ = sender.try_send(request);
-                    break;
+                if let Some(target) = target {
+                    break target;
                 }
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(20))
                     .await;
+            };
+            if new_window {
+                let task = cx.update(|cx| Pad::open_additional(parent.clone(), cx));
+                match task.await {
+                    Ok((handle, _)) => {
+                        let Some(dest) = cx.update(|cx| {
+                            cx.global::<Desktop>()
+                                .windows
+                                .iter()
+                                .find(|e| e.window == handle)
+                                .map(|e| e.files.clone())
+                        }) else {
+                            continue;
+                        };
+                        sender = dest;
+                    }
+                    Err(e) => {
+                        parent.update(cx, |p, cx| {
+                            p.status = e.to_string();
+                            cx.notify();
+                        });
+                        continue;
+                    }
+                }
+            }
+            for item in batch {
+                let _ = sender.try_send(item);
             }
         }
     })
@@ -151,6 +199,7 @@ impl Pad {
         path: &std::path::Path,
         hit: Option<&Hit>,
         log: bool,
+        location: Option<(u32, u32)>,
         cx: &mut Context<Self>,
     ) -> bool {
         for peer in self.peers(cx) {
@@ -172,6 +221,9 @@ impl Pad {
                                 p.select(i, w, cx);
                                 if log && p.tabs[i].monitor.is_none() {
                                     p.toggle_monitor(w, cx);
+                                }
+                                if let Some(pos) = location {
+                                    p.terminal_goto(pos, w, cx);
                                 }
                                 if let Some(hit) = hit {
                                     p.highlight_hit(&hit, cx);
@@ -325,7 +377,12 @@ impl Pad {
                 if let Some(file) = &tab.file {
                     p.remember(Recent::from(file), cx);
                 }
-                let index = to.min(p.tabs.len());
+                let boundary = p.tabs.partition_point(|t| t.pinned);
+                let index = if tab.pinned {
+                    to.min(boundary)
+                } else {
+                    to.clamp(boundary, p.tabs.len())
+                };
                 if !p.tabs.is_empty() && index <= p.active {
                     p.active += 1;
                 }

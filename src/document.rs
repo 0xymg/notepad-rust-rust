@@ -572,3 +572,54 @@ mod conversion_tests {
         assert!(source.line_hit(2, || true).is_err());
     }
 }
+
+impl Source {
+    /// Resolve a one-based terminal position without loading an entire long line.
+    pub fn position_hit(&self, line: u32, column: u32) -> Result<crate::search::Hit, String> {
+        let mut hit = self.line_hit(line as usize, || false)?;
+        let mut skip = column.checked_sub(1).ok_or("Columns start at 1")? as usize;
+        let mut offset = hit.range.start;
+        while skip > 0 && (offset as u64) < self.page.unwrap().size {
+            let part = self.read_offset(offset as u64)?;
+            let chunk = &part.text[part.range.start..];
+            let mut end_line = false;
+            for ch in chunk.chars().take(skip) {
+                if matches!(ch, '\r' | '\n') {
+                    end_line = true;
+                    break;
+                }
+                offset += ch.len_utf8();
+                skip -= 1;
+            }
+            if chunk.is_empty() || end_line {
+                break;
+            }
+        }
+        hit.range = offset..offset;
+        Ok(hit)
+    }
+}
+
+#[cfg(test)]
+mod terminal_tests {
+    use super::*;
+    #[test]
+    fn unicode_column_crosses_page_and_clamps_at_crlf() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("position");
+        let text = format!(
+            "{}\n🦀İx\r\n{}",
+            "a".repeat(files::PAGE - 3),
+            "b".repeat(files::PAGE * 5)
+        );
+        std::fs::write(&path, &text).unwrap();
+        let file = Source::open_editor(&path).unwrap().0;
+        for (column, expected) in [(1, "🦀"), (2, "İ"), (3, "x"), (99, "\r")] {
+            let hit = file.position_hit(2, column).unwrap();
+            assert!(text[hit.range.start..].starts_with(expected));
+            assert!(file.read_match(&hit).is_ok());
+        }
+        assert!(file.position_hit(0, 1).is_err());
+        assert!(file.position_hit(2, 0).is_err());
+    }
+}

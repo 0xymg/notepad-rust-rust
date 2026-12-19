@@ -4,7 +4,26 @@ Local development builds for Apple Silicon, macOS 14 or newer. Both use the sing
 
 Before switching from `notepad-rust-rust.app`, save any unsaved tabs, quit the old app and disable its Finder extension to prevent duplicate menus. Install `NotepadRR.app` and enable its extension separately. The new app starts with fresh settings and session storage. Your previous profile stays on disk. If you used the old app as your default editor, select NotepadRR again.
 
-To use the short name in your shell after installation, run `alias nrr='open -a NotepadRR'`. Then `nrr README.md` opens that file in the editor.
+### Terminal command
+
+After moving **NotepadRR.app** to Applications, choose **Settings → Install nrr Command…**. You can also install from Terminal with `/Applications/NotepadRR.app/Contents/MacOS/NotepadRR --cli --install`. This creates a link at `$HOME/.local/bin/nrr`. It leaves shell startup files alone and refuses to replace an unrelated command. Remove any older `nrr` alias from your shell configuration. If needed, add `export PATH="$HOME/.local/bin:$PATH"` to your shell startup file and open a new Terminal window.
+
+| Command | Result |
+| --- | --- |
+| `nrr --help` or `nrr --version` | Print usage or version without launching the editor. |
+| `nrr README.md "my notes.txt"` | Open existing files in tabs. Use `--` before names starting with a dash. |
+| `nrr -n .` | Open the current folder as a workspace in another window. |
+| `nrr -g 12:4 src/lib.rs` | Go to line 12, column 4. Both start at 1. Columns count Unicode characters. |
+| `nrr --log app.log` | Monitor a UTF-8 log. |
+| `nrr --session work.nrrsession` | Load a saved session. |
+| `nrr -` | Read up to 8 MiB of UTF-8 from standard input into an unsaved tab. |
+
+Use `-n` or `--new-window` with any open command. A file already open in another window stays there. The command routes requests to the app through Launch Services and waits for receipt, then exits without waiting for edits. During handoff a private temporary file in the app profile holds the request, including piped text. It is removed on receipt or normal command exit. Unsaved tabs follow the usual local recovery setting.
+
+```sh
+git diff | nrr -
+nrr --new-window --goto 42 gpui/src/main.rs
+```
 
 ## Welcome and tabs
 
@@ -380,7 +399,15 @@ Bookmark All and Invert Bookmarks allow up to 10,000 resulting bookmarks. If an 
 - Right-click a tab or open the **Window** menu. **Move Tab to New Window** detaches the live editor. **Move Tab to Other Window…** lists destinations by their current tab, or opens a new window if this is the only one. Finish saves and comparisons before moving a tab.
 - **View → Clone to Other View** shows two parts of the same editable document. Click a pane title or press ⌥⌘O to switch. Edits, undo and saving operate on one document. Press ⌥⌘2 to join the panes. Switching to another tab or reloading the file also ends the clone. Paged read-only files cannot be cloned.
 - **Save All** applies to the current window. Disk replacements protect open documents and project files across all windows. Settings, custom keyboard shortcuts and user-defined languages are shared.
-- Use **⌘Q** to keep all windows together with local recovery enabled. Each window reopens with its own tabs, active document, folder roots and projects. Split and clone layouts reopen as a single pane. Closing a window while others remain removes it from the session. NotepadRR asks before discarding unsaved changes in that window.
+- Use **⌘Q** to keep all windows together with local recovery enabled. Each window reopens with its own tabs, active document, folder roots and projects. Split and clone layouts retain both panes, the active side and scroll positions when the referenced tabs can be restored. Closing a window while others remain removes it from the session. NotepadRR asks before discarding unsaved changes in that window.
+
+### Saved sessions
+
+Choose **File → Save Session…** and select an unused filename such as `work.nrrsession`. The file records the current window’s absolute file paths, active document, cursor and scroll positions, page numbers, bookmarks, pins, wrapping, language overrides, decoding hints and pane layout. It omits untitled tabs, unsaved text, file contents, project trees and recent history. Save edits separately if you want to open them later. Anyone who reads this file can see the saved paths.
+
+Use **File → Load Session…**, the welcome screen or `nrr --session work.nrrsession` to add the saved files to a window. The editor reads the latest contents from disk. Existing tabs stay open. Already open and unavailable files are skipped, with a count in the status bar. For a separate window use `nrr -n --session work.nrrsession`. A session supports up to 256 files, 4 MiB of metadata and 128 MiB of loaded text. Large files count only their loaded page.
+
+Right-click a tab and choose **Pin Tab** or **Unpin Tab**. Pinned tabs stay at the left of the strip, hide their close button and ignore double-click closing. You can still close them with ⌘W or the context menu. Automatic recovery stores pins, pane layout and draft text separately from saved session files.
 
 ### Split editors, comparison and macros
 

@@ -1,5 +1,6 @@
 //! Private, atomic checkpoints shared by native Rust editor views.
 pub mod macros;
+pub mod portable;
 pub mod preferences;
 pub mod projects;
 use crate::document::Source;
@@ -22,12 +23,31 @@ pub struct Record<T> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manual_language: Option<String>,
     pub title: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll_y: Option<f64>,
     pub wrap: bool,
     #[serde(default)]
     pub bookmarks: Vec<usize>,
     pub cursor: (u32, u32),
     // None means reopen from disk. An empty draft is a real edit.
     pub draft: Option<T>,
+}
+
+/// Pane references are positions in the original window's saved tab list.
+/// A clone only needs its other viewport. Both sides share one draft.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub enum Layout {
+    Split {
+        left: usize,
+        right: usize,
+    },
+    Clone {
+        active_right: bool,
+        cursor: (u32, u32),
+        scroll_y: f64,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Default)]
@@ -44,6 +64,8 @@ pub struct Session<T> {
     #[serde(default)]
     pub folders: Vec<PathBuf>,
     pub active: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Layout>,
     pub tabs: Vec<Record<T>>,
 }
 
@@ -178,6 +200,7 @@ impl Store {
                 workspaces: state.workspaces,
                 folders: state.folders,
                 active: state.active,
+                layout: state.layout,
                 tabs: state
                     .tabs
                     .into_iter()
@@ -186,6 +209,8 @@ impl Store {
                         output_encoding: t.output_encoding,
                         manual_language: t.manual_language,
                         title: t.title,
+                        pinned: t.pinned,
+                        scroll_y: t.scroll_y,
                         wrap: t.wrap,
                         bookmarks: t.bookmarks,
                         cursor: t.cursor,
@@ -250,12 +275,15 @@ mod tests {
             workspaces: Default::default(),
             folders: vec![],
             active: 1,
+            layout: None,
             tabs: vec![
                 Record {
                     file: None,
                     output_encoding: None,
                     manual_language: None,
                     title: "Untitled 1".into(),
+                    pinned: false,
+                    scroll_y: None,
                     wrap: false,
                     bookmarks: vec![0],
                     cursor: (0, 0),
@@ -266,6 +294,8 @@ mod tests {
                     output_encoding: None,
                     manual_language: None,
                     title: "Untitled 2".into(),
+                    pinned: false,
+                    scroll_y: None,
                     wrap: true,
                     bookmarks: vec![0],
                     cursor: (1, 2),
@@ -273,6 +303,35 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn split_and_clone_layouts_round_trip_without_duplicate_drafts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let store = Store::open(root.clone()).unwrap().store;
+        let mut state = sample("primary");
+        state.tabs[0].pinned = true;
+        state.tabs[1].scroll_y = Some(-225.5);
+        let split = Layout::Split { left: 1, right: 0 };
+        state.layout = Some(split);
+        let mut other = sample("secondary");
+        let clone = Layout::Clone {
+            active_right: true,
+            cursor: (17, 4),
+            scroll_y: -381.25,
+        };
+        other.layout = Some(clone);
+        state.windows.push(other);
+        store.checkpoint(1, state, false).unwrap();
+        drop(store);
+        let state = Store::open(root).unwrap().session;
+        assert_eq!(state.layout, Some(split));
+        assert!(state.tabs[0].pinned);
+        assert_eq!(state.tabs[1].scroll_y, Some(-225.5));
+        assert_eq!(state.windows[0].layout, Some(clone));
+        assert_eq!(state.windows[0].tabs.len(), 2);
+        assert_eq!(state.windows[0].tabs[1].draft.as_deref(), Some("secondary"));
     }
 
     #[test]

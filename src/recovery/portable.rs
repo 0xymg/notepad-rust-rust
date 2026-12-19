@@ -1,0 +1,266 @@
+//! An explicit session file is a list of references, never a recovery checkpoint.
+//! Do not serialize drafts, file revisions, directory trees, or recent history.
+use super::{Layout, Record, Session};
+use crate::{document::Source, encoding::Encoding};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+const MAX_BYTES: usize = 4 * 1024 * 1024;
+const MAX_TABS: usize = 256;
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionFile {
+    version: u8,
+    pub active: usize,
+    pub layout: Option<Layout>,
+    tabs: Vec<Document>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+    path: PathBuf,
+    hint: String,
+    page: u64,
+    language: Option<String>,
+    pinned: bool,
+    wrap: bool,
+    cursor: (u32, u32),
+    scroll_y: Option<f64>,
+    bookmarks: Vec<usize>,
+}
+
+pub struct Opened {
+    pub records: Vec<(usize, Record<String>, String)>,
+    pub skipped: usize,
+    pub active: usize,
+    pub layout: Option<Layout>,
+}
+
+impl SessionFile {
+    pub fn capture<T>(window: Session<T>) -> Result<Self, String> {
+        let mut ids = Vec::new();
+        let mut tabs = Vec::new();
+        for tab in window.tabs {
+            ids.push(tab.file.as_ref().map(|_| tabs.len()));
+            if let Some(file) = tab.file {
+                tabs.push(Document {
+                    path: file.path().into(),
+                    hint: file.legacy_hint().into(),
+                    page: file.page().map_or(0, |p| p.index),
+                    language: tab.manual_language,
+                    pinned: tab.pinned,
+                    wrap: tab.wrap,
+                    cursor: tab.cursor,
+                    scroll_y: tab.scroll_y,
+                    bookmarks: tab.bookmarks,
+                });
+            }
+        }
+        let index = |i: usize| ids.get(i).copied().flatten();
+        let active = index(window.active);
+        let layout = window.layout.and_then(|layout| {
+            active?;
+            Some(match layout {
+                Layout::Split { left, right } => Layout::Split {
+                    left: index(left)?,
+                    right: index(right)?,
+                },
+                other => other,
+            })
+        });
+        let result = Self {
+            version: 1,
+            active: active.unwrap_or(0),
+            layout,
+            tabs,
+        };
+        result.validate()?;
+        Ok(result)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.version != 1 {
+            return Err("Unsupported session format".into());
+        }
+        if self.tabs.is_empty() || self.tabs.len() > MAX_TABS || self.active >= self.tabs.len() {
+            return Err("A session needs 1–256 files and a valid active tab".into());
+        }
+        let mut paths = HashSet::new();
+        for tab in &self.tabs {
+            if !tab.path.is_absolute()
+                || !paths.insert(&tab.path)
+                || (!tab.hint.is_empty() && Encoding::from_label(&tab.hint).is_none())
+                || tab.bookmarks.iter().any(|&r| r > u32::MAX as usize)
+                || tab.language.as_ref().is_some_and(|id| id.len() > 512)
+            {
+                return Err("Invalid or duplicate session entry".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        if bytes.len() > MAX_BYTES {
+            return Err("Session exceeds 4 MiB".into());
+        }
+        crate::document::write_new_export(path, &bytes)
+    }
+
+    pub fn read(path: &Path) -> Result<Self, String> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let f = File::options()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        if !f.metadata().map_err(|e| e.to_string())?.is_file() {
+            return Err("Choose a regular session file".into());
+        }
+        let mut data = Vec::new();
+        f.take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut data)
+            .map_err(|e| e.to_string())?;
+        if data.len() > MAX_BYTES {
+            return Err("Session exceeds 4 MiB".into());
+        }
+        let result: Self =
+            serde_json::from_slice(&data).map_err(|_| "Invalid NotepadRR session file")?;
+        result.validate()?;
+        Ok(result)
+    }
+
+    pub fn open(self, mut existing: HashSet<PathBuf>) -> Result<Opened, String> {
+        let count = self.tabs.len();
+        let mut records = Vec::new();
+        let mut total = 0usize;
+        for (i, tab) in self.tabs.into_iter().enumerate() {
+            if !existing.insert(tab.path.clone()) {
+                continue;
+            }
+            let Ok(mut opened) = Source::open_with_hint(&tab.path, &tab.hint) else {
+                continue;
+            };
+            if tab.page != 0
+                && let Ok(page) = opened.0.read_page(tab.page)
+            {
+                opened = page;
+            }
+            let (source, text) = opened;
+            total += text.len();
+            if total > 128 * 1024 * 1024 {
+                return Err("Session exceeds 128 MiB of loaded text".into());
+            }
+            let record = Record {
+                file: Some(source),
+                title: String::new(),
+                draft: None,
+                output_encoding: None,
+                manual_language: tab.language,
+                pinned: tab.pinned,
+                wrap: tab.wrap,
+                cursor: tab.cursor,
+                scroll_y: tab.scroll_y,
+                bookmarks: tab.bookmarks,
+            };
+            records.push((i, record, text));
+        }
+        Ok(Opened {
+            skipped: count - records.len(),
+            records,
+            active: self.active,
+            layout: self.layout,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    fn record(path: &Path) -> Record<String> {
+        fs::write(path, "saved text").unwrap();
+        Record {
+            file: Some(Source::open(path).unwrap().0),
+            manual_language: Some("rust".into()),
+            output_encoding: None,
+            title: "private title".into(),
+            pinned: true,
+            wrap: true,
+            scroll_y: Some(-45.),
+            cursor: (2, 1),
+            draft: Some("unsaved secret".into()),
+            bookmarks: vec![0, 2],
+        }
+    }
+    #[test]
+    fn only_references_travel_and_untitled_tabs_remap_layout() {
+        let d = tempfile::tempdir().unwrap();
+        let mut tab = record(&d.path().join("draft"));
+        tab.file = None;
+        let first = d.path().join("İstanbul #1.txt");
+        let last = d.path().join("second");
+        let session = Session {
+            active: 2,
+            layout: Some(Layout::Split { left: 1, right: 2 }),
+            tabs: vec![tab, record(&first), record(&last)],
+            ..Default::default()
+        };
+        let path = d.path().join("work.nrrsession");
+        let file = SessionFile::capture(session).unwrap();
+        file.save(&path).unwrap();
+        assert!(file.save(&path).is_err());
+        let json = fs::read_to_string(&path).unwrap();
+        for private in [
+            "unsaved secret",
+            "saved text",
+            "private title",
+            "draft",
+            "stamp",
+            "recent",
+        ] {
+            assert!(!json.contains(private));
+        }
+        fs::write(&last, "later").unwrap();
+        let loaded = SessionFile::read(&path)
+            .unwrap()
+            .open(HashSet::new())
+            .unwrap();
+        assert_eq!(loaded.layout, Some(Layout::Split { left: 0, right: 1 }));
+        assert_eq!(loaded.active, 1);
+        assert!(loaded.records[1].1.pinned);
+        assert_eq!(loaded.records[1].1.bookmarks, [0, 2]);
+        assert_eq!(loaded.records[1].2, "later");
+        fs::remove_file(first).unwrap();
+        let partial = SessionFile::read(&path)
+            .unwrap()
+            .open(HashSet::new())
+            .unwrap();
+        assert_eq!((partial.skipped, partial.records[0].0), (1, 1));
+        assert_eq!(file.open(HashSet::from([last])).unwrap().skipped, 2);
+    }
+    #[test]
+    fn rejects_invalid_and_oversized_manifests() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("test");
+        assert!(SessionFile::capture(Session::<String>::default()).is_err());
+        let mut file = SessionFile::capture(Session {
+            tabs: vec![record(&p)],
+            ..Default::default()
+        })
+        .unwrap();
+        file.tabs[0].path = "relative".into();
+        assert!(file.validate().is_err());
+        fs::write(&p, vec![b' '; MAX_BYTES + 1]).unwrap();
+        assert!(SessionFile::read(&p).is_err());
+        fs::write(&p, b"{}").unwrap();
+        assert!(SessionFile::read(&p).is_err());
+    }
+}

@@ -80,6 +80,9 @@ actions!(
         RecentFiles,
         ReopenClosed,
         ReloadFile,
+        LoadSession,
+        InstallCli,
+        SaveSession,
         OpenWestern,
         OpenTurkish,
         Encode0,
@@ -243,6 +246,7 @@ fn settings_menu() -> Menu {
         MenuItem::action("Check for Updates…", CheckUpdates),
         MenuItem::action("Style Configurator…", ShowStyles),
         MenuItem::action("Shortcut Mapper…", ShowShortcuts),
+        MenuItem::action("Install nrr Command…", InstallCli),
         MenuItem::Separator,
         MenuItem::action("Toggle Local Recovery…", ToggleRecovery),
     ])
@@ -319,6 +323,7 @@ fn file_menu(has_document: bool) -> Menu {
         }),
         MenuItem::action("Recent Files…", RecentFiles),
         MenuItem::action("Reopen Closed Tab", ReopenClosed),
+        MenuItem::action("Load Session…", LoadSession),
     ];
     if has_document {
         items.extend([
@@ -328,6 +333,7 @@ fn file_menu(has_document: bool) -> Menu {
             MenuItem::action("Save As…", SaveAs),
             MenuItem::action("Save a Copy As…", SaveCopy),
             MenuItem::action("Save All", SaveAll),
+            MenuItem::action("Save Session…", SaveSession),
             MenuItem::action("Rename…", RenameFile),
             MenuItem::Separator,
             MenuItem::action("Export as PDF…", ExportPdf),
@@ -454,6 +460,7 @@ fn document_menus(
 
 enum OpenMode {
     Text(String),
+    GoTo((u32, u32)),
     Log,
 }
 
@@ -462,6 +469,7 @@ struct Tab {
     editor: Entity<EditorState>,
     file: Option<Source>,
     title: String,
+    pinned: bool,
     revision: u64,
     saved: u64,
     output_encoding: Option<String>,
@@ -698,6 +706,7 @@ impl Pad {
             editor,
             file,
             title,
+            pinned: false,
             revision: 0,
             saved: 0,
             output_encoding: None,
@@ -866,7 +875,12 @@ impl Pad {
             return Task::ready(());
         }
         let log = matches!(mode, OpenMode::Log);
-        if self.focus_existing(&path, hit.as_ref(), log, cx) {
+        let location = if let OpenMode::GoTo(pos) = mode {
+            Some(pos)
+        } else {
+            None
+        };
+        if self.focus_existing(&path, hit.as_ref(), log, location, cx) {
             return Task::ready(());
         }
         self.open_request += 1;
@@ -882,6 +896,7 @@ impl Pad {
         let load = cx.background_spawn(async move {
             match mode {
                 OpenMode::Text(hint) => Source::open_with_hint(&path, &hint),
+                OpenMode::GoTo(_) => Source::open_editor(&path),
                 OpenMode::Log => {
                     rspad::document::monitor::Tail::open(&path).map(|t| (t.source, t.text))
                 }
@@ -897,7 +912,8 @@ impl Pad {
                 let unchanged = current(p) == initial;
                 match result {
                     Ok((source, text)) => {
-                        if p.replacing(cx) || p.focus_existing(source.path(), hit.as_ref(), log, cx)
+                        if p.replacing(cx)
+                            || p.focus_existing(source.path(), hit.as_ref(), log, location, cx)
                         {
                             p.status.clear();
                             cx.notify();
@@ -912,6 +928,9 @@ impl Pad {
                                 if log && p.tabs[i].monitor.is_none() {
                                     p.toggle_monitor(w, cx);
                                 }
+                                if let Some(pos) = location {
+                                    p.terminal_goto(pos, w, cx);
+                                }
                                 if let Some(hit) = &hit {
                                     p.highlight_hit(hit, cx);
                                 }
@@ -921,6 +940,7 @@ impl Pad {
                         let blank = unchanged
                             && p.tabs.len() == 1
                             && p.tabs[0].file.is_none()
+                            && !p.tabs[0].pinned
                             && !p.tabs[0].saving
                             && p.tabs[0].revision == 0;
                         if blank {
@@ -934,6 +954,8 @@ impl Pad {
                         }
                         if !unchanged {
                             p.select(active, w, cx)
+                        } else if let Some(pos) = location {
+                            p.terminal_goto(pos, w, cx);
                         } else if let Some(hit) = &hit {
                             p.highlight_hit(hit, cx);
                         }
@@ -1194,6 +1216,9 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &ToggleRecovery, w, cx| p.toggle_recovery(w, cx)))
             .on_action(cx.listener(|p, _: &NewWindow, _, cx| p.new_window(None, cx)))
             .on_action(cx.listener(|p, _: &NewTab, w, cx| p.insert(None, String::new(), w, cx)))
+            .on_action(cx.listener(|p, _: &InstallCli, w, cx| p.install_cli(w, cx)))
+            .on_action(cx.listener(|p, _: &LoadSession, w, cx| p.choose_session(w, cx)))
+            .on_action(cx.listener(|p, _: &SaveSession, w, cx| p.save_session(w, cx)))
             .on_action(cx.listener(|p, _: &OpenLog, w, cx| p.choose_mode(OpenMode::Log, w, cx)))
             .on_action(cx.listener(|p, _: &Open, w, cx| p.choose("", w, cx)))
             .on_action(cx.listener(|p, _: &CloseTab, w, cx| {

@@ -33,6 +33,23 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## Sessions and Terminal in 0.9.18
+
+Choose **File → Save Session…** to keep a window’s file list and layout in a `.nrrsession` file. Open it later with **Load Session…** from File or the welcome screen. Right-click a tab and choose **Pin Tab** to keep it on the left. Local recovery also remembers split panes, Clone View and scroll positions.
+
+Move NotepadRR to Applications, then choose **Settings → Install nrr Command…**. With `$HOME/.local/bin` on your PATH, try these commands.
+
+```sh
+nrr README.md gpui/src/main.rs
+nrr --new-window .
+nrr --goto 42:5 src/lib.rs
+nrr --log server.log
+nrr --session work.nrrsession
+git diff | nrr -
+```
+
+See [the Terminal guide](docs/guide.md#terminal-command) for setup and [saved sessions](docs/guide.md#saved-sessions) for what the file contains.
+
 ## Edit repeated text in 0.9.17
 
 To turn *Ada Lovelace* into *LOVELACE, Ada*, open Replace (⌥⌘F), choose **Regular expression**, find `^(\w+)\h+(\w+)$` and replace with `\U\2\E, \1`. Use `\R` to match line breaks across Windows and Unix files.
