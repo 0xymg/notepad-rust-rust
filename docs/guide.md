@@ -74,6 +74,7 @@ Double-click the empty part of the tab bar, including on the welcome screen, to 
 | **Rename…** | Renames the file in its current directory. Any unsaved changes remain in the editor. An untitled tab opens Save As instead. |
 | **Export as PDF…** | Writes a new PDF with selectable text and page numbers. |
 | **Print…** (⌘P) | Opens the system print panel for the same document layout. |
+| **Print Now** | Sends all pages to the default printer in a single copy without a confirmation dialog. |
 
 Save All skips untouched blank tabs, locked tabs and read-only pages. Cancelling a dialog, a failed write or a revision conflict stops the remaining saves. Files already saved stay on disk. Project workspace XML has its own Save command.
 
@@ -302,6 +303,14 @@ AutoIt, COBOL, VHDL, Inno Setup and Intel HEX use line-based folding and outline
 
 The [language registry](../gpui/src/editor/languages.rs) lists all 171 modes and their file extensions. Automatic and Plain Text are separate controls. The 35 Tree-sitter languages include Astro, CMake, Diff, EJS, Elixir, ERB, GraphQL, Kotlin, Lua, Makefile, PHP, Protocol Buffers, Scala and Zig, which previously used local rules. Syntect adds AppleScript, Assembly (x86), Fish, Fortran, F#, Groovy, Julia, MATLAB, Sass, SCSS, Solidity, Vue and more.
 
+### Text direction, line endings and diagnostics in 0.9.27
+
+**View → Text Direction RTL** sets a right-to-left paragraph direction for the current tab, including its clone. **Text Direction LTR** sets left-to-right direction. **Automatic Text Direction** returns to the default. These are display settings. They add no directional characters to the document.
+
+Fully loaded documents with only CR line breaks use LF in the editor for line numbering and searching. Save, Save All, Save As and Save a Copy As write CR again. Select **Format → Convert to CR (Classic Mac)** to request this output explicitly. Choose **Convert to LF** or **Convert to CRLF** to switch back. Opening a document with mixed line endings leaves its line breaks intact. Read-only pages keep their original byte offsets.
+
+Choose **Help → About NotepadRR** for the app version and license. **Help → Debug Info…** shows build and system details, available editor features and bundled extensions. It omits document text and paths. Review the report before clicking Copy. The dialog does not submit a report.
+
 ### Selection and window controls in 0.9.26
 
 **Edit → Begin/End Select** stores the cursor position in the current tab. Navigate to the other end and repeat the same command. The checkmark indicates which mode is waiting for its second endpoint. Editing or reloading the document clears the start position.
@@ -368,7 +377,7 @@ Duplicate, Delete and Move use the current line or complete selected lines. Form
 
 Choose **File → Open with Encoding** to read a file in a specific character set. If you already opened it, use **Encoding → Reopen with Encoding** on a saved tab. A byte order mark (BOM) takes priority. A successful reload clears Undo and updates the recent file entry. A failed decode leaves the open buffer intact. The paged viewer supports UTF-8 and BOM-marked UTF-16. Log monitoring requires UTF-8.
 
-**Encoding → Convert to…** sets the next save format. The selection travels with unsaved drafts. Use **Save a Copy As…** to preserve the original file. A save is blocked if the chosen encoding cannot reproduce your text. **Preferences → New Document** uses the same 51 output choices.
+**Encoding → Convert to…** sets the next save format. The selection travels with unsaved drafts. Use **Save a Copy As…** to preserve the original file. A save is blocked if the chosen encoding cannot reproduce your text. **Preferences → New Document** uses the same 53 output choices.
 
 | Family | Available formats |
 | --- | --- |
@@ -377,9 +386,12 @@ Choose **File → Open with Encoding** to read a file in a specific character se
 | ISO-8859 | Parts 1 through 10 and 13 through 15, including Turkish ISO-8859-9 |
 | DOS | 437, 720, 737, 775, 850, 852, 855, 857, 858, 860–863, 865, 866 and 869 |
 | Other single-byte formats | KOI8-R, KOI8-U, Macintosh |
-| East Asian | Shift_JIS, EUC-JP, EUC-KR, Big5, GB18030 |
+| East Asian | Shift_JIS, EUC-JP, EUC-KR, Big5, GB2312, GB18030 |
+| Thai | TIS-620 |
 
 The active tab checks disk metadata every two seconds. A banner warns about changes or a missing file. Reload replaces a clean buffer and clears undo history. If you edited the tab, save a copy under a new name or deliberately discard the edits before reopening. The original revision check still runs on save.
+
+Use GB2312 for the original Simplified Chinese character set and TIS-620 for Thai text. These choices reject bytes outside their repertoires. For files that use additional characters, try opening the original with GB18030 or Windows-874 respectively.
 
 ### Document List
 

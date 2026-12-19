@@ -23,6 +23,13 @@ if not marker.exists() or marker.read_bytes() != signature:
     # Reuse the exact input hooks installed by new_in_mode. Keep the same
     # entity, history, decoration handles and selection when changing windows.
     methods = """
+    pub fn nrr_set_direction(&mut self, rtl: Option<bool>, cx: &mut Context<Self>) {
+        self.nrr_rtl = rtl;
+        self.text_align = if rtl == Some(true) { TextAlign::Right } else { TextAlign::Left };
+        self.longest_line_width.set(None);
+        cx.notify();
+    }
+
     // Keep multi-range replacements in one native undo transaction.
     pub fn nrr_replace_ranges(&mut self, edits: &[(Range<usize>, String)], window: &mut Window, cx: &mut Context<Self>) {
         self.replace_text_in_ranges(edits, window, cx);
@@ -73,7 +80,24 @@ if not marker.exists() or marker.read_bytes() != signature:
     }
 
 """
-    path.write_text(text[:start] + methods + text[start:])
+    text = text[:start] + methods + text[start:]
+    text = text.replace('pub(crate) text_align: TextAlign,', 'pub(crate) nrr_rtl: Option<bool>,\n    pub(crate) text_align: TextAlign,')
+    path.write_text(text.replace('text_align: TextAlign::Left,', 'nrr_rtl: None,\n            text_align: TextAlign::Left,'))
+    element = dest / "src/input/base/element.rs"
+    text = element.read_text()
+    start = text.index('    fn layout_lines(')
+    body = text.index('        let is_single_line = state.is_single_line();', start)
+    end = text.index('\n    }', body)
+    element.write_text(text[:body] + '        gpui::nrr_with_direction(state.nrr_rtl, || {\n'
+                       + text[body:end] + '\n        })' + text[end:])
+    movement = dest / "src/input/base/movement.rs"
+    text = movement.read_text()
+    key = '    pub(super) fn arrows_mirrored(&self, cx: &App) -> bool {'
+    assert text.count(key) == 1
+    movement.write_text(text.replace(key, key + """
+        if let Some(rtl) = self.nrr_rtl {
+            return rtl && self.line_is_rtl_at(self.active_selection().cursor_offset());
+        }"""))
     # Manual folds are transient. Do not modify the language's fold candidates.
     display = dest / "src/input/editor/display_map"
     for file, anchor, method in [

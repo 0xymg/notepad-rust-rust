@@ -8,6 +8,13 @@ pub(super) enum SaveMode {
     Copy,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Output {
+    Pdf,
+    Print,
+    Immediate,
+}
+
 pub(super) enum SaveResult {
     Document(Source),
     Copy(PathBuf),
@@ -80,7 +87,12 @@ mod native {
             context: *mut c_void,
             reply: extern "C" fn(*mut c_void, *const u8, usize),
         );
-        fn nrr_print_pdf(bytes: *const u8, len: usize, title: *const c_char) -> std::ffi::c_int;
+        fn nrr_print_pdf(
+            bytes: *const u8,
+            len: usize,
+            title: *const c_char,
+            direct: i32,
+        ) -> std::ffi::c_int;
     }
 
     pub fn rename_dialog(title: &str) -> async_channel::Receiver<Option<String>> {
@@ -136,10 +148,10 @@ mod native {
         }
     }
 
-    pub fn print(data: &[u8], title: &str) -> bool {
+    pub fn print(data: &[u8], title: &str, direct: bool) -> bool {
         let title = CString::new(title).expect("filename without NUL");
         // SAFETY: AppKit copies the PDF bytes and title before returning.
-        unsafe { nrr_print_pdf(data.as_ptr(), data.len(), title.as_ptr()) != 0 }
+        unsafe { nrr_print_pdf(data.as_ptr(), data.len(), title.as_ptr(), i32::from(direct)) != 0 }
     }
 }
 
@@ -268,7 +280,12 @@ impl Pad {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn output_document(&mut self, export: bool, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn output_document(
+        &mut self,
+        output: Output,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let tab = &mut self.tabs[self.active];
         if tab.saving || tab.reading || self.writing_files {
             return;
@@ -281,7 +298,7 @@ impl Pad {
         let editor = tab.editor.clone();
         let snapshot = editor.read(cx).text().clone();
         let title = tab.title.clone();
-        let dialog = export.then(|| {
+        let dialog = (output == Output::Pdf).then(|| {
             let name = Path::new(&title).with_extension("pdf");
             cx.prompt_for_new_path(&tab.output_folder(), name.to_str())
         });
@@ -326,8 +343,23 @@ impl Pad {
                 }
                 p.status.clear();
                 let error = match result {
-                    Ok(Some(data)) if !native::print(&data, &title) => {
-                        Some("Could not open the print panel.".into())
+                    Ok(Some(_))
+                        if !w.is_window_active()
+                            || p.tabs.get(p.active).is_none_or(|tab| tab.editor != editor) =>
+                    {
+                        Some("Printing cancelled because the active document changed.".into())
+                    }
+                    Ok(Some(data))
+                        if !native::print(&data, &title, output == Output::Immediate) =>
+                    {
+                        Some(
+                            if output == Output::Immediate {
+                                "Could not start printing. Check the default printer."
+                            } else {
+                                "Could not open the print panel."
+                            }
+                            .into(),
+                        )
                     }
                     Ok(None) => {
                         p.status = "PDF exported".into();

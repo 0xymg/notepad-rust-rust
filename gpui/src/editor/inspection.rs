@@ -234,6 +234,42 @@ impl Pad {
     }
 }
 
+unsafe extern "C" {
+    fn nrr_show_about(version: *const std::ffi::c_char, turkish: i32);
+    fn nrr_show_debug(
+        version: *const std::ffi::c_char,
+        modes: usize,
+        encodings: usize,
+        syntax: i32,
+        turkish: i32,
+    );
+}
+
+impl Pad {
+    pub(super) fn show_about(&self, _: &mut Window, _: &mut Context<Self>) {
+        // AppKit copies the static NUL-terminated version string on the UI thread.
+        unsafe {
+            nrr_show_about(
+                concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast(),
+                i32::from(self.settings.prefs.turkish),
+            );
+        }
+    }
+
+    pub(super) fn show_debug_info(&self, _: &mut Window, _: &mut Context<Self>) {
+        // Pass build capabilities only. The native sheet copies on explicit request.
+        unsafe {
+            nrr_show_debug(
+                concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast(),
+                languages::MODES.len() - 2,
+                Encoding::ALL.len(),
+                i32::from(cfg!(feature = "syntax")),
+                i32::from(self.settings.prefs.turkish),
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Counts, Rope, counts, describe, masked};

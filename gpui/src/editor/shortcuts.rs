@@ -373,6 +373,13 @@ mod tests {
             "Show All Lines",
             "Always on Top",
             "Post-It Mode",
+            "Automatic Text Direction",
+            "Text Direction RTL",
+            "Text Direction LTR",
+            "Print Now",
+            "Convert to CR (Classic Mac)",
+            "About NotepadRR",
+            "Debug Info…",
         ] {
             assert_eq!(
                 actions

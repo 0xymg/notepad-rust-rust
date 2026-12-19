@@ -168,6 +168,28 @@ impl Pad {
         cx.notify();
     }
 
+    pub(super) fn set_direction(&mut self, rtl: Option<bool>, cx: &mut Context<Self>) {
+        if self.panes.comparing() {
+            return;
+        }
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        tab.rtl = rtl;
+        tab.editor
+            .update(cx, |state, cx| state.nrr_set_direction(rtl, cx));
+        if let Some(clone) = &self.panes.cloned
+            && clone.source == tab.editor.entity_id()
+        {
+            clone
+                .mirror
+                .update(cx, |state, cx| state.nrr_set_direction(rtl, cx));
+        }
+        self.frame.dirty = true;
+        self.schedule(cx);
+        cx.notify();
+    }
+
     pub(super) fn clone_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.panes.cloned.is_some() {
             self.split(w, cx);
@@ -199,6 +221,7 @@ impl Pad {
                 .default_value(value);
             #[cfg(feature = "syntax")]
             state.set_highlighter_factory(lexical::for_language(&self.definitions, &lang), cx);
+            state.nrr_set_direction(tab.rtl, cx);
             state.set_readonly(true, cx);
             state.set_selections(selection, cx);
             state.set_scroll_y_f64(y, cx);
@@ -628,5 +651,22 @@ mod tests {
         let patch = differences("İzmir\na\nb\n🦀\n", "東京\na\nb\n!\n").unwrap();
         assert_eq!((patch[0].additions(), patch[0].deletions()), (2, 2));
         assert!(differences(&"x\n".repeat(50001), "a").is_err());
+    }
+}
+
+#[cfg(test)]
+mod direction_tests {
+    use gpui_kit::{nrr_rtl, nrr_with_direction};
+
+    #[test]
+    fn text_direction_is_scoped_to_the_current_layout() {
+        assert_eq!(nrr_rtl(), None);
+        nrr_with_direction(Some(true), || {
+            assert_eq!(nrr_rtl(), Some(true));
+            nrr_with_direction(Some(false), || assert_eq!(nrr_rtl(), Some(false)));
+            nrr_with_direction(None, || assert_eq!(nrr_rtl(), None));
+            assert_eq!(nrr_rtl(), Some(true));
+        });
+        assert_eq!(nrr_rtl(), None);
     }
 }

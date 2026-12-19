@@ -492,9 +492,21 @@ impl Pad {
                     )
                 })
                 .when(width >= px(630.), |s| {
-                    s.child(cell().id("eol").child(first_ending(text)).tooltip(|w, cx| {
-                        Tooltip::new("First line ending in the loaded text").build(w, cx)
-                    }))
+                    s.child(
+                        cell()
+                            .id("eol")
+                            .child(if tab.classic_mac {
+                                "CR"
+                            } else {
+                                first_ending(text)
+                            })
+                            .tooltip(|w, cx| {
+                                Tooltip::new(
+                                    "Classic Mac output or first line ending in the loaded text",
+                                )
+                                .build(w, cx)
+                            }),
+                    )
                 })
                 .child(cell().child(tab.encoding().to_owned()))
                 .when(width >= px(860.), |s| {

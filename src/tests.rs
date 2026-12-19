@@ -241,3 +241,28 @@ fn lossy_conversion_leaves_turkish_source_untouched() {
     source.save_as_encoding(&text, "ISO-8859-9").unwrap();
     assert_eq!(fs::read(&path).unwrap(), [0xdd, 0x61, 0x0d, 0x0a, 0xf0]);
 }
+
+#[test]
+fn thai_and_simplified_chinese_preserve_exact_code_page_choices() {
+    for (name, value, bytes) in [
+        (
+            "TIS-620",
+            "ภาษาไทย",
+            &[0xc0, 0xd2, 0xc9, 0xd2, 0xe4, 0xb7, 0xc2][..],
+        ),
+        ("GB2312", "汉语", &[0xba, 0xba, 0xd3, 0xef][..]),
+    ] {
+        assert_eq!(
+            decode(bytes, name).unwrap(),
+            (value.to_string(), name.to_string())
+        );
+        assert_eq!(encode(value, name).unwrap(), bytes);
+        assert!(encode("🦀", name).is_err());
+    }
+    assert_eq!(decode(&[0x80], "Windows-874").unwrap().0, "€");
+    assert_eq!(decode(&[0x80], "TIS-620").unwrap().0, "\u{80}");
+    assert!(encode("€", "TIS-620").is_err());
+    assert!(decode(&[0xa0], "TIS-620").is_err());
+    assert!(decode(&[0x81, 0x40], "GB2312").is_err());
+    assert_eq!(decode(&[0x81, 0x40], "GB18030").unwrap().0, "丂");
+}

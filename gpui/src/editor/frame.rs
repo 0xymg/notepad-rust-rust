@@ -51,6 +51,7 @@ impl Pad {
                     tools::menu(),
                     tools::run_menu(&self.commands),
                     settings_menu(),
+                    help_menu(),
                 ]
             } else {
                 document_menus(

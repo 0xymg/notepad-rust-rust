@@ -90,20 +90,33 @@ void nrr_make_pdf(const uint8_t *bytes, size_t count, void *context,
     }
 }
 
-static NSPrintOperation *printJob(const uint8_t *bytes, size_t count, const char *title) {
+static NSPrintOperation *printJob(const uint8_t *bytes, size_t count, const char *title, BOOL direct) {
     PDFDocument *doc = [[PDFDocument alloc] initWithData:[NSData dataWithBytes:bytes length:count]];
-    NSPrintOperation *job = [doc printOperationForPrintInfo:[NSPrintInfo.sharedPrintInfo copy]
+    NSPrintInfo *info = [NSPrintInfo.sharedPrintInfo copy];
+    if (direct) {
+        info.jobDisposition = NSPrintSpoolJob;
+        info.dictionary[NSPrintAllPages] = @YES;
+        info.dictionary[NSPrintCopies] = @1;
+        [info.dictionary removeObjectForKey:NSPrintFirstPage];
+        [info.dictionary removeObjectForKey:NSPrintLastPage];
+    }
+    NSPrintOperation *job = [doc printOperationForPrintInfo:info
         scalingMode:kPDFPrintPageScaleDownToFit autoRotate:YES];
     job.jobTitle = [NSString stringWithUTF8String:title];
-    job.showsPrintPanel = YES;
+    job.showsPrintPanel = !direct;
     return job;
 }
 
-int nrr_print_pdf(const uint8_t *bytes, size_t count, const char *title) {
+int nrr_print_pdf(const uint8_t *bytes, size_t count, const char *title, int direct) {
     NSWindow *window = NSApp.keyWindow;
     if (!window || window.attachedSheet) return 0;
-    NSPrintOperation *job = printJob(bytes, count, title);
+    NSPrintOperation *job = printJob(bytes, count, title, direct != 0);
     if (!job) return 0;
+    if (direct) {
+        NSPrinter *printer = [NSPrintInfo defaultPrinter];
+        if (!printer) return 0;
+        job.printInfo.printer = printer;
+    }
     [job runOperationModalForWindow:window delegate:nil didRunSelector:NULL contextInfo:NULL];
     return 1;
 }
@@ -235,4 +248,64 @@ int nrr_set_floating(void *contentView, int floating) {
     NSWindowLevel level = floating ? NSFloatingWindowLevel : NSNormalWindowLevel;
     window.level = level;
     return window.level == level;
+}
+
+static NSString *nrrBuild(void) {
+    return [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"dev";
+}
+
+static NSDictionary<NSAboutPanelOptionKey, id> *aboutOptions(NSString *version, BOOL turkish) {
+    NSString *description = turkish
+        ? @"Notepad++ deneyimini Rust ile macOS’a taşıyan bağımsız bir proje."
+        : @"An independent project bringing the Notepad++ experience to macOS in Rust.";
+    NSMutableAttributedString *credits = [[NSMutableAttributedString alloc] initWithString:
+        [description stringByAppendingString:@"\n\nMIT · github.com/0xymg/notepadrr"]];
+    [credits addAttribute:NSLinkAttributeName value:[NSURL URLWithString:@"https://github.com/0xymg/notepadrr"]
+                    range:[credits.string rangeOfString:@"github.com/0xymg/notepadrr"]];
+    return @{NSAboutPanelOptionApplicationName: @"NotepadRR",
+             NSAboutPanelOptionApplicationVersion: version,
+             NSAboutPanelOptionVersion: nrrBuild(),
+             NSAboutPanelOptionCredits: credits};
+}
+
+void nrr_show_about(const char *version, int turkish) {
+    [NSApp orderFrontStandardAboutPanelWithOptions:aboutOptions([NSString stringWithUTF8String:version], turkish)];
+}
+
+// Only include application capabilities and system version. Never list user files.
+static BOOL bundledExtension(NSString *name) {
+    NSURL *url = [NSBundle.mainBundle.builtInPlugInsURL URLByAppendingPathComponent:name];
+    return url && [NSFileManager.defaultManager fileExistsAtPath:url.path];
+}
+
+static NSString *diagnosticReport(NSString *version, NSUInteger modes, NSUInteger encodings, BOOL syntax, BOOL turkish) {
+    NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
+#if defined(__arm64__)
+    NSString *architecture = @"arm64";
+#else
+    NSString *architecture = @"x86_64";
+#endif
+    return [NSString stringWithFormat:
+        @"NotepadRR %@ (build %@)\nmacOS %ld.%ld.%ld · %@\nUI: %@\nSyntax highlighting: %@\nLanguage modes: %lu\nEncodings: %lu\nFinder extension bundled: %@\nQuick Look extension bundled: %@",
+        version, nrrBuild(), (long)os.majorVersion, (long)os.minorVersion, (long)os.patchVersion,
+        architecture, turkish ? @"tr" : @"en", syntax ? @"on" : @"off", (unsigned long)modes, (unsigned long)encodings,
+        bundledExtension(@"NotepadRR.appex") ? @"yes" : @"no",
+        bundledExtension(@"NotepadRRPreview.appex") ? @"yes" : @"no"];
+}
+
+void nrr_show_debug(const char *version, size_t modes, size_t encodings, int syntax, int turkish) {
+    NSWindow *owner = NSApp.keyWindow;
+    if (!owner || owner.attachedSheet) return;
+    NSString *report = diagnosticReport([NSString stringWithUTF8String:version], modes, encodings, syntax, turkish);
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = turkish ? @"Hata Ayıklama Bilgileri" : @"Debug Info";
+    alert.informativeText = report;
+    [alert addButtonWithTitle:turkish ? @"Tamam" : @"OK"];
+    [alert addButtonWithTitle:turkish ? @"Panoya Kopyala" : @"Copy to Clipboard"];
+    [alert beginSheetModalForWindow:owner completionHandler:^(NSModalResponse result) {
+        if (result != NSAlertSecondButtonReturn) return;
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        [board clearContents];
+        [board setString:report forType:NSPasteboardTypeString];
+    }];
 }

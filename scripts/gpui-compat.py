@@ -64,6 +64,55 @@ for name in ['gpui', 'gpui_platform_apple', 'gpui_platform_macos']:
         }
 """ + text[text.index('\n    }',end):]
             code.write_text(text)
+        if name == 'gpui':
+            # Scope writing direction to one synchronous editor layout. Include it
+            # in both cache keys so the same text can appear in different panes.
+            with (dest/'src/gpui.rs').open('a') as out:
+                out.write("""
+std::thread_local! {
+    static NRR_RTL: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+/// Base paragraph direction for the current text shaping call.
+pub fn nrr_rtl() -> Option<bool> { NRR_RTL.get() }
+/// Restore the previous direction even when layout unwinds.
+pub fn nrr_with_direction<T>(rtl: Option<bool>, shape: impl FnOnce() -> T) -> T {
+    let _reset = scopeguard::guard(NRR_RTL.replace(rtl), |old| NRR_RTL.set(old));
+    shape()
+}
+""")
+            layout = dest/'src/text_system/line_layout.rs'
+            text = layout.read_text()
+            assert text.count('let key = &CacheKeyRef {') == 2
+            assert text.count('let key = Arc::new(CacheKey {') == 2
+            for key in ['let key = &CacheKeyRef {', 'let key = Arc::new(CacheKey {']:
+                text = text.replace(key, key+'\n            nrr_rtl: crate::nrr_rtl(),')
+            for key in ['struct CacheKey {', "struct CacheKeyRef<'a> {"]:
+                text = text.replace(key, key+'\n    nrr_rtl: Option<bool>,')
+            layout.write_text(text.replace('text: &self.text,\n            font_size: self.font_size,',
+                'text: &self.text,\n            nrr_rtl: self.nrr_rtl,\n            font_size: self.font_size,'))
+        if name == 'gpui_platform_apple':
+            apple = dest/'src/text_system.rs'
+            text = apple.read_text()
+            text = text.replace('FxHashMap<(FontId, Pixels), TabParagraphStyle>',
+                                'FxHashMap<(FontId, Pixels, Option<bool>), TabParagraphStyle>')
+            text = text.replace('.entry((first_run.font_id, font_size))',
+                                '.entry((first_run.font_id, font_size, gpui::nrr_rtl()))')
+            text = text.replace('.get(&(font_id, font_size))', '.get(&(font_id, font_size, None))')
+            anchor = '                    let settings = ['
+            assert text.count(anchor) == 1
+            apple.write_text(text.replace(anchor, """
+                    use objc2_core_text::CTWritingDirection;
+                    let direction = match gpui::nrr_rtl() {
+                        Some(true) => CTWritingDirection::RightToLeft,
+                        Some(false) => CTWritingDirection::LeftToRight,
+                        None => CTWritingDirection::Natural,
+                    };
+                    let settings = [
+                        CTParagraphStyleSetting {
+                            spec: CTParagraphStyleSpecifier::BaseWritingDirection,
+                            valueSize: std::mem::size_of_val(&direction),
+                            value: NonNull::from(&direction).cast(),
+                        },"""))
         if name == 'gpui_platform_macos':
             code = dest/'src/window.rs'
             text = code.read_text()

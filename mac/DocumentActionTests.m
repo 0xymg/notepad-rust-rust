@@ -16,9 +16,29 @@ static PDFDocument *check(NSString *input) {
     return doc;
 }
 
+static BOOL firstRunIsRTL(CTWritingDirection direction) {
+    CTParagraphStyleSetting setting = {
+        kCTParagraphStyleSpecifierBaseWritingDirection, sizeof(direction), &direction
+    };
+    CTParagraphStyleRef style = CTParagraphStyleCreate(&setting, 1);
+    NSAttributedString *text = [[NSAttributedString alloc] initWithString:@"abc שלום"
+        attributes:@{(__bridge NSString *)kCTParagraphStyleAttributeName: (__bridge id)style}];
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    assert(CFArrayGetCount(runs) >= 2);
+    CTRunRef first = CFArrayGetValueAtIndex(runs, 0);
+    BOOL rtl = (CTRunGetStatus(first) & kCTRunStatusRightToLeft) != 0;
+    CFRelease(line);
+    CFRelease(style);
+    return rtl;
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        assert(!firstRunIsRTL(kCTWritingDirectionLeftToRight));
+        assert(firstRunIsRTL(kCTWritingDirectionRightToLeft));
+        NSLog(@"Core Text mixed Hebrew and Latin run order passed");
         assert(!nrr_set_floating(NULL, 1));
         NSWindow *testWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 480, 320)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
@@ -26,6 +46,13 @@ int main(void) {
         assert(nrr_set_floating(view, 1) && testWindow.level == NSFloatingWindowLevel);
         assert(nrr_set_floating(view, 0) && testWindow.level == NSNormalWindowLevel);
         NSLog(@"Window-level toggle passed");
+        NSDictionary *options = aboutOptions(@"1.0.0-rc.1", NO);
+        assert([options[NSAboutPanelOptionApplicationVersion] isEqual:@"1.0.0-rc.1"]);
+        assert([options[NSAboutPanelOptionApplicationName] isEqual:@"NotepadRR"]);
+        NSString *debug = diagnosticReport(@"1.0.0-rc.1", 171, 53, YES, YES);
+        assert([debug containsString:@"NotepadRR 1.0.0-rc.1"] && [debug containsString:@"UI: tr"]);
+        assert([debug containsString:@"Encodings: 53"] && ![debug containsString:NSHomeDirectory()]);
+        NSLog(@"About panel and diagnostic report passed");
         NSDate *now = NSDate.date;
         assert(stampString(now, 0, nil).length && stampString(now, 1, nil).length);
         assert(stampString(now, 2, @"yyyy-MM-dd HH:mm:ss").length == 19);
@@ -67,8 +94,15 @@ int main(void) {
         PDFDocument *wrapped = check([longLine stringByAppendingString:@"\nENDMARK"]);
         assert(wrapped.pageCount > 1 && [wrapped.string containsString:@"ENDMARK"]);
         NSData *bytes = multi.dataRepresentation;
-        NSPrintOperation *job = printJob(bytes.bytes, bytes.length, "Document.txt");
+        NSPrintOperation *job = printJob(bytes.bytes, bytes.length, "Document.txt", NO);
         assert(job && job.showsPrintPanel && [job.jobTitle isEqual:@"Document.txt"]);
+        NSPrintOperation *direct = printJob(bytes.bytes, bytes.length, "Immediate.txt", YES);
+        assert(direct && !direct.showsPrintPanel);
+        assert([direct.printInfo.jobDisposition isEqual:NSPrintSpoolJob]);
+        assert([direct.printInfo.dictionary[NSPrintAllPages] boolValue]);
+        assert([direct.printInfo.dictionary[NSPrintCopies] integerValue] == 1);
+        assert(job.showsPrintPanel);
+        NSLog(@"Print Now configuration passed without submitting a job");
         NSLog(@"Rename prompt, print job, searchable PDF, Unicode, empty page, line wrapping and pagination passed");
     }
 }

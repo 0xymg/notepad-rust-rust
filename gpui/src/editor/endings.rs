@@ -1,0 +1,110 @@
+//! GPUI indexes lines by LF. CR-only files use an LF editing buffer with
+//! a per-tab output flag, so line numbers and editor offsets stay usable.
+use super::*;
+
+pub(super) fn for_editor(value: String, paged: bool) -> (String, bool) {
+    if !paged && value.contains('\r') && !value.contains('\n') {
+        (value.replace('\r', "\n"), true)
+    } else {
+        (value, false)
+    }
+}
+
+pub(super) fn for_disk(value: String, classic: bool) -> String {
+    if classic {
+        value.replace("\r\n", "\n").replace('\n', "\r")
+    } else {
+        value
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ending {
+    Lf,
+    Crlf,
+    Cr,
+}
+
+impl Pad {
+    pub(super) fn convert_ending(
+        &mut self,
+        ending: Ending,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(t) = self.tabs.get(self.active) else {
+            return;
+        };
+        let state = t.editor.read(cx);
+        if !self.utility_editable(cx)
+            || t.saving
+            || t.monitor.is_some()
+            || state.is_composing()
+            || state.selections().len() != 1
+        {
+            self.status = "Use one selection in an editable document".into();
+            cx.notify();
+            return;
+        }
+        let classic = ending == Ending::Cr;
+        if t.classic_mac != classic {
+            let t = &mut self.tabs[self.active];
+            t.classic_mac = classic;
+            t.revision += 1;
+            self.frame.dirty = true;
+            self.schedule(cx);
+            self.status = if classic {
+                "Save to write classic Mac CR line endings"
+            } else {
+                "Classic Mac output disabled"
+            }
+            .into();
+            cx.notify();
+        }
+        self.transform(
+            if ending == Ending::Crlf {
+                transform::Op::Crlf
+            } else {
+                transform::Op::Lf
+            },
+            w,
+            cx,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{for_disk, for_editor};
+    #[test]
+    fn classic_mac_round_trips_without_changing_mixed_documents() {
+        for value in ["a\rb\r", "🤗\r\rλ", "a\r\nb\n", "a\rb\nc", "\n", ""] {
+            let (doc, classic) = for_editor(value.into(), false);
+            assert_eq!(classic, value.contains('\r') && !value.contains('\n'));
+            assert_eq!(for_disk(doc, classic), value);
+            assert_eq!(for_editor(value.into(), true), (value.into(), false));
+        }
+        assert_eq!(for_disk("a\r\nb\nc\rd".into(), true), "a\rb\rc\rd");
+    }
+
+    #[test]
+    fn save_copy_reopens_cr_only_bytes_in_each_encoding() {
+        use super::{SaveMode, Source};
+        let dir = std::env::temp_dir().join(format!("nrr-cr-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for (i, enc) in ["UTF-8", "UTF-16 LE", "GB2312", "TIS-620"]
+            .into_iter()
+            .enumerate()
+        {
+            let path = dir.join(format!("{i}.txt"));
+            let value = for_disk("one\ntwo\n".into(), true);
+            SaveMode::Copy
+                .write(Source::new_utf8(&path).unwrap(), &value, enc)
+                .unwrap();
+            let (_, raw) = Source::open_with_hint(&path, enc).unwrap();
+            assert_eq!(raw, "one\rtwo\r");
+            assert_eq!(for_editor(raw, false), ("one\ntwo\n".into(), true));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

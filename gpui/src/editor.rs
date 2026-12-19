@@ -1,5 +1,7 @@
 mod column;
 mod edit_extras;
+mod endings;
+use endings::Ending;
 mod inspection;
 use edit_extras::{Binary, Format, Paths, Stamp};
 mod desktop;
@@ -10,7 +12,7 @@ mod i18n;
 mod panels;
 mod views;
 pub(crate) use desktop::route_files;
-use file_actions::{SaveMode, SaveResult};
+use file_actions::{Output, SaveMode, SaveResult};
 mod shortcuts;
 mod toolbar;
 mod tools;
@@ -147,6 +149,10 @@ actions!(
         LineLower,
         LineLf,
         LineCrlf,
+        LineCr,
+        AutoDirection,
+        LeftToRight,
+        RightToLeft,
         NewTab,
         NewWindow,
         MoveNewWindow,
@@ -161,6 +167,9 @@ actions!(
         SaveCopy,
         RenameFile,
         PrintDocument,
+        PrintNow,
+        AboutNotepad,
+        DebugInfo,
         ExportPdf,
         CloseTab,
         NextTab,
@@ -296,6 +305,8 @@ pub fn register(cx: &mut App) {
 fn native_menus(items: Vec<Menu>, turkish: bool, cx: &mut App) {
     let tr = i18n::labels(turkish);
     let app_menu = Menu::new(PRODUCT.trim()).items([
+        MenuItem::action(tr("About NotepadRR"), AboutNotepad),
+        MenuItem::Separator,
         MenuItem::action(tr("Check for Updates…"), CheckUpdates),
         MenuItem::action(tr("Settings…"), ShowSettings),
         MenuItem::Separator,
@@ -320,6 +331,15 @@ struct ViewChecks {
     clipboard: bool,
     characters: bool,
     views: views::Options,
+}
+
+fn help_menu() -> Menu {
+    Menu::new("Help").items([
+        MenuItem::action("About NotepadRR", AboutNotepad),
+        MenuItem::action("Debug Info…", DebugInfo),
+        MenuItem::Separator,
+        MenuItem::action("Check for Updates…", CheckUpdates),
+    ])
 }
 
 fn settings_menu() -> Menu {
@@ -438,6 +458,7 @@ fn file_menu(has_document: bool, paged: bool) -> Menu {
             MenuItem::Separator,
             MenuItem::action("Export as PDF…", ExportPdf),
             MenuItem::action("Print…", PrintDocument),
+            MenuItem::action("Print Now", PrintNow),
             MenuItem::Separator,
             MenuItem::action("Close Tab", CloseTab),
             MenuItem::action("Close All", windows::CloseGroup::All),
@@ -528,6 +549,13 @@ fn document_menus(
             .chain(find::search_mark_menus()),
         ),
         Menu::new("View").items([
+            MenuItem::action("Automatic Text Direction", AutoDirection)
+                .checked(tabs.get(active).is_some_and(|t| t.rtl.is_none())),
+            MenuItem::action("Text Direction LTR", LeftToRight)
+                .checked(tabs.get(active).is_some_and(|t| t.rtl == Some(false))),
+            MenuItem::action("Text Direction RTL", RightToLeft)
+                .checked(tabs.get(active).is_some_and(|t| t.rtl == Some(true))),
+            MenuItem::Separator,
             MenuItem::action("Always on Top", AlwaysOnTop).checked(checks.views.top),
             MenuItem::action("Post-It Mode", PostIt).checked(checks.views.post_it),
             MenuItem::action("Summary…", Summary),
@@ -592,6 +620,8 @@ fn document_menus(
             MenuItem::Separator,
             MenuItem::action("Convert to LF", LineLf),
             MenuItem::action("Convert to CRLF", LineCrlf),
+            MenuItem::action("Convert to CR (Classic Mac)", LineCr)
+                .checked(tabs.get(active).is_some_and(|t| t.classic_mac)),
         ]),
         encoding_menu(tabs.get(active)),
         syntax::language_menu(selected, defs),
@@ -645,6 +675,7 @@ fn document_menus(
         tools::run_menu(commands),
         settings_menu(),
         windows::menu(tabs, active),
+        help_menu(),
     ]
 }
 
@@ -670,6 +701,8 @@ struct Tab {
     revision: u64,
     saved: u64,
     output_encoding: Option<String>,
+    classic_mac: bool,
+    rtl: Option<bool>,
     manual_language: Option<SharedString>,
     external: Option<&'static str>,
     wrap: bool,
@@ -868,6 +901,7 @@ impl Pad {
             format!("Untitled {}.txt", self.counter)
         };
         let paged = file.as_ref().and_then(Source::page).is_some();
+        let (value, classic_mac) = endings::for_editor(value, paged);
         let manual_language = manual
             .filter(|id| {
                 *id != languages::AUTO
@@ -930,6 +964,8 @@ impl Pad {
             revision: 0,
             saved: 0,
             output_encoding: None,
+            classic_mac,
+            rtl: None,
             manual_language,
             external: None,
             saving: false,
@@ -1247,6 +1283,7 @@ impl Pad {
             return;
         }
         let encoding = t.encoding().to_owned();
+        let classic_mac = t.classic_mac;
         let buffer = t.editor.clone();
         let revision = t.revision;
         let snapshot = buffer.read(cx).text().clone();
@@ -1283,7 +1320,11 @@ impl Pad {
                                     .backup_before_save(&source)
                                     .map_err(|e| format!("Backup failed · {e}"))?;
                             }
-                            mode.write(source, &snapshot.to_string(), &encoding)
+                            mode.write(
+                                source,
+                                &endings::for_disk(snapshot.to_string(), classic_mac),
+                                &encoding,
+                            )
                         })
                     })
                 })
@@ -1485,6 +1526,12 @@ impl Render for Pad {
             .on_action(
                 cx.listener(|p, a: &tools::SavedCommand, w, cx| p.run_dialog(Some(&a.0), w, cx)),
             )
+            .on_action(cx.listener(|p, _: &LeftToRight, _, cx| p.set_direction(Some(false), cx)))
+            .on_action(cx.listener(|p, _: &RightToLeft, _, cx| p.set_direction(Some(true), cx)))
+            .on_action(cx.listener(|p, _: &AutoDirection, _, cx| p.set_direction(None, cx)))
+            .on_action(cx.listener(|p, _: &LineCr, w, cx| p.convert_ending(Ending::Cr, w, cx)))
+            .on_action(cx.listener(|p, _: &AboutNotepad, w, cx| p.show_about(w, cx)))
+            .on_action(cx.listener(|p, _: &DebugInfo, w, cx| p.show_debug_info(w, cx)))
             .on_action(cx.listener(|p, _: &CheckUpdates, _, cx| p.check_updates(true, cx)))
             .on_action(cx.listener(|p, _: &ToggleRecovery, w, cx| p.toggle_recovery(w, cx)))
             .on_action(cx.listener(|p, _: &NewWindow, _, cx| p.new_window(None, cx)))
@@ -1709,12 +1756,10 @@ impl Render for Pad {
                         p.transform(transform::Op::Lower, w, cx)
                     }))
                     .on_action(
-                        cx.listener(|p, _: &LineLf, w, cx| p.transform(transform::Op::Lf, w, cx)),
+                        cx.listener(|p, _: &LineLf, w, cx| p.convert_ending(Ending::Lf, w, cx)),
                     )
                     .on_action(
-                        cx.listener(|p, _: &LineCrlf, w, cx| {
-                            p.transform(transform::Op::Crlf, w, cx)
-                        }),
+                        cx.listener(|p, _: &LineCrlf, w, cx| p.convert_ending(Ending::Crlf, w, cx)),
                     )
                     .on_action(cx.listener(|p, _: &Encode0, _, cx| p.set_encoding("UTF-8", cx)))
                     .on_action(cx.listener(|p, _: &Encode1, _, cx| p.set_encoding("UTF-8 BOM", cx)))
@@ -1871,12 +1916,17 @@ impl Render for Pad {
                     .on_action(
                         cx.listener(|p, _: &find::CharacterRange, w, cx| p.character_range(w, cx)),
                     )
+                    .on_action(cx.listener(|p, _: &PrintDocument, w, cx| {
+                        p.output_document(Output::Print, w, cx)
+                    }))
                     .on_action(
-                        cx.listener(|p, _: &PrintDocument, w, cx| p.output_document(false, w, cx)),
+                        cx.listener(|p, _: &ExportPdf, w, cx| {
+                            p.output_document(Output::Pdf, w, cx)
+                        }),
                     )
-                    .on_action(
-                        cx.listener(|p, _: &ExportPdf, w, cx| p.output_document(true, w, cx)),
-                    )
+                    .on_action(cx.listener(|p, _: &PrintNow, w, cx| {
+                        p.output_document(Output::Immediate, w, cx)
+                    }))
                     .on_action(cx.listener(|p, _: &Fold, _, cx| {
                         p.tabs[p.active].editor.update(cx, |e, cx| e.fold_all(cx))
                     }))

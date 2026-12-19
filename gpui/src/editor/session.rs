@@ -436,6 +436,14 @@ impl Pad {
             last.tab_color = tab.tab_color.filter(|color| *color < 5);
             last.output_encoding = tab.output_encoding;
             if dirty {
+                last.classic_mac |= tab.classic_mac;
+            }
+            last.rtl = tab.rtl;
+            if last.rtl.is_some() {
+                last.editor
+                    .update(cx, |state, cx| state.nrr_set_direction(tab.rtl, cx));
+            }
+            if dirty {
                 last.revision = 1;
                 drafts += 1;
             }
@@ -523,6 +531,8 @@ impl Pad {
                     Record {
                         file: tab.file.clone(),
                         output_encoding: tab.output_encoding.clone(),
+                        classic_mac: tab.classic_mac,
+                        rtl: tab.rtl,
                         manual_language: tab.manual_language.as_deref().map(str::to_owned),
                         title: tab.title.clone(),
                         pinned: tab.pinned,

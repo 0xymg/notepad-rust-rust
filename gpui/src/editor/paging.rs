@@ -62,6 +62,8 @@ impl Pad {
                         tab.history = Default::default();
                         tab.highlights.clear_for_buffer_replacement(cx);
                         tab.file = Some(source);
+                        let (text, classic) = endings::for_editor(text, false);
+                        tab.classic_mac = classic;
                         tab.external = None;
                         tab.revision += 1;
                         tab.saved = tab.revision;

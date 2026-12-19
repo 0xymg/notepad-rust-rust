@@ -33,6 +33,14 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## Text direction and file formats in 0.9.27
+
+Choose **View → Text Direction RTL** or **Text Direction LTR** for the current tab. Switch back to **Automatic Text Direction** at any time. These controls leave the file contents unchanged.
+
+The editor recognizes classic Mac files with CR line endings and preserves them on save. **Format → Convert to CR (Classic Mac)** also works on new documents. The encoding menu now includes GB2312 and TIS-620.
+
+**File → Print Now** sends one copy to the default printer without opening a print panel. Use **Print…** to review the settings first. For bug reports, **Help → Debug Info…** shows a report you can review and copy.
+
 ## Selection and window controls in 0.9.26
 
 - Choose **Edit → Begin/End Select**, move the cursor and run the command again. The column variant selects a rectangle across lines.
@@ -113,7 +121,7 @@ To turn *Ada Lovelace* into *LOVELACE, Ada*, open Replace (⌥⌘F), choose **Re
 
 For edits you prefer to record, choose **Macro → Run a Macro Multiple Times…**. Enter a count or run to the end of the file. One Undo reverses the batch.
 
-**File → Open with Encoding** reads legacy text. Choose **Encoding → Convert to UTF-8** and use **Save a Copy As…** to keep a Unicode copy. The editor offers 51 output options including Windows-1254, Shift_JIS and GB18030. [Encoding details](docs/guide.md#character-encoding).
+**File → Open with Encoding** reads legacy text. Choose **Encoding → Convert to UTF-8** and use **Save a Copy As…** to keep a Unicode copy. The editor offers 53 output options including Windows-1254, Shift_JIS and GB18030. [Encoding details](docs/guide.md#character-encoding).
 
 ## Follow a log in 0.9.16
 

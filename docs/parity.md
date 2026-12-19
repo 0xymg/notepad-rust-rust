@@ -1,20 +1,26 @@
 # Notepad++ compatibility checklist
 
-Reference snapshot for NotepadRR 0.9.26, build 46, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.27, build 47, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
-The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). Version 0.9.26 adds selection, redaction, document statistics and window controls. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.
+The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). Version 0.9.27 adds explicit paragraph direction, direct printing, classic Mac line endings, GB2312, TIS-620 and diagnostics. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.
 
 ### Gaps a tester can reproduce
 
 | Area | How to check | Current difference |
 | --- | --- | --- |
-| Printing | Open File → Print. | Print opens a panel. A separate Print Now command is missing. |
 | Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. HTML and RTF paste require UTF-8 source. |
-| View | Open mixed Arabic and Latin text. | The editor lacks explicit RTL/LTR switching. Hidden lines use temporary folds, which can expand when highlighting refreshes. |
-| File formats | Compare the character set and line-ending choices. | Classic Mac CR-only conversion is missing. GB18030 and Windows-874 should be tested separately against GB2312 and TIS-620 files. |
-| Help and diagnostics | Look in the application and Settings menus. | Update checks are present. There is no dedicated About or copyable Debug Info dialog. |
+| View | Hide a range of lines and trigger a highlighting refresh. | Hidden lines use temporary folds, which can expand when highlighting refreshes. |
+| Large files | Open a CR-only file in the paged viewer. | Classic Mac line normalization applies only when the file is fully loaded for editing. |
+
+### Printing, text and Help checks for 0.9.27
+
+- Use Print to inspect pagination. Only test Print Now on a configured test printer. It skips the panel and sends one copy of all pages.
+- Switch between RTL, LTR and automatic direction with Arabic or Hebrew, numbers and Latin words. Check selection, wrapping and cursor movement in both panes. Verify a second tab keeps its own direction.
+- Open a CR-only file, edit, save a copy and compare the bytes. Restore an unsaved draft and convert it to LF and CRLF. Check that opening a mixed file leaves its bytes intact.
+- Test GB2312 punctuation and Thai text in TIS-620. Check that unrepresentable characters block a save and the original survives.
+- Compare About and Debug Info with the installed build. Verify the copied report contains no document paths or text.
 
 ### Selection and view checks for 0.9.26
 

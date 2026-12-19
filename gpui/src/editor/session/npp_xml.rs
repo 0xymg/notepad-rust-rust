@@ -155,8 +155,10 @@ fn read_reference(node: Node<'_, '_>, pane: usize, base: &Path) -> Option<Refere
         path,
         hint: match encoding {
             Some((_, codec)) => codec.label(),
-            None if node.attribute("nrrEncoding") == Some("ISO-8859-10") => "ISO-8859-10",
-            None => "",
+            None => node
+                .attribute("nrrEncoding")
+                .filter(|name| matches!(*name, "ISO-8859-10" | "TIS-620" | "GB2312"))
+                .unwrap_or_default(),
         }
         .into(),
         language: node.attribute("lang").and_then(language_id),
@@ -352,11 +354,12 @@ fn encode(file: &SessionFile, clone: Option<&ViewState>) -> Result<String, Strin
                 .iter()
                 .find(|(_, encoding)| reference.hint == encoding.label())
                 .map_or(-1, |(page, _)| *page);
-            // Preserve Nordic text in our own XML round trips without inventing a Windows code page.
-            let extra_encoding = if reference.hint == "ISO-8859-10" {
-                r#" nrrEncoding="ISO-8859-10""#
-            } else {
-                ""
+            // Windows-874 and CP936 are supersets, not exact aliases.
+            let extra_encoding = match reference.hint.as_str() {
+                name @ ("ISO-8859-10" | "TIS-620" | "GB2312") => {
+                    format!(r#" nrrEncoding="{name}""#)
+                }
+                _ => String::new(),
             };
             let yes = |value| if value { "yes" } else { "no" };
             let (start, end) = view.map_or((0, 0), |view| view.selection);
@@ -411,8 +414,11 @@ mod tests {
     #[test]
     fn all_legacy_session_code_pages_round_trip() {
         for &encoding in Encoding::ALL.iter().filter(|e| e.is_legacy()) {
-            let attrs = if encoding == Encoding::Iso8859_10 {
-                r#"encoding="-1" nrrEncoding="ISO-8859-10""#.to_string()
+            let attrs = if matches!(
+                encoding,
+                Encoding::Iso8859_10 | Encoding::Tis620 | Encoding::Gb2312
+            ) {
+                format!(r#"encoding="-1" nrrEncoding="{}""#, encoding.label())
             } else {
                 let code = CODE_PAGES
                     .iter()

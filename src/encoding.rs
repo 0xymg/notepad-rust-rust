@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::HashMap};
 
+mod gb2312;
 mod single_byte;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +22,7 @@ pub enum Encoding {
     Baltic,
     Vietnamese,
     Thai,
+    Tis620,
     Koi8R,
     Koi8U,
     Iso8859_1,
@@ -57,6 +59,7 @@ pub enum Encoding {
     EucJp,
     EucKr,
     Big5,
+    Gb2312,
     Gb18030,
 }
 
@@ -76,6 +79,7 @@ impl Encoding {
         Self::Baltic,
         Self::Vietnamese,
         Self::Thai,
+        Self::Tis620,
         Self::Koi8R,
         Self::Koi8U,
         Self::Iso8859_1,
@@ -112,6 +116,7 @@ impl Encoding {
         Self::EucJp,
         Self::EucKr,
         Self::Big5,
+        Self::Gb2312,
         Self::Gb18030,
     ];
 
@@ -131,6 +136,7 @@ impl Encoding {
             Self::Baltic => "Windows-1257",
             Self::Vietnamese => "Windows-1258",
             Self::Thai => "Windows-874",
+            Self::Tis620 => "TIS-620",
             Self::Koi8R => "KOI8-R",
             Self::Koi8U => "KOI8-U",
             Self::Iso8859_1 => "ISO-8859-1",
@@ -167,6 +173,7 @@ impl Encoding {
             Self::EucJp => "EUC-JP",
             Self::EucKr => "EUC-KR",
             Self::Big5 => "Big5",
+            Self::Gb2312 => "GB2312",
             Self::Gb18030 => "GB18030",
         }
     }
@@ -188,6 +195,8 @@ impl Encoding {
             return None;
         }
         let table = match encoding {
+            Self::Tis620 => &single_byte::TIS_620,
+            Self::Gb2312 => return Some(LegacyCodec::Gb2312),
             Self::Iso8859_1 => &single_byte::ISO_8859_1,
             Self::Iso8859_2 => &single_byte::ISO_8859_2,
             Self::Iso8859_3 => &single_byte::ISO_8859_3,
@@ -223,6 +232,7 @@ impl Encoding {
 }
 
 pub(crate) enum LegacyCodec {
+    Gb2312,
     Web(&'static encoding_rs::Encoding),
     SingleByte(&'static [u16; 128]),
 }
@@ -230,6 +240,7 @@ pub(crate) enum LegacyCodec {
 impl LegacyCodec {
     pub(crate) fn decode<'a>(&self, bytes: &'a [u8]) -> Option<Cow<'a, str>> {
         match self {
+            Self::Gb2312 => gb2312::decode(bytes),
             Self::Web(codec) => codec.decode_without_bom_handling_and_without_replacement(bytes),
             Self::SingleByte(table) => {
                 let mut text = String::with_capacity(bytes.len());
@@ -251,6 +262,7 @@ impl LegacyCodec {
 
     pub(crate) fn encode<'a>(&self, text: &'a str) -> Option<Cow<'a, [u8]>> {
         match self {
+            Self::Gb2312 => gb2312::encode(text),
             Self::Web(codec) => {
                 let (bytes, _, replaced) = codec.encode(text);
                 (!replaced).then_some(bytes)

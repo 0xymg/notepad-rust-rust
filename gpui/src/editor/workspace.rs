@@ -451,6 +451,8 @@ impl Pad {
                             .map(|m| m.previous())
                             .unwrap_or_else(|| (tab.marked_rows(cx), tab.wrap));
                         p.frame.dirty = true;
+                        let (text, classic) = endings::for_editor(text, paged);
+                        tab.classic_mac = classic;
                         tab.wrap = wrap;
                         tab.wrap &= !paged;
                         tab.selection_anchor = None;
