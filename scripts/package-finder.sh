@@ -7,7 +7,8 @@ id=$(plutil -extract CFBundleIdentifier raw "$info")
 name=$(plutil -extract CFBundleDisplayName raw "$info")
 build=$(plutil -extract CFBundleVersion raw "$info")
 version=$(plutil -extract CFBundleShortVersionString raw "$info")
-mkdir -p "$plugin/Contents/MacOS"
+mkdir -p "$plugin/Contents/MacOS" "$plugin/Contents/Resources"
+sips -z 32 32 assets/AppIcon.png --out "$plugin/Contents/Resources/MenuIcon.png" >/dev/null
 xcrun clang -Os -Wall -Werror -fobjc-arc -fblocks -fapplication-extension \
     -mmacosx-version-min=14.0 -framework AppKit -framework Foundation \
     -framework UniformTypeIdentifiers -framework FinderSync -Wl,-e,_NSExtensionMain \

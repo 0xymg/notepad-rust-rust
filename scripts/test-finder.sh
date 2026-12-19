@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app="dist/gpui/$(cat PRODUCT_NAME).app"
+icon="$app/Contents/PlugIns/NotepadRR.appex/Contents/Resources/MenuIcon.png"
+[[ -f "$icon" ]] || { echo "Run scripts/package-gpui.sh first." >&2; exit 1; }
+stage=$(mktemp -d "$PWD/target/menu-test-XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+contents="$stage/MenuTest.app/Contents"
+mkdir -p "$contents/MacOS" "$contents/Resources"
+cp "$icon" "$contents/Resources/"
+xcrun clang -Wall -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
+    -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
+    -framework FinderSync mac/Finder/MenuIconTests.m -o "$contents/MacOS/MenuTest"
+"$contents/MacOS/MenuTest"

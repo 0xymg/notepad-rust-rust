@@ -31,26 +31,82 @@ static BOOL isText(NSURL *url) {
             containsObject:url.lastPathComponent];
 }
 
-static NSAppearance *menuAppearance(void) {
-    // Finder Sync can run without an NSApplication or a drawing view.
-    // In that case AppKit can report Aqua even on a dark desktop.
-    if (NSApp.effectiveAppearance) return NSApp.effectiveAppearance;
-    NSString *style = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"];
-    if ([style isEqualToString:@"Dark"]) return [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    return NSAppearance.currentDrawingAppearance;
+typedef NS_ENUM(NSInteger, MenuIcon) {
+    NewFileIcon, TextIcon, RichTextIcon, BlankIcon, EditorIcon
+};
+
+static void drawPage(MenuIcon icon) {
+    NSColor *edge = [NSColor colorWithSRGBRed:0.38 green:0.43 blue:0.51 alpha:1];
+    NSBezierPath *page = [NSBezierPath bezierPath];
+    [page moveToPoint:NSMakePoint(3, 1)];
+    [page lineToPoint:NSMakePoint(3, 15)];
+    [page lineToPoint:NSMakePoint(9, 15)];
+    [page lineToPoint:NSMakePoint(13, 11)];
+    [page lineToPoint:NSMakePoint(13, 1)];
+    [page closePath];
+    [NSColor.whiteColor setFill];
+    [page fill];
+    [page moveToPoint:NSMakePoint(9, 15)];
+    [page lineToPoint:NSMakePoint(9, 11)];
+    [page lineToPoint:NSMakePoint(13, 11)];
+    [edge setStroke];
+    page.lineJoinStyle = NSLineJoinStyleRound;
+    page.lineWidth = 0.75;
+    [page stroke];
+
+    if (icon == NewFileIcon) {
+        NSBezierPath *badge = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(7, 0.5, 8.5, 8.5)];
+        [[NSColor colorWithSRGBRed:0.04 green:0.48 blue:0.29 alpha:1] setFill];
+        [badge fill];
+        [NSColor.whiteColor setStroke];
+        badge.lineWidth = 0.75;
+        [badge stroke];
+        [NSColor.whiteColor setFill];
+        NSRectFill(NSMakeRect(8.5, 4, 5.5, 1.5));
+        NSRectFill(NSMakeRect(10.5, 2, 1.5, 5.5));
+    } else if (icon == TextIcon || icon == RichTextIcon) {
+        [edge setFill];
+        NSRectFill(NSMakeRect(5, 4, 4, 1));
+        NSRectFill(NSMakeRect(5, 6, 6, 1));
+        if (icon == RichTextIcon) {
+            [[NSColor colorWithSRGBRed:0.12 green:0.4 blue:0.84 alpha:1] setFill];
+        }
+        NSRectFill(NSMakeRect(5, 8, 6, icon == RichTextIcon ? 2 : 1));
+    }
 }
 
-static NSMenuItem *item(NSString *label, SEL action, NSString *symbol) {
+// Finder receives the image across a process boundary. Send finished RGBA
+// pixels so neither symbol tint nor the extension's appearance is required.
+static NSImage *menuImage(MenuIcon icon) {
+    NSRect rect = NSMakeRect(0, 0, 16, 16);
+    NSBitmapImageRep *pixels = nil;
+    if (icon == EditorIcon) {
+        NSURL *url = [NSBundle.mainBundle URLForResource:@"MenuIcon" withExtension:@"png"];
+        if (url) pixels = [[NSBitmapImageRep alloc] initWithData:[NSData dataWithContentsOfURL:url]];
+    }
+    if (!pixels) {
+        pixels = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+            pixelsWide:32 pixelsHigh:32 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+            isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithBitmapImageRep:pixels];
+        if (!context) return nil;
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = context;
+        CGContextScaleCTM(context.CGContext, 2, 2);
+        CGContextClearRect(context.CGContext, rect);
+        drawPage(icon == EditorIcon ? TextIcon : icon);
+        [NSGraphicsContext restoreGraphicsState];
+    }
+    pixels.size = rect.size;
+    NSImage *image = [[NSImage alloc] initWithSize:rect.size];
+    [image addRepresentation:pixels];
+    image.template = NO;
+    return image;
+}
+
+static NSMenuItem *item(NSString *label, SEL action, MenuIcon icon) {
     NSMenuItem *entry = [[NSMenuItem alloc] initWithTitle:label action:action keyEquivalent:@""];
-    // Resolve the color before Finder serializes the icon. A template alone
-    // can arrive as black pixels without the information needed to tint it.
-    [menuAppearance() performAsCurrentDrawingAppearance:^{
-        NSImage *glyph = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
-        NSColor *ink = [NSColor.labelColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-        NSImageSymbolConfiguration *palette =
-            [NSImageSymbolConfiguration configurationWithPaletteColors:@[ink, ink, ink]];
-        entry.image = [glyph imageWithSymbolConfiguration:palette];
-    }];
+    entry.image = menuImage(icon);
     return entry;
 }
 
@@ -58,11 +114,11 @@ static NSMenuItem *item(NSString *label, SEL action, NSString *symbol) {
     FIFinderSyncController *controller = FIFinderSyncController.defaultController;
     NSMenu *menu = [NSMenu new];
     if (kind == FIMenuKindContextualMenuForContainer && controller.targetedURL.isFileURL) {
-        NSMenuItem *parent = item(@"New File", NULL, @"doc.badge.plus");
+        NSMenuItem *parent = item(@"New File", NULL, NewFileIcon);
         NSMenu *sub = [[NSMenu alloc] initWithTitle:@"New File"];
-        [sub addItem:item(@"Text File", @selector(newText:), @"doc.text")];
-        [sub addItem:item(@"Rich Text Document", @selector(newRich:), @"doc.richtext")];
-        [sub addItem:item(@"Blank Document", @selector(newBlank:), @"doc")];
+        [sub addItem:item(@"Text File", @selector(newText:), TextIcon)];
+        [sub addItem:item(@"Rich Text Document", @selector(newRich:), RichTextIcon)];
+        [sub addItem:item(@"Blank Document", @selector(newBlank:), BlankIcon)];
         parent.submenu = sub;
         [menu addItem:parent];
     } else if (kind == FIMenuKindContextualMenuForItems) {
@@ -71,7 +127,7 @@ static NSMenuItem *item(NSString *label, SEL action, NSString *symbol) {
         for (NSURL *url in urls) if (!isText(url)) return nil;
         NSString *name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @"NotepadRR";
         NSString *title = [NSString stringWithFormat:@"Open with %@", name];
-        [menu addItem:item(title, @selector(openText:), @"square.and.pencil")];
+        [menu addItem:item(title, @selector(openText:), EditorIcon)];
     } else {
         return nil;
     }
