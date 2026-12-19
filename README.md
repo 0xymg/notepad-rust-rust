@@ -28,10 +28,20 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Start a text file | Double-click empty space in the tab bar or press **⌘N**. Close the last tab to see recent files on the welcome screen. |
 | Find a string across unsaved tabs, a folder or a large file | **⌘F** opens Find. Use **⌥⌘F** for Replace or select the Find in Files tab. |
 | Compare two documents | **⌥⌘2** splits the view. **⌥⌘D** opens a unified or side-by-side diff. |
-| Change syntax highlighting | **⌥⌘L** searches 131 built-in modes by name, extension or filename. |
+| Change syntax highlighting | **⌥⌘L** searches 136 built-in modes by name, extension or filename. |
 | Clean up a list | **Lines** sorts text or numbers and removes duplicates or blank lines. |
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
+
+## Bring your workspace over in 0.9.21
+
+Open a Notepad++ session XML file with **File → Load Session…**. If the file contains Windows paths, update them to point to local files first. Use **File → Export Notepad++ Session…** to take your bookmarks, folds and view state back.
+
+- **Language** adds AutoIt, COBOL, Inno Setup, Intel HEX and VHDL. User-defined XML languages can carry their own keyword colors, delimiters and folding rules.
+- Press **Control-Space** inside a path to complete a file or folder. Press **⌥⌘I** inside a supported function call to see its parameters.
+- **Edit** opens Clipboard History and Character Panel. Right-click a tab to give it a color. In **View**, link scrolling, change the zoom of each pane, fold a level or enter Distraction Free Mode.
+- Open legacy files using the new **ISO-8859** and **DOS** menus. Turkish text can use ISO-8859-9, DOS-857 or Windows-1254.
+- For Turkish menus, choose **Settings → Preferences → General → Interface language → Türkçe**. Some dialogs and status messages are still in English.
 
 ## Search, edit and protect files in 0.9.20
 
@@ -72,7 +82,7 @@ To turn *Ada Lovelace* into *LOVELACE, Ada*, open Replace (⌥⌘F), choose **Re
 
 For edits you prefer to record, choose **Macro → Run a Macro Multiple Times…**. Enter a count or run to the end of the file. One Undo reverses the batch.
 
-**File → Open with Encoding** reads legacy text. Choose **Encoding → Convert to UTF-8** and use **Save a Copy As…** to keep a Unicode copy. The editor offers 22 output options including Windows-1254, Shift_JIS and GB18030. [Encoding details](docs/guide.md#character-encoding).
+**File → Open with Encoding** reads legacy text. Choose **Encoding → Convert to UTF-8** and use **Save a Copy As…** to keep a Unicode copy. The editor offers 49 output options including Windows-1254, Shift_JIS and GB18030. [Encoding details](docs/guide.md#character-encoding).
 
 ## Follow a log in 0.9.16
 

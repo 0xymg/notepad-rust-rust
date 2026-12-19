@@ -1,8 +1,15 @@
 //! User-defined languages share detection, highlighting and local completion.
 use super::*;
 use input::{Input, InputState};
+use rspad::recovery::preferences::UserLanguageGrammar;
 use std::collections::HashSet;
 use std::path::Path;
+
+#[cfg(feature = "syntax")]
+pub(super) mod grammar;
+mod xml;
+#[cfg(test)]
+use xml::parse as from_xml;
 
 pub(super) fn id(def: &UserLanguage) -> SharedString {
     format!("udl:{}", def.name).into()
@@ -105,61 +112,12 @@ pub(super) fn validate_all(mut defs: Vec<UserLanguage>) -> Result<Vec<UserLangua
     Ok(defs)
 }
 
-// Notepad++ UDL 2.x uses numbered markers in the Comments group.
-// Import literal tokens only. The user reviews the result before saving.
-fn from_xml(xml: &str) -> Result<UserLanguage, String> {
-    if xml.len() > 1024 * 1024 {
-        return Err("Choose a UDL file under 1 MiB.".into());
-    }
-    let doc = roxmltree::Document::parse(xml).map_err(|e| format!("Invalid XML · {e}"))?;
-    let mut languages = doc.descendants().filter(|n| n.has_tag_name("UserLang"));
-    let root = languages.next().ok_or("Missing UserLang element.")?;
-    if languages.next().is_some() {
-        return Err("Import one UserLang definition per file.".into());
-    }
-    let mut def = UserLanguage {
-        name: root.attribute("name").unwrap_or_default().into(),
-        extensions: root.attribute("ext").unwrap_or_default().into(),
-        ..Default::default()
-    };
-    let mut keys = vec![];
-    for node in root.descendants() {
-        if node.has_tag_name("Global") {
-            def.ignore_case = node
-                .attribute("caseIgnored")
-                .is_some_and(|s| s.eq_ignore_ascii_case("yes"));
-        }
-        if !node.has_tag_name("Keywords") {
-            continue;
-        }
-        let group = node.attribute("name").unwrap_or_default();
-        let text = node.text().unwrap_or_default();
-        if group.starts_with("Keywords") || group.starts_with("Words") {
-            keys.extend(text.split_whitespace());
-        }
-        if group == "Comments" {
-            for part in text.split_whitespace() {
-                if let Some(c) = part.strip_prefix("00") {
-                    def.line_comment = c.into()
-                }
-                if let Some(c) = part.strip_prefix("03") {
-                    def.block_start = c.into()
-                }
-                if let Some(c) = part.strip_prefix("04") {
-                    def.block_end = c.into()
-                }
-            }
-        }
-    }
-    def.keywords = keys.join(" ");
-    Ok(def)
-}
-
 pub(super) struct Designer {
     comments: bool,
     fields: [Entity<InputState>; 7],
     original: Option<String>,
     ignore_case: bool,
+    grammar: Option<UserLanguageGrammar>,
     confirm: bool,
     message: String,
 }
@@ -208,6 +166,7 @@ impl Designer {
             comments: false,
             original,
             ignore_case: d.ignore_case,
+            grammar: d.grammar,
             confirm: false,
             message: String::new(),
         }
@@ -234,7 +193,62 @@ impl Designer {
             block_end,
             function_word,
             ignore_case: self.ignore_case,
+            grammar: self.grammar.clone(),
         }
+    }
+
+    fn keyword_groups(&self, colors: chrome::Colors) -> Option<AnyElement> {
+        let grammar = self.grammar.as_ref()?;
+        let rows = grammar
+            .keywords
+            .iter()
+            .enumerate()
+            .filter(|(_, words)| !words.is_empty());
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(rows.map(|(i, words)| {
+                    let key = format!("KEYWORDS{}", i + 1);
+                    let style = grammar.styles.get(&key);
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(108.))
+                                .flex_shrink_0()
+                                .text_color(rgb(colors.muted))
+                                .child(if grammar.prefix[i] {
+                                    format!("Group {} · prefix", i + 1)
+                                } else {
+                                    format!("Group {}", i + 1)
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .px_1()
+                                .rounded_sm()
+                                .when_some(style.and_then(|s| s.foreground), |el, foreground| {
+                                    el.text_color(rgb(foreground))
+                                })
+                                .when_some(style.and_then(|s| s.background), |el, background| {
+                                    el.bg(rgb(background))
+                                })
+                                .when(
+                                    style.and_then(|s| s.font).is_some_and(|font| font & 1 != 0),
+                                    |el| el.font_weight(FontWeight::BOLD),
+                                )
+                                .child(words.join("  ")),
+                        )
+                }))
+                .into_any_element(),
+        )
     }
 }
 impl Pad {
@@ -281,11 +295,14 @@ impl Pad {
                     if !file.metadata().map_err(|e| e.to_string())?.is_file() {
                         return Err("Choose a regular file.".into());
                     }
-                    let mut xml = String::new();
+                    let mut bytes = Vec::new();
                     file.take(1024 * 1024 + 1)
-                        .read_to_string(&mut xml)
+                        .read_to_end(&mut bytes)
                         .map_err(|e| e.to_string())?;
-                    from_xml(&xml)
+                    if bytes.len() > 1024 * 1024 {
+                        return Err("Choose a UDL file under 1 MiB.".into());
+                    }
+                    xml::parse_bytes(&bytes)
                 })
                 .await;
             let _ = view.update_in(cx, |p, w, cx| {
@@ -294,9 +311,15 @@ impl Pad {
                 {
                     match result {
                         Ok(def) => {
+                            let original = p
+                                .definitions
+                                .iter()
+                                .find(|stored| stored.name.eq_ignore_ascii_case(def.name.trim()))
+                                .map(|stored| stored.name.clone());
                             *d = Designer::new(def, false, w, cx);
+                            d.original = original;
                             d.message =
-                                "Review imported tokens. XML styles and folding rules are omitted."
+                                "Review the imported language and save it to enable its rules."
                                     .into();
                         }
                         Err(e) => d.message = e,
@@ -424,7 +447,12 @@ impl Pad {
                         .text_right()
                         .child(LABELS[i]),
                 )
-                .child(Input::new(&form.fields[i]).aria_label(LABELS[i]).flex_1())
+                .child(
+                    Input::new(&form.fields[i])
+                        .aria_label(LABELS[i])
+                        .readonly(form.grammar.is_some() && (2..=5).contains(&i))
+                        .flex_1(),
+                )
         };
         let list = div().id("definitions").flex().flex_wrap().gap_1().children(
             self.definitions.iter().enumerate().map(|(i, d)| {
@@ -547,6 +575,7 @@ impl Pad {
             .when(!form.comments, |s| {
                 s.child(field(2))
                     .child(field(6))
+                    .children(form.keyword_groups(colors))
                     .child(div().text_color(rgb(muted)).child(hint))
             });
         let body = div()
@@ -634,6 +663,17 @@ mod tests {
             }])
             .is_err()
         );
+    }
+
+    #[test]
+    fn bom_marked_utf16_preserves_non_ascii_keywords() {
+        let xml = r#"<UserLang name="Exemple" ext="ex"><KeywordLists><Keywords name="Keywords1">début</Keywords></KeywordLists></UserLang>"#;
+        let mut bytes = vec![0xff, 0xfe];
+        bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
+        let def = super::xml::parse_bytes(&bytes).unwrap();
+        assert_eq!(def.grammar.unwrap().keywords[0], ["début"]);
+        bytes.push(0);
+        assert!(super::xml::parse_bytes(&bytes).is_err());
     }
     #[cfg(feature = "syntax")]
     #[test]

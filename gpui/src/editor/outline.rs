@@ -149,6 +149,19 @@ fn from_tree(name: &str, text: &str) -> Option<Vec<Symbol>> {
 
 fn scan(id: &str, text: &str, custom: Option<&UserLanguage>) -> Vec<Symbol> {
     #[cfg(feature = "syntax")]
+    if let Some(parsed) = lexical::structure::analyze(id, text, MAX_SYMBOLS) {
+        return parsed
+            .symbols
+            .into_iter()
+            .map(|symbol| Symbol {
+                name: symbol.name,
+                kind: symbol.kind,
+                offset: symbol.offset,
+                line: symbol.line,
+            })
+            .collect();
+    }
+    #[cfg(feature = "syntax")]
     if let Some(items) = from_tree(id, text)
         && (!items.is_empty()
             || matches!(
@@ -236,6 +249,7 @@ fn scan(id: &str, text: &str, custom: Option<&UserLanguage>) -> Vec<Symbol> {
 
 impl Pad {
     pub(super) fn toggle_outline(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.reveal_panels();
         self.close_tools(w, cx);
         self.frame.dirty = true;
         if self.outline.take().is_none() {
@@ -483,6 +497,58 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{UserLanguage, scan};
+
+    #[cfg(feature = "syntax")]
+    #[test]
+    fn line_oriented_symbols_link_to_their_declarations() {
+        type Expected = (&'static str, usize, &'static str);
+        type Case = (&'static str, &'static str, &'static [Expected]);
+        let cases: &[Case] = &[
+            (
+                "autoit",
+                "#CS\r\nFunc Hidden()\r\n#CE\r\n#Region UI\r\nFunc Window()\r\nEndFunc\r\n#EndRegion",
+                &[("UI", 4, "UI"), ("Window", 5, "Window")],
+            ),
+            (
+                "cobol",
+                "000100 IDENTIFICATION DIVISION.\n000200 PROGRAM-ID. DEMO.\n000300*FAKE SECTION.\n000400 PROCEDURE DIVISION.\n000500 GO-AHEAD.\n000600     GOBACK.",
+                &[
+                    ("IDENTIFICATION DIVISION", 1, "IDENTIFICATION DIVISION"),
+                    ("DEMO", 2, "DEMO"),
+                    ("PROCEDURE DIVISION", 4, "PROCEDURE DIVISION"),
+                    ("GO-AHEAD", 5, "GO-AHEAD"),
+                ],
+            ),
+            (
+                "inno",
+                "[Setup]\nAppName=Demo\n[Code]\n{\nprocedure Hidden;\n}\nprocedure Start;\nbegin\nend;",
+                &[
+                    ("Setup", 1, "Setup"),
+                    ("Code", 3, "Code"),
+                    ("Start", 7, "Start"),
+                ],
+            ),
+            (
+                "ihex",
+                ":020000040001F9\n:0100100001EE\n:020000021234B6\n:00000001FF",
+                &[("0x00010000", 1, "0001"), ("0x00012340", 3, "1234")],
+            ),
+            (
+                "vhdl",
+                "-- entity Hidden is\nentity Demo is\nend Demo;\narchitecture RTL of Demo is\nbegin\n  tick: process(clock)\n  begin\n  end process;\nend RTL;",
+                &[("Demo", 2, "Demo"), ("RTL", 4, "RTL"), ("tick", 6, "tick")],
+            ),
+        ];
+        for &(id, text, expected) in cases {
+            let items = scan(id, text, None);
+            assert_eq!(items.len(), expected.len(), "{id}");
+            for (item, &(name, row, source)) in items.iter().zip(expected) {
+                assert_eq!((item.name.as_str(), item.line), (name, row), "{id}");
+                assert!(text[item.offset..].starts_with(source), "{id}");
+            }
+        }
+    }
+
     #[test]
     fn headings_and_user_defined_symbols() {
         let text = "# İçerik\r\n\n## Başlık\n";

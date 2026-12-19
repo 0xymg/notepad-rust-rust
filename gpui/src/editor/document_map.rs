@@ -62,6 +62,7 @@ fn pixels(y: Pixels) -> f64 {
 
 impl Pad {
     pub(super) fn toggle_map(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.reveal_panels();
         self.close_tools(w, cx);
         self.frame.dirty = true;
         if self.map.take().is_none() {

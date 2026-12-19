@@ -4,8 +4,20 @@ use std::path::Path;
 
 // Check a language-specific token, not just punctuation shared across modes.
 const CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "autoit",
+        "Window.AU3",
+        "Func GetName()\n    Return @UserName\nEndFunc",
+        "@UserName",
+    ),
     ("batch", "build.cmd", "@echo off", "echo"),
     ("clojure", "app.clj", "(defn answer [] 42)", "defn"),
+    (
+        "cobol",
+        "main.COB",
+        "000100     DISPLAY 'Hello'.",
+        "DISPLAY",
+    ),
     (
         "csv",
         "names.csv",
@@ -21,6 +33,8 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     ("haskell", "Main.hs", "module Main where", "module"),
     ("hcl", "main.tf", "resource \"demo\" \"one\" {}", "resource"),
     ("ini", "app.ini", "[editor]\nsize=13", "[editor]"),
+    ("inno", "setup.ISS", "[Setup]\nAppName=Demo", "AppName="),
+    ("ihex", "firmware.HEX", ":020000040001F9", "04"),
     ("json5", "demo.json5", "{ city: 'İzmir', }", "city:"),
     ("latex", "note.tex", r"\section{Hello}", r"\section"),
     ("nginx", "nginx.conf", "listen 443 ssl;", "listen"),
@@ -33,8 +47,74 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     ("r", "main.R", "function(x) x+1", "function"),
     ("tsv", "table.tsv", "city\tİzmir", "İzmir"),
     ("vb", "app.vb", "Dim city As String", "Dim"),
+    (
+        "vhdl",
+        "counter.VHDL",
+        "signal clock : std_logic := '0';",
+        "std_logic",
+    ),
     ("xml", "app.xml", "<city lang='tr'>İzmir</city>", "<city"),
 ];
+
+#[test]
+fn added_modes_fold_at_their_structural_boundaries() {
+    type Case = (&'static str, &'static str, &'static [(usize, usize)]);
+    let cases: &[Case] = &[
+        (
+            "autoit",
+            "#Region UI\r\nFunc Window()\r\nIf $visible Then\r\nShow()\r\nEndIf\r\nEndFunc\r\n#EndRegion",
+            &[(0, 6), (1, 5), (2, 4)],
+        ),
+        (
+            "cobol",
+            "000100 IDENTIFICATION DIVISION.\n000200 PROGRAM-ID. SHOW-NAME.\n000300 PROCEDURE DIVISION.\n000400 START-UP SECTION.\n000500 GO-AHEAD.\n000600     DISPLAY 'Ada'.\n000700     GOBACK.",
+            &[(0, 1), (2, 6), (3, 6), (4, 6)],
+        ),
+        (
+            "inno",
+            "[Setup]\nAppName=Demo\n[Code]\nprocedure Start;\nbegin\n  Log('Demo');\nend;",
+            &[(0, 1), (2, 6), (4, 6)],
+        ),
+        (
+            "ihex",
+            ":020000040001F9\n:0100100001EE\n:0100110002EC\n:00000001FF",
+            &[(0, 2)],
+        ),
+        (
+            "vhdl",
+            "entity Counter is\nport (clock : in bit);\nend entity Counter;\narchitecture RTL of Counter is\nbegin\n  tick: process(clock)\n  begin\n    if clock = '1' then\n      null;\n    end if;\n  end process tick;\nend RTL;",
+            &[(0, 2), (3, 11), (5, 10), (7, 9)],
+        ),
+    ];
+    for (id, source, expected) in cases {
+        let text = Rope::from(*source);
+        let mut lexer = Lexer::new(id, rules::get(id).unwrap());
+        lexer.reset(&text, 0);
+        let folds = lexer.fold_ranges(&text);
+        assert_eq!(
+            folds
+                .iter()
+                .map(|f| (f.start_line, f.end_line))
+                .collect::<Vec<_>>(),
+            *expected,
+            "{id}",
+        );
+    }
+}
+
+#[test]
+fn autoit_comment_aliases_are_case_insensitive_across_visible_ranges() {
+    let code = "#Comments-Start\r\nFunc Hidden()\r\n#CE\r\nFUNC Shown()";
+    let mut lexer = Lexer::new("autoit", rules::get("autoit").unwrap());
+    lexer.reset(&Rope::from(code), 0);
+    for (token, expected) in [("Func", "comment"), ("FUNC", "keyword")] {
+        let start = code.find(token).unwrap();
+        let range = start..start + token.len();
+        let mut hits = vec![];
+        lexer.visit(&range, |r, class| hits.push((r, class)));
+        assert_eq!(hits, [(range, expected)]);
+    }
+}
 
 #[test]
 fn language_specific_tokens_on_both_themes() {

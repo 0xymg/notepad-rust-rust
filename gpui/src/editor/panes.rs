@@ -310,19 +310,41 @@ impl Pad {
         self.select(self.active, w, cx);
     }
 
+    pub(super) fn active_side(&self) -> usize {
+        self.panes
+            .cloned
+            .as_ref()
+            .map(|view| view.active_side)
+            .unwrap_or_else(|| {
+                usize::from(
+                    self.pane_indices()
+                        .is_some_and(|pair| pair[1] == self.active),
+                )
+            })
+    }
+
     pub(super) fn focus_other(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.reset_scroll_link();
         if let Some(view) = &mut self.panes.cloned {
             let editor = &self.tabs[self.active].editor;
-            let position = |state: &EditorState| (state.selections(), state.scroll_y_f64());
-            let (a, ay) = position(editor.read(cx));
-            let (b, by) = position(view.mirror.read(cx));
+            let position = |state: &EditorState| {
+                (
+                    state.selections(),
+                    state.scroll_y_f64(),
+                    state.scroll_offset(),
+                )
+            };
+            let (a, ay, axy) = position(editor.read(cx));
+            let (b, by, bxy) = position(view.mirror.read(cx));
             view.active_side = 1 - view.active_side;
             view.mirror.update(cx, |state, cx| {
                 state.set_selections(a, cx);
+                state.set_scroll_offset(axy, cx);
                 state.set_scroll_y_f64(ay, cx);
             });
             editor.update(cx, |state, cx| {
                 state.set_selections(b, cx);
+                state.set_scroll_offset(bxy, cx);
                 state.set_scroll_y_f64(by, cx);
             });
             editor.focus_handle(cx).focus(w, cx);
@@ -431,7 +453,9 @@ impl Pad {
                     "Other document"
                 })
                 .font_family(self.settings.prefs.font.name())
-                .text_size(px(self.settings.prefs.size.into()))
+                .text_size(px(self.views.sizes[side]
+                    .unwrap_or(self.settings.prefs.size)
+                    .into()))
                 .flex_1()
         };
         let Some(pair) = self.pane_indices() else {
@@ -439,6 +463,7 @@ impl Pad {
         };
         if let Some(state) = &self.panes.review {
             let split = state.read(cx).mode() == DiffMode::Split;
+            let tr = i18n::labels(self.settings.prefs.turkish);
             let button = |id: &'static str| {
                 div()
                     .id(id)
@@ -447,7 +472,7 @@ impl Pad {
                     .rounded_md()
                     .cursor_pointer()
                     .hover(move |style| style.bg(rgb(line)))
-                    .child(id)
+                    .child(tr(id))
             };
             let name = |i: usize| self.tabs[i].title.as_str();
             return div()

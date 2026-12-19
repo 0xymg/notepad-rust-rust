@@ -178,15 +178,23 @@ impl Tab {
             self.manual_language.as_deref(),
             paged,
         );
-        if force || state.language_name() != id {
-            self.editor.update(cx, |s, cx| {
+        let changed = force || state.language_name() != id;
+        self.editor.update(cx, |s, cx| {
+            completion::configure(
+                s,
+                &id,
+                defs,
+                prefs,
+                paged,
+                self.file.as_ref().map(Source::path),
+            );
+            if changed {
                 s.dismiss_lsp_overlays(cx);
                 #[cfg(feature = "syntax")]
                 s.set_highlighter_factory(lexical::for_language(defs, &id), cx);
-                completion::configure(s, &id, defs, prefs, paged);
                 s.set_highlighter(id, cx)
-            });
-        }
+            }
+        });
     }
 }
 

@@ -1,12 +1,15 @@
 //! Local completion. Never flatten a large document on the UI thread.
 use super::*;
-use input::{CompletionProvider, Rope, RopeExt};
+use input::{CompletionProvider, HoverProvider, Rope, RopeExt};
 use lsp_types::{
     CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
     CompletionTriggerKind, TextEdit,
 };
 use rspad::recovery::preferences::Preferences;
-use std::{collections::BTreeMap, rc::Rc};
+use std::{collections::BTreeMap, path::Path, rc::Rc};
+
+mod paths;
+mod signatures;
 
 #[derive(Clone)]
 struct Local {
@@ -14,6 +17,7 @@ struct Local {
     minimum: usize,
     automatic: bool,
     include_words: bool,
+    directory: Option<PathBuf>,
 }
 
 fn keywords(id: &str) -> &'static str {
@@ -83,6 +87,7 @@ impl Local {
             include_words: prefs.completion_words,
             minimum: prefs.completion_min.into(),
             automatic: prefs.auto_complete,
+            directory: None,
         }
     }
     fn items(&self, text: &Rope, offset: usize, manual: bool) -> Vec<CompletionItem> {
@@ -188,15 +193,18 @@ impl CompletionProvider for Local {
         let provider = self.clone();
         let text = text.clone();
         cx.background_spawn(async move {
-            Ok(CompletionResponse::Array(
-                provider.items(&text, offset, manual),
-            ))
+            let paths = paths::items(&text, offset, provider.directory.as_deref(), manual);
+            Ok(CompletionResponse::Array(if paths.is_empty() {
+                provider.items(&text, offset, manual)
+            } else {
+                paths
+            }))
         })
     }
     fn is_completion_trigger(&self, _: usize, added: &str, _: &mut App) -> bool {
         self.automatic
             && added.chars().count() == 1
-            && added.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+            && added.starts_with(|c: char| c.is_alphanumeric() || "_./~-".contains(c))
     }
 }
 
@@ -206,19 +214,24 @@ pub(super) fn configure(
     defs: &[UserLanguage],
     prefs: Preferences,
     paged: bool,
+    source: Option<&Path>,
 ) {
-    editor.lsp_mut().completion_provider =
-        (!paged).then(|| Rc::new(Local::new(id, defs, prefs)) as Rc<dyn CompletionProvider>);
+    let lsp = editor.lsp_mut();
+    lsp.completion_provider = (!paged).then(|| {
+        let mut provider = Local::new(id, defs, prefs);
+        provider.directory = source.and_then(Path::parent).map(Path::to_owned);
+        Rc::new(provider) as Rc<dyn CompletionProvider>
+    });
+    lsp.hover_provider = (!paged && signatures::supported(id))
+        .then(|| Rc::new(signatures::Provider(id.to_owned())) as Rc<dyn HoverProvider>);
 }
 
 impl Pad {
     pub(super) fn complete(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.panes.comparing()
-            || self.tabs[self.active]
-                .file
-                .as_ref()
-                .and_then(Source::page)
-                .is_some()
+            || self.tabs.get(self.active).is_none_or(|tab| {
+                tab.read_only || tab.file.as_ref().and_then(Source::page).is_some()
+            })
         {
             return;
         }
@@ -226,6 +239,36 @@ impl Pad {
         self.tabs[self.active]
             .editor
             .update(cx, |state, cx| state.show_completions(w, cx));
+    }
+
+    pub(super) fn signature_hint(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.panes.comparing()
+            && let Some(tab) = self.tabs.get(self.active)
+        {
+            tab.editor.update(cx, |state, cx| state.show_hover(w, cx));
+        }
+    }
+
+    pub(super) fn refresh_signature(
+        &mut self,
+        editor: &Entity<EditorState>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.prefs.auto_complete
+            && !self.panes.comparing()
+            && self
+                .tabs
+                .get(self.active)
+                .is_some_and(|tab| tab.editor == *editor && !tab.read_only)
+            && editor.focus_handle(cx).is_focused(w)
+        {
+            editor.update(cx, |state, cx| {
+                if state.selected_range().is_empty() && !state.completion_menu_state().open {
+                    state.show_hover(w, cx);
+                }
+            });
+        }
     }
 }
 

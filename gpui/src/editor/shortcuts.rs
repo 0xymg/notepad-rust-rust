@@ -169,6 +169,7 @@ impl Pad {
         };
         let bindings = cx.key_bindings();
         let keys = bindings.borrow();
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let macro_tab = self.shortcuts.macros;
         let tabs = div()
             .flex()
@@ -190,7 +191,7 @@ impl Pad {
                             s.bg(rgb(colors.soft)).font_weight(FontWeight::MEDIUM)
                         })
                         .hover(move |s| s.bg(rgb(colors.soft)))
-                        .child(name)
+                        .child(tr(name))
                         .on_click(cx.listener(move |p, _, _, cx| {
                             p.shortcuts.cancel();
                             p.shortcuts.macros = macros;
@@ -219,8 +220,8 @@ impl Pad {
                     .px_2()
                     .py_1()
                     .bg(rgb(colors.soft))
-                    .child("Name")
-                    .child("Shortcut"),
+                    .child(tr("Name"))
+                    .child(tr("Shortcut")),
             )
             .child(
                 div()
@@ -232,6 +233,7 @@ impl Pad {
                             .flex()
                             .flex_col()
                             .children(entries.map(|(label, action)| {
+                                let label = i18n::display(label, self.settings.prefs.turkish);
                                 let command = action.name();
                                 let custom = self.shortcuts.extra.contains_key(command);
                                 let shortcut = keys

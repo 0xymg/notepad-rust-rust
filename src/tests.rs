@@ -153,3 +153,74 @@ fn legacy_scripts_preserve_text_and_reject_lossy_saves() {
     assert!(encode("¥", "Shift_JIS").is_err());
     assert!(encode("ÿþabc", "Windows-1252").is_err());
 }
+
+#[test]
+fn turkish_iso_and_dos_are_distinct_exact_code_pages() {
+    let letters = "ĞİŞğış";
+    for (name, bytes) in [
+        ("ISO-8859-9", [0xd0, 0xdd, 0xde, 0xf0, 0xfd, 0xfe]),
+        ("DOS-857", [0xa6, 0x98, 0x9e, 0xa7, 0x8d, 0x9f]),
+    ] {
+        assert_eq!(decode(&bytes, name).unwrap(), (letters.into(), name.into()));
+        assert_eq!(encode(letters, name).unwrap(), bytes);
+        assert!(encode("🌍", name).is_err());
+    }
+    assert_eq!(decode(&[0x80], "ISO-8859-9").unwrap().0, "\u{80}");
+    assert_eq!(decode(&[0x80], "Windows-1254").unwrap().0, "€");
+    assert!(encode("€", "ISO-8859-9").is_err());
+    assert_eq!(encode("€", "DOS-858").unwrap(), [0xd5]);
+    assert_eq!(encode("╔═╗", "DOS-437").unwrap(), [0xc9, 0xcd, 0xbb]);
+    assert_eq!(encode("Łą", "ISO-8859-2").unwrap(), [0xa3, 0xb1]);
+    for byte in [0xd5, 0xe7, 0xf2] {
+        assert!(decode(&[byte], "DOS-857").is_err());
+    }
+    assert!(encode("ï»¿", "ISO-8859-9").is_err());
+}
+
+#[test]
+fn iso_and_dos_choices_round_trip_all_assigned_non_nul_bytes() {
+    use crate::encoding::Encoding;
+    for codec in Encoding::ALL {
+        let name = codec.label();
+        if !name.starts_with("ISO-8859-") && !name.starts_with("DOS-") {
+            continue;
+        }
+        let expected_holes = match name {
+            "ISO-8859-3" => 7,
+            "ISO-8859-6" => 45,
+            "ISO-8859-7" | "DOS-857" => 3,
+            "ISO-8859-8" => 36,
+            "DOS-869" => 9,
+            _ => 0,
+        };
+        let assigned = (1..=u8::MAX)
+            .filter(|&byte| decode(&[byte], name).is_ok())
+            .collect::<Vec<_>>();
+        assert_eq!(assigned.len(), 255 - expected_holes, "{name}");
+        let (text, reported) = decode(&assigned, name).unwrap();
+        assert_eq!(reported, name);
+        assert_eq!(encode(&text, name).unwrap(), assigned, "{name}");
+        assert!(decode(&[0], name).is_err(), "{name}");
+        assert!(encode("\u{fffd}", name).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn lossy_conversion_leaves_turkish_source_untouched() {
+    use crate::document::Source;
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("text.txt");
+    let original = [0x98, 0x61, 0x0d, 0x0a, 0xa7];
+    fs::write(&path, original).unwrap();
+    let (mut source, text) = Source::open_with_hint(&path, "DOS-857").unwrap();
+    assert_eq!(text, "İa\r\nğ");
+    source.save(&text).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let stamp = source.stamp().to_owned();
+    assert!(source.save_as_encoding("İa\r\nğ😀", "ISO-8859-9").is_err());
+    assert_eq!(source.stamp(), stamp);
+    assert_eq!(source.encoding(), "DOS-857");
+    assert_eq!(fs::read(&path).unwrap(), original);
+    source.save_as_encoding(&text, "ISO-8859-9").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), [0xdd, 0x61, 0x0d, 0x0a, 0xf0]);
+}

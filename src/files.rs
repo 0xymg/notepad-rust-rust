@@ -68,7 +68,7 @@ fn decode_body(bytes: &[u8], name: &str) -> Result<String> {
     } else {
         let codec = Encoding::legacy_codec(name).ok_or("Unsupported encoding")?;
         codec
-            .decode_without_bom_handling_and_without_replacement(bytes)
+            .decode(bytes)
             .ok_or("Malformed legacy text")?
             .into_owned()
     };
@@ -97,15 +97,12 @@ pub fn encode(s: &str, name: &str) -> Result<Vec<u8>> {
             .collect(),
         _ => {
             let codec = Encoding::legacy_codec(name).ok_or("Unsupported encoding")?;
-            let (out, _, bad) = codec.encode(s);
-            if bad
-                || encoding_rs::Encoding::for_bom(&out).is_some()
-                || codec
-                    .decode_without_bom_handling_and_without_replacement(&out)
-                    .as_deref()
-                    != Some(s)
+            let unrepresentable = "Cannot represent text in this encoding. Convert to UTF-8.";
+            let out = codec.encode(s).ok_or(unrepresentable)?;
+            if encoding_rs::Encoding::for_bom(&out).is_some()
+                || codec.decode(&out).as_deref() != Some(s)
             {
-                return Err("Cannot represent text in this encoding. Convert to UTF-8.".into());
+                return Err(unrepresentable.into());
             }
             out.into_owned()
         }

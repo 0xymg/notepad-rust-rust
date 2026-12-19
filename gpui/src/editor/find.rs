@@ -758,6 +758,7 @@ impl Pad {
                 {
                     return;
                 }
+                let reveal = matches!(&outcome, Ok(Output::Results(..)));
                 let outcome = match outcome {
                     Ok(Output::Disk(plan)) => return pad.review_disk(plan, before, stop, w, cx),
                     Ok(Output::Tabs(edits, skipped)) => {
@@ -903,6 +904,9 @@ impl Pad {
                         }
                     }
                 };
+                if reveal {
+                    pad.reveal_panels();
+                }
                 if let (Some(step), Some((editor, edited))) = (record, captured) {
                     pad.capture_command(
                         &editor,

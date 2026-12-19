@@ -32,11 +32,12 @@ impl Pad {
         let Colors {
             line, soft, muted, ..
         } = colors;
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let action = |name: &'static str, icon: IconName, shortcut: &'static str| {
             div()
                 .id(name)
                 .role(Role::Button)
-                .aria_label(name)
+                .aria_label(tr(name))
                 .cursor_pointer()
                 .flex()
                 .items_center()
@@ -54,7 +55,7 @@ impl Pad {
                         .flex_1()
                         .truncate()
                         .font_weight(FontWeight::MEDIUM)
-                        .child(name),
+                        .child(tr(name)),
                 )
                 .child(div().text_color(rgb(muted)).child(shortcut))
         };
@@ -120,7 +121,7 @@ impl Pad {
                             .child(
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Recent Files"),
+                                    .child(tr("Recent Files")),
                             )
                             .child(
                                 div()
@@ -134,7 +135,7 @@ impl Pad {
                                     .px_2()
                                     .py_1()
                                     .hover(move |s| s.bg(rgb(soft)))
-                                    .child("Show All  ⇧⌘O")
+                                    .child(tr("Show All  ⇧⌘O"))
                                     .on_click(cx.listener(|p, _, w, cx| p.recent_panel(w, cx))),
                             ),
                     )

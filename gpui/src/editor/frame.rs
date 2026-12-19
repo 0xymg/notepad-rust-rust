@@ -35,9 +35,13 @@ impl Pad {
             folders: self.folders.visible,
             map: self.map.is_some(),
             documents: self.documents.visible,
+            clipboard: self.panels.clipboard_visible(),
+            characters: self.panels.characters_visible(),
+            views: self.views.options,
         };
+        let turkish = self.settings.prefs.turkish;
         let menus = || {
-            if self.tabs.is_empty() {
+            let menus = if self.tabs.is_empty() {
                 vec![
                     file_menu(false, false),
                     Menu::new("View")
@@ -46,14 +50,15 @@ impl Pad {
                 ]
             } else {
                 document_menus(selected, &self.tabs, self.active, &self.definitions, checks)
-            }
+            };
+            i18n::menus(menus, turkish)
         };
         GlobalState::global_mut(cx).set_app_menus(menus().into_iter().map(Menu::owned).collect());
         self.frame.menus.update(cx, |bar, cx| bar.reload(cx));
         let menus = menus();
         w.on_next_frame(move |w, cx| {
             if w.is_window_active() {
-                native_menus(menus, cx)
+                native_menus(menus, turkish, cx)
             }
         });
     }
@@ -68,11 +73,12 @@ impl Pad {
         let fullscreen = w.is_fullscreen();
         let current = self.tabs.get(self.active);
         let dirty = current.is_some_and(Tab::dirty);
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let light = |label: &'static str, color: u32, glyph: &'static str, enabled: bool| {
             div()
                 .id(label)
                 .role(Role::Button)
-                .aria_label(label)
+                .aria_label(tr(label))
                 .size(px(20.))
                 .flex()
                 .justify_center()
@@ -81,7 +87,7 @@ impl Pad {
                     w.prevent_default();
                     cx.stop_propagation();
                 })
-                .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+                .tooltip(move |w, cx| Tooltip::new(tr(label)).build(w, cx))
                 .child(
                     div()
                         .relative()
@@ -195,7 +201,22 @@ impl Pad {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(self.frame.menus.clone()),
+                    .when(!self.views.options.focus, |s| {
+                        s.child(self.frame.menus.clone())
+                    })
+                    .when(self.views.options.focus, |s| {
+                        s.flex().items_center().justify_center().child(
+                            div()
+                                .id("exit-focus")
+                                .cursor_pointer()
+                                .text_color(rgb(muted))
+                                .px_3()
+                                .child(i18n::labels(self.settings.prefs.turkish)(
+                                    "Exit Distraction Free Mode  ·  Esc",
+                                ))
+                                .on_click(cx.listener(|p, _, _, cx| p.toggle_focus_mode(cx))),
+                        )
+                    }),
             )
             .child(
                 div()

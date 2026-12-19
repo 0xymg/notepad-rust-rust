@@ -162,6 +162,7 @@ impl Pad {
         }
     }
     pub(super) fn show_folders(&mut self, cx: &mut Context<Self>) {
+        self.reveal_panels();
         self.frame.dirty = true;
         self.projects.hide();
         self.documents.visible = false;
@@ -170,6 +171,7 @@ impl Pad {
     }
 
     pub(super) fn toggle_folders(&mut self, cx: &mut Context<Self>) {
+        self.reveal_panels();
         if self.folders.visible {
             self.folders.hide();
             self.frame.dirty = true;

@@ -1,6 +1,6 @@
 # Notepad++ compatibility checklist
 
-Reference snapshot for NotepadRR 0.9.20, build 40, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.21, build 41, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Keep working on macOS
 
@@ -11,6 +11,18 @@ Use these as regression checks whenever an upstream feature changes the editor.
 - [ ] Compare unsaved files in both unified and side-by-side modes. Verify Clone View, split layout, tab pins and draft recovery after reopening.
 - [ ] Pipe text to `nrr -`, open a folder, follow a rotating log and reopen a saved `.nrrsession`.
 - [ ] Confirm fast page navigation, bounded memory and cancellation on a large UTF-8 log. Preserve disk version checks, preview before bulk writes and protection for open files.
+
+## Medium-priority workflows in 0.9.21
+
+| Workflow and reference | Implemented behavior and remaining checks |
+| --- | --- |
+| [Languages](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L998-L1100) | AutoIt, COBOL, VHDL, Inno Setup and Intel HEX now have detection, coloring, line-based folding and outline tests. Check additional dialects and large documents on a Mac. |
+| [User languages](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/UserDefineDialog.cpp) | Imported XML supports styled groups, nesting, operators, same-line phrases and fold markers. Remaining work includes advanced rule authoring, numeric affix rules, custom fonts, multiline phrases and opener-specific delimiter pairs. |
+| [Completion](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/AutoCompletion.cpp) | Local path completion and argument highlighting cover nearby declarations and selected built-ins. Complex declarations and cross-file resolution remain limited. |
+| [Encodings](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/NppCommands.cpp#L3103-L3145) | Added 27 choices with strict single-byte round trips. ISO-8859-9 and DOS-857 are distinct from Windows-1254. Additional character sets can be tested independently. |
+| [Sessions](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Parameters.cpp#L3514-L3655) | Import and export session XML with bookmarks, folds, selections, pane state and colors. Windows paths need remapping. Verify interoperability with a live Notepad++ installation, especially wrapped and folded documents. |
+| [Views and panels](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/NppCommands.cpp) | Added clipboard history, character panel, tab colors, linked scroll and zoom, folding levels and distraction-free mode. Check minimum widths, both themes, focus and live scrolling on macOS. |
+| [Localization](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/installer/nativeLang) | English and Turkish are selectable in General preferences. Check truncation and keyboard navigation on a Mac. Translate remaining secondary dialogs, prompts and status messages. |
 
 ## High-priority workflows in 0.9.20
 
@@ -36,13 +48,6 @@ Check each item with sample files, expected output and undo or cancellation wher
 
 | Priority | Workflow and reference | Remaining checks or implementation |
 | --- | --- | --- |
-| Medium | [Languages](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L998-L1100) | Check missing dedicated modes including AutoIt, COBOL, VHDL, Inno Setup and Intel HEX. Test detection, styling, folding and outlines separately for each mode. |
-| Medium | [User languages](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/UserDefineDialog.cpp) | Extend XML import to group-specific styles, operators, nesting, multiword tokens and folding. Support token-level themes and per-language settings. |
-| Medium | [Completion](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/AutoCompletion.cpp) | Complete file paths, show function signatures and highlight the current argument. Keep word completion. |
-| Medium | [Encodings](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/NppCommands.cpp#L3103-L3145) | Expand ISO and DOS choices, including Turkish ISO-8859-9 and DOS-857. Round-trip bytes and refuse lossy saves. |
-| Medium | [Sessions](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Parameters.cpp#L3514-L3655) | Import and export Notepad++ session XML including folds and view state. Keep native sessions and project XML working independently. |
-| Medium | [Views and panels](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/NppCommands.cpp) | Check clipboard history, character panel, tab colors, synchronized scrolling and zoom, folding levels and distraction-free view. Compare panels at default and minimum widths in both themes. |
-| Medium | [Localization](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/installer/nativeLang) | Extract UI strings, add Turkish and validate menu layout, keyboard focus and truncation with translated labels. |
 | Platform | [Tools and Run](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L1281-L1323) | Add checksum tools and user-defined external commands. |
 
 ## Release verification

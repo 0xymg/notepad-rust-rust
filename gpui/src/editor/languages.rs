@@ -47,6 +47,7 @@ modes! {
     Syntect "asp" => "ASP" ["asp", "asa"],
     Syntect "asm" => "Assembly (x86)" ["asm", "nasm", "yasm"],
     Tree "astro" => "Astro" ["astro"],
+    Lexical "autoit" => "AutoIt" ["au3"],
     Syntect "awk" => "AWK" ["awk"],
     Tree "bash" => "Bash" ["sh", "bash", "bats", "zsh", "ash"],
     Lexical "batch" => "Batch" ["bat", "cmd"],
@@ -58,6 +59,7 @@ modes! {
     Syntect "cfml" => "CFML" ["cfml", "cfm", "cfc"],
     Lexical "clojure" => "Clojure" ["clj", "cljs", "cljc", "edn"],
     Tree "cmake" => "CMake" ["cmake"],
+    Lexical "cobol" => "COBOL" ["cbl", "cob", "cpy", "cobol"],
     Syntect "coffeescript" => "CoffeeScript" ["coffee", "cson"],
     Syntect "crontab" => "Crontab" ["crontab", "cron"],
     Syntect "crystal" => "Crystal" ["cr"],
@@ -92,6 +94,8 @@ modes! {
     Tree "html" => "HTML" ["htm", "html"],
     Syntect "http" => "HTTP" ["http", "restclient"],
     Lexical "ini" => "INI" ["ini", "cfg", "conf", "inf", "desktop"],
+    Lexical "inno" => "Inno Setup" ["iss", "isl"],
+    Lexical "ihex" => "Intel HEX" ["hex", "ihex", "ihx"],
     Tree "java" => "Java" ["java"],
     Tree "javascript" => "JavaScript" ["js", "mjs", "cjs", "jsx"],
     Syntect "jinja2" => "Jinja2" ["j2", "jinja2", "jinja"],
@@ -162,6 +166,7 @@ modes! {
     Syntect "twig" => "Twig" ["twig"],
     Tree "typescript" => "TypeScript" ["ts", "cts", "mts"],
     Syntect "verilog" => "Verilog" ["v", "vh"],
+    Lexical "vhdl" => "VHDL" ["vhd", "vhdl", "vho", "vht"],
     Syntect "viml" => "Vim Script" ["vim", "vimrc", "gvimrc"],
     Lexical "vb" => "Visual Basic" ["vb", "vbs", "bas"],
     Syntect "vue" => "Vue" ["vue"],
@@ -184,7 +189,8 @@ pub fn groups() -> impl Iterator<Item = (&'static str, &'static [Mode])> {
             b'C' => "C",
             b'D'..=b'F' => "D – F",
             b'G' => "G",
-            b'H'..=b'J' => "H – J",
+            b'H' => "H",
+            b'I'..=b'J' => "I – J",
             b'K'..=b'L' => "K – L",
             b'M'..=b'O' => "M – O",
             b'P' => "P",
@@ -276,6 +282,17 @@ fn script(header: &str) -> Option<&'static str> {
         "swift" => "swift",
         _ => return None,
     })
+}
+
+pub(super) fn hex_record(line: &str) -> Option<&str> {
+    let record = line.trim().strip_prefix(':')?;
+    if record.len() < 10 || !record.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let count = usize::from_str_radix(&record[..2], 16).ok()?;
+    (record.len() == 10 + count * 2
+        && matches!(&record[6..8], "00" | "01" | "02" | "03" | "04" | "05"))
+    .then_some(record)
 }
 
 pub fn detect(path: Option<&Path>, header: &str) -> &'static str {
@@ -370,6 +387,16 @@ pub fn detect(path: Option<&Path>, header: &str) -> &'static str {
     if start.starts_with("diff --git ") {
         return "diff";
     }
+    if let Some(record) = start.lines().next().and_then(hex_record)
+        && (start.contains('\n') || header.len() <= HEADER_LIMIT)
+        && (0..record.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&record[i..i + 2], 16).unwrap())
+            .fold(0u8, u8::wrapping_add)
+            == 0
+    {
+        return "ihex";
+    }
     script(header).unwrap_or(PLAIN)
 }
 
@@ -386,6 +413,18 @@ pub fn resolve(automatic: &'static str, manual: Option<&str>, paged: bool) -> &'
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intel_hex_header_can_detect_an_extensionless_image() {
+        assert_eq!(
+            detect(None, "\u{feff}:020000040001F9\r\n:00000001FF"),
+            "ihex"
+        );
+        assert_eq!(detect(None, ":02000004000100"), PLAIN);
+        assert_eq!(detect(None, ":020000040001"), PLAIN);
+        assert_eq!(detect(Some(Path::new("log.txt")), ":00000001FF"), PLAIN);
+    }
+
     #[test]
     fn unambiguous_modes() {
         let mut ids = std::collections::HashSet::new();
@@ -424,7 +463,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(headings.len(), 12);
+        assert_eq!(headings.len(), 13);
     }
     #[test]
     fn filenames_and_precedence() {

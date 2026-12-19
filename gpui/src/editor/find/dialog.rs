@@ -91,6 +91,9 @@ fn button(label: &'static str, primary: bool, colors: Colors) -> Stateful<Div> {
                 .max_w_full()
                 .whitespace_normal()
                 .child(match label {
+                    "Açık Belgelerde Tümünü Değiştir" => "Açık Belgelerde\nTümünü Değiştir",
+                    "Açık Belgelerde Tümünü Bul" => "Açık Belgelerde\nTümünü Bul",
+                    "Bu Belgede Tümünü Bul" => "Bu Belgede\nTümünü Bul",
                     "Replace All in All Opened Documents" => "Replace All in All\nOpened Documents",
                     "Find All in All Opened Documents" => "Find All in All\nOpened Documents",
                     "Find All in Current Document" => "Find All in\nCurrent Document",
@@ -182,11 +185,12 @@ impl Pad {
         colors: Colors,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let frame = div()
             .id("extra-search")
             .track_focus(extra.focus())
             .role(Role::Dialog)
-            .aria_label(panel.tab.title())
+            .aria_label(tr(panel.tab.title()))
             .absolute()
             .left(bounds.origin.x)
             .top(bounds.origin.y)
@@ -200,8 +204,8 @@ impl Pad {
             .bg(rgb(colors.bg))
             .text_color(rgb(colors.ink));
         let close = |label| {
-            button(label, false, colors)
-                .aria_label("Close search")
+            button(tr(label), false, colors)
+                .aria_label(tr("Close search"))
                 .on_click(cx.listener(|pad, _, w, cx| pad.hide_find(w, cx)))
         };
         match extra {
@@ -214,23 +218,26 @@ impl Pad {
                 .py_1()
                 .child(close("×"))
                 .child(
-                    div()
-                        .w(px(178.))
-                        .max_w_full()
-                        .child(Input::new(&panel.needle).aria_label("Find").cleanable(true)),
+                    div().w(px(178.)).max_w_full().child(
+                        Input::new(&panel.needle)
+                            .aria_label(tr("Find"))
+                            .cleanable(true),
+                    ),
                 )
                 .child(
-                    button("‹", false, colors)
-                        .aria_label("Find previous")
+                    button(tr("‹"), false, colors)
+                        .aria_label(tr("Find previous"))
                         .on_click(cx.listener(|pad, _, w, cx| pad.search_extra(Some(true), w, cx))),
                 )
                 .child(
-                    button("›", false, colors).aria_label("Find next").on_click(
-                        cx.listener(|pad, _, w, cx| pad.search_extra(Some(false), w, cx)),
-                    ),
+                    button(tr("›"), false, colors)
+                        .aria_label(tr("Find next"))
+                        .on_click(
+                            cx.listener(|pad, _, w, cx| pad.search_extra(Some(false), w, cx)),
+                        ),
                 )
                 .child(option(
-                    "Highlight all",
+                    tr("Highlight all"),
                     *all,
                     false,
                     colors,
@@ -242,7 +249,7 @@ impl Pad {
                     cx,
                 ))
                 .child(option(
-                    "Match case",
+                    tr("Match case"),
                     panel.case,
                     false,
                     colors,
@@ -266,7 +273,7 @@ impl Pad {
                     ("Custom decimal range", CharacterSet::Custom),
                 ] {
                     modes = modes.child(option(
-                        label,
+                        tr(label),
                         *set == mode,
                         true,
                         colors,
@@ -286,20 +293,18 @@ impl Pad {
                     .child(
                         div()
                             .font_weight(FontWeight::MEDIUM)
-                            .child(panel.tab.title()),
+                            .child(tr(panel.tab.title())),
                     )
                     .child(modes)
                     .child(
                         div()
                             .flex()
                             .gap_2()
-                            .child(
-                                div().flex_1().child(
-                                    Input::new(&panel.needle).aria_label("First code point"),
-                                ),
-                            )
                             .child(div().flex_1().child(
-                                Input::new(&panel.replacement).aria_label("Last code point"),
+                                Input::new(&panel.needle).aria_label(tr("First code point")),
+                            ))
+                            .child(div().flex_1().child(
+                                Input::new(&panel.replacement).aria_label(tr("Last code point")),
                             )),
                     )
                     .child(
@@ -307,7 +312,7 @@ impl Pad {
                             .flex()
                             .gap_4()
                             .child(option(
-                                "Down",
+                                tr("Down"),
                                 !panel.backward,
                                 true,
                                 colors,
@@ -315,7 +320,7 @@ impl Pad {
                                 cx,
                             ))
                             .child(option(
-                                "Up",
+                                tr("Up"),
                                 panel.backward,
                                 true,
                                 colors,
@@ -323,7 +328,7 @@ impl Pad {
                                 cx,
                             ))
                             .child(option(
-                                "Wrap around",
+                                tr("Wrap around"),
                                 panel.wrap,
                                 false,
                                 colors,
@@ -344,7 +349,7 @@ impl Pad {
                             .justify_end()
                             .gap_2()
                             .child(close("Close"))
-                            .child(button("Find", true, colors).on_click(
+                            .child(button(tr("Find"), true, colors).on_click(
                                 cx.listener(|pad, _, w, cx| pad.search_extra(Some(false), w, cx)),
                             )),
                     )
@@ -365,6 +370,7 @@ impl Pad {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let panel = self.find.as_ref().filter(|s| !s.collapsed)?;
         let bounds = panel.bounds(w);
         if let Some(extra) = &panel.extra {
@@ -377,7 +383,12 @@ impl Pad {
             muted,
             soft,
         } = colors;
-        let narrow = bounds.size.width < px(560.);
+        let narrow = bounds.size.width
+            < px(if self.settings.prefs.turkish {
+                618.
+            } else {
+                560.
+            });
         let paged = self.tabs[self.active]
             .file
             .as_ref()
@@ -404,7 +415,7 @@ impl Pad {
                     .flex()
                     .items_center()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(tab.title())
+                    .child(tr(tab.title()))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |p, ev: &MouseDownEvent, w, _| {
@@ -419,7 +430,7 @@ impl Pad {
                 div()
                     .id("close-find")
                     .role(Role::Button)
-                    .aria_label("Close search")
+                    .aria_label(tr("Close search"))
                     .text_size(px(17.))
                     .cursor_pointer()
                     .px_1()
@@ -445,7 +456,7 @@ impl Pad {
                         div()
                             .id(kind.title())
                             .role(Role::Tab)
-                            .aria_label(kind.title())
+                            .aria_label(tr(kind.title()))
                             .aria_selected(active)
                             .px(px(if narrow { 6. } else { 12. }))
                             .py_1()
@@ -456,28 +467,28 @@ impl Pad {
                             .when(!active, |s| {
                                 s.hover(move |s| s.text_color(rgb(ink)).bg(rgb(line)))
                             })
-                            .child(kind.title())
+                            .child(tr(kind.title()))
                             .on_click(cx.listener(move |p, _, w, cx| p.show_find(kind, w, cx)))
                     }),
             );
         let mut fields = div().flex().flex_col().min_h(px(74.)).gap_1().child(field(
-            "Find what:",
+            tr("Find what:"),
             Input::new(&panel.needle)
                 .when(self.settings.prefs.find_mono, |i| {
                     i.font_family(self.settings.prefs.font.name())
                 })
-                .aria_label("Find what")
+                .aria_label(tr("Find what"))
                 .cleanable(true),
             narrow,
         ));
         if matches!(tab, Replace | Files | Projects) {
             fields = fields.child(field(
-                "Replace with:",
+                tr("Replace with:"),
                 Input::new(&panel.replacement)
                     .when(self.settings.prefs.find_mono, |i| {
                         i.font_family(self.settings.prefs.font.name())
                     })
-                    .aria_label("Replace with")
+                    .aria_label(tr("Replace with"))
                     .cleanable(true),
                 narrow,
             ));
@@ -485,14 +496,14 @@ impl Pad {
         let disk = matches!(tab, Files | Projects);
         if disk {
             fields = fields.child(field(
-                "Filters:",
-                Input::new(&panel.filters).aria_label("Filters"),
+                tr("Filters:"),
+                Input::new(&panel.filters).aria_label(tr("Filters")),
                 narrow,
             ));
         }
         if tab == Files {
             fields = fields.child(field(
-                "Directory:",
+                tr("Directory:"),
                 div()
                     .flex()
                     .items_center()
@@ -501,16 +512,16 @@ impl Pad {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&panel.folder).aria_label("Directory")),
+                            .child(Input::new(&panel.folder).aria_label(tr("Directory"))),
                     )
                     .child(
-                        button("…", false, colors)
-                            .aria_label("Browse for directory")
+                        button(tr("…"), false, colors)
+                            .aria_label(tr("Browse for directory"))
                             .on_click(cx.listener(|p, _, w, cx| p.folder_dialog(w, cx))),
                     )
                     .child(
-                        button("≪", false, colors)
-                            .aria_label("Use current document directory")
+                        button(tr("≪"), false, colors)
+                            .aria_label(tr("Use current document directory"))
                             .on_click(cx.listener(|p, _, w, cx| {
                                 let parent = p.tabs[p.active]
                                     .file
@@ -596,7 +607,7 @@ impl Pad {
         if tab == Mark {
             options = options
                 .child(option(
-                    "Purge for each search",
+                    tr("Purge for each search"),
                     panel.purge,
                     false,
                     colors,
@@ -604,7 +615,7 @@ impl Pad {
                     cx,
                 ))
                 .child(option(
-                    "Bookmark line",
+                    tr("Bookmark line"),
                     panel.bookmark_lines,
                     false,
                     colors,
@@ -614,7 +625,7 @@ impl Pad {
         }
         if can_step {
             options = options.child(option(
-                "Backward direction",
+                tr("Backward direction"),
                 panel.backward,
                 false,
                 colors,
@@ -624,7 +635,7 @@ impl Pad {
         }
         options = options
             .child(option(
-                "Match whole word only",
+                tr("Match whole word only"),
                 panel.word,
                 false,
                 colors,
@@ -632,7 +643,7 @@ impl Pad {
                 cx,
             ))
             .child(option(
-                "Match case",
+                tr("Match case"),
                 panel.case,
                 false,
                 colors,
@@ -641,7 +652,7 @@ impl Pad {
             ));
         if can_step {
             options = options.child(option(
-                "Wrap around",
+                tr("Wrap around"),
                 panel.wrap,
                 false,
                 colors,
@@ -653,7 +664,7 @@ impl Pad {
         if tab == Files {
             checks = checks
                 .child(option(
-                    "In all sub-folders",
+                    tr("In all sub-folders"),
                     panel.recursive,
                     false,
                     colors,
@@ -661,7 +672,7 @@ impl Pad {
                     cx,
                 ))
                 .child(option(
-                    "In hidden folders",
+                    tr("In hidden folders"),
                     panel.hidden,
                     false,
                     colors,
@@ -672,7 +683,7 @@ impl Pad {
         if tab == Projects {
             for (i, name) in projects::NAMES.into_iter().enumerate() {
                 checks = checks.child(option(
-                    name,
+                    tr(name),
                     panel.projects[i],
                     false,
                     colors,
@@ -683,7 +694,7 @@ impl Pad {
         }
         if !disk {
             checks = checks.child(option(
-                "In selection",
+                tr("In selection"),
                 selection,
                 false,
                 colors,
@@ -699,7 +710,7 @@ impl Pad {
         }
         if tab == Find && paged {
             checks = checks.child(option(
-                "Current page only",
+                tr("Current page only"),
                 panel.scope == Scope::Page,
                 false,
                 colors,
@@ -726,7 +737,7 @@ impl Pad {
                 div()
                     .text_color(rgb(muted))
                     .text_size(px(11.))
-                    .child("Search Mode"),
+                    .child(tr("Search Mode")),
             );
         for (label, mode) in [
             ("Normal", Mode::Literal),
@@ -734,7 +745,7 @@ impl Pad {
             ("Regular expression", Mode::Regex),
         ] {
             let choice = option(
-                label,
+                tr(label),
                 panel.mode == mode,
                 true,
                 colors,
@@ -744,7 +755,7 @@ impl Pad {
             if mode == Mode::Regex && panel.mode == mode {
                 modes = modes.child(div().flex().flex_wrap().gap_x_3().child(choice).child(
                     option(
-                        ". matches newline",
+                        tr(". matches newline"),
                         panel.dot_all,
                         false,
                         colors,
@@ -787,13 +798,13 @@ impl Pad {
             .flex_shrink_0()
             .gap_1();
         let run = |label, primary, action| {
-            button(label, primary, colors)
+            button(tr(label), primary, colors)
                 .on_click(cx.listener(move |p, _, w, cx| p.search(action, w, cx)))
         };
         if self.writing_files {
-            right = right.child("Saving files…");
+            right = right.child(tr("Saving files…"));
         } else if panel.job.is_some() {
-            right = right.child(button("Stop", true, colors).on_click(cx.listener(
+            right = right.child(button(tr("Stop"), true, colors).on_click(cx.listener(
                 |p, _, _, cx| {
                     if let Some(s) = &mut p.find {
                         s.reset();
@@ -865,11 +876,11 @@ impl Pad {
                     right = right
                         .child(run("Mark All", true, SearchAction::Mark))
                         .child(
-                            button("Clear All Marks", false, colors)
+                            button(tr("Clear All Marks"), false, colors)
                                 .on_click(cx.listener(|p, _, _, cx| p.clear_find_marks(cx))),
                         )
                         .child(
-                            button("Copy Marked Text", false, colors)
+                            button(tr("Copy Marked Text"), false, colors)
                                 .on_click(cx.listener(|p, _, _, cx| p.copy_find_marks(cx))),
                         );
                 }
@@ -877,7 +888,7 @@ impl Pad {
                     right = right.child(
                         div()
                             .text_color(rgb(muted))
-                            .child("Paged files are read-only."),
+                            .child(tr("Paged files are read-only.")),
                     )
                 }
             }
@@ -892,7 +903,7 @@ impl Pad {
             .py_1()
             .mt_1()
             .child(option(
-                "Transparency",
+                tr("Transparency"),
                 panel.transparency,
                 false,
                 colors,
@@ -905,7 +916,7 @@ impl Pad {
                     .flex_col()
                     .when(!panel.transparency, |s| s.opacity(0.55))
                     .child(option(
-                        "On losing focus",
+                        tr("On losing focus"),
                         !panel.always,
                         true,
                         colors,
@@ -916,7 +927,7 @@ impl Pad {
                         cx,
                     ))
                     .child(option(
-                        "Always",
+                        tr("Always"),
                         panel.always,
                         true,
                         colors,
@@ -928,7 +939,8 @@ impl Pad {
                     )),
             );
         right = right.child(div().flex_1()).children(side_checks).child(
-            button("Close", false, colors).on_click(cx.listener(|p, _, w, cx| p.hide_find(w, cx))),
+            button(tr("Close"), false, colors)
+                .on_click(cx.listener(|p, _, w, cx| p.hide_find(w, cx))),
         );
         right = right.child(transparency);
         let fade = panel.transparency
@@ -944,7 +956,7 @@ impl Pad {
             Incremental | TabKind::CharacterRange => unreachable!(),
         };
         let message = if panel.message.is_empty() {
-            hint.to_owned()
+            tr(hint).to_owned()
         } else {
             panel.message.clone()
         };
@@ -967,7 +979,7 @@ impl Pad {
                 .id("search-dialog")
                 .when(fade, |s| s.opacity(0.70))
                 .role(Role::Dialog)
-                .aria_label(tab.title())
+                .aria_label(tr(tab.title()))
                 .absolute()
                 .left(bounds.origin.x)
                 .top(bounds.origin.y)

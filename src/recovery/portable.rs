@@ -10,8 +10,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_BYTES: usize = 4 * 1024 * 1024;
-const MAX_TABS: usize = 256;
+pub const MAX_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_TABS: usize = 256;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,23 +19,36 @@ pub struct SessionFile {
     version: u8,
     pub active: usize,
     pub layout: Option<Layout>,
-    tabs: Vec<Document>,
+    tabs: Vec<Reference>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ViewState {
+    pub pane: usize,
+    pub selection: (usize, usize),
+    pub first_visible_line: usize,
+    pub horizontal_offset: u32,
+    pub folded_lines: Vec<usize>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Document {
-    path: PathBuf,
-    hint: String,
-    page: u64,
-    language: Option<String>,
-    pinned: bool,
+pub struct Reference {
+    pub path: PathBuf,
+    pub hint: String,
+    pub page: u64,
+    pub language: Option<String>,
+    pub pinned: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    read_only: bool,
-    wrap: bool,
-    cursor: (u32, u32),
-    scroll_y: Option<f64>,
-    bookmarks: Vec<usize>,
+    pub read_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_color: Option<u8>,
+    pub wrap: bool,
+    pub cursor: (u32, u32),
+    pub scroll_y: Option<f64>,
+    pub bookmarks: Vec<usize>,
+    #[serde(skip)]
+    pub view: Option<ViewState>,
 }
 
 pub struct Opened {
@@ -43,26 +56,38 @@ pub struct Opened {
     pub skipped: usize,
     pub active: usize,
     pub layout: Option<Layout>,
+    pub views: std::collections::HashMap<usize, ViewState>,
 }
 
 impl SessionFile {
     pub fn capture<T>(window: Session<T>) -> Result<Self, String> {
+        Self::capture_with_views(window, std::iter::repeat(None))
+    }
+
+    pub fn capture_with_views<T>(
+        window: Session<T>,
+        views: impl IntoIterator<Item = Option<ViewState>>,
+    ) -> Result<Self, String> {
         let mut ids = Vec::new();
         let mut tabs = Vec::new();
+        let mut views = views.into_iter();
         for tab in window.tabs {
+            let view = views.next().flatten();
             ids.push(tab.file.as_ref().map(|_| tabs.len()));
             if let Some(file) = tab.file {
-                tabs.push(Document {
+                tabs.push(Reference {
                     path: file.path().into(),
                     hint: file.legacy_hint().into(),
                     page: file.page().map_or(0, |p| p.index),
                     language: tab.manual_language,
                     pinned: tab.pinned,
                     read_only: tab.read_only,
+                    tab_color: tab.tab_color,
                     wrap: tab.wrap,
                     cursor: tab.cursor,
                     scroll_y: tab.scroll_y,
                     bookmarks: tab.bookmarks,
+                    view,
                 });
             }
         }
@@ -78,14 +103,26 @@ impl SessionFile {
                 other => other,
             })
         });
+        Self::from_references(active.unwrap_or(0), layout, tabs)
+    }
+
+    pub fn from_references(
+        active: usize,
+        layout: Option<Layout>,
+        tabs: Vec<Reference>,
+    ) -> Result<Self, String> {
         let result = Self {
             version: 1,
-            active: active.unwrap_or(0),
+            active,
             layout,
             tabs,
         };
         result.validate()?;
         Ok(result)
+    }
+
+    pub fn references(&self) -> &[Reference] {
+        &self.tabs
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -111,31 +148,19 @@ impl SessionFile {
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        if bytes.len() > MAX_BYTES {
-            return Err("Session exceeds 4 MiB".into());
-        }
-        crate::document::write_new_export(path, &bytes)
+        write_manifest(path, &bytes)
     }
 
     pub fn read(path: &Path) -> Result<Self, String> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let f = File::options()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(path)
-            .map_err(|e| e.to_string())?;
-        if !f.metadata().map_err(|e| e.to_string())?.is_file() {
-            return Err("Choose a regular session file".into());
-        }
-        let mut data = Vec::new();
-        f.take(MAX_BYTES as u64 + 1)
-            .read_to_end(&mut data)
-            .map_err(|e| e.to_string())?;
+        Self::from_json(&read_manifest(path)?)
+    }
+
+    pub fn from_json(data: &[u8]) -> Result<Self, String> {
         if data.len() > MAX_BYTES {
             return Err("Session exceeds 4 MiB".into());
         }
         let result: Self =
-            serde_json::from_slice(&data).map_err(|_| "Invalid NotepadRR session file")?;
+            serde_json::from_slice(data).map_err(|_| "Invalid NotepadRR session file")?;
         result.validate()?;
         Ok(result)
     }
@@ -143,6 +168,7 @@ impl SessionFile {
     pub fn open(self, mut existing: HashSet<PathBuf>) -> Result<Opened, String> {
         let count = self.tabs.len();
         let mut records = Vec::new();
+        let mut views = std::collections::HashMap::new();
         let mut total = 0usize;
         for (i, tab) in self.tabs.into_iter().enumerate() {
             if !existing.insert(tab.path.clone()) {
@@ -169,11 +195,15 @@ impl SessionFile {
                 manual_language: tab.language,
                 pinned: tab.pinned,
                 read_only: tab.read_only,
+                tab_color: tab.tab_color,
                 wrap: tab.wrap,
                 cursor: tab.cursor,
                 scroll_y: tab.scroll_y,
                 bookmarks: tab.bookmarks,
             };
+            if let Some(view) = tab.view {
+                views.insert(i, view);
+            }
             records.push((i, record, text));
         }
         Ok(Opened {
@@ -181,8 +211,36 @@ impl SessionFile {
             records,
             active: self.active,
             layout: self.layout,
+            views,
         })
     }
+}
+
+pub fn write_manifest(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() > MAX_BYTES {
+        return Err("Session exceeds 4 MiB".into());
+    }
+    crate::document::write_new_export(path, bytes)
+}
+
+pub fn read_manifest(path: &Path) -> Result<Vec<u8>, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    if !f.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("Choose a regular session file".into());
+    }
+    let mut data = Vec::new();
+    f.take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    if data.len() > MAX_BYTES {
+        return Err("Session exceeds 4 MiB".into());
+    }
+    Ok(data)
 }
 
 #[cfg(test)]
@@ -198,6 +256,7 @@ mod tests {
             title: "private title".into(),
             pinned: true,
             read_only: true,
+            tab_color: Some(2),
             wrap: true,
             scroll_y: Some(-45.),
             cursor: (2, 1),
@@ -242,6 +301,7 @@ mod tests {
         assert_eq!(loaded.active, 1);
         assert!(loaded.records[1].1.pinned);
         assert!(loaded.records[1].1.read_only);
+        assert_eq!(loaded.records[1].1.tab_color, Some(2));
         assert_eq!(loaded.records[1].1.bookmarks, [0, 2]);
         assert_eq!(loaded.records[1].2, "later");
         fs::remove_file(first).unwrap();

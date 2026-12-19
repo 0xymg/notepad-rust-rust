@@ -50,6 +50,7 @@ fn directory(t: &Tab) -> &str {
 
 impl Pad {
     pub(super) fn toggle_documents(&mut self, cx: &mut Context<Self>) {
+        self.reveal_panels();
         self.documents.visible = !self.documents.visible;
         self.documents.last = None;
         if self.documents.visible {

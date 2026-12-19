@@ -1,5 +1,8 @@
 //! Stable document labels shared by file I/O, menus and persisted preferences.
 use serde::{Deserialize, Serialize};
+use std::{borrow::Cow, collections::HashMap};
+
+mod single_byte;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Encoding {
@@ -19,7 +22,34 @@ pub enum Encoding {
     Vietnamese,
     Thai,
     Koi8R,
+    Iso8859_1,
+    Iso8859_2,
+    Iso8859_3,
+    Iso8859_4,
+    Iso8859_5,
+    Iso8859_6,
+    Iso8859_7,
+    Iso8859_8,
+    Iso8859_9,
+    Iso8859_13,
+    Iso8859_14,
     Latin9,
+    Dos437,
+    Dos720,
+    Dos737,
+    Dos775,
+    Dos850,
+    Dos852,
+    Dos855,
+    Dos857,
+    Dos858,
+    Dos860,
+    Dos861,
+    Dos862,
+    Dos863,
+    Dos865,
+    Dos866,
+    Dos869,
     MacRoman,
     ShiftJis,
     EucJp,
@@ -45,7 +75,34 @@ impl Encoding {
         Self::Vietnamese,
         Self::Thai,
         Self::Koi8R,
+        Self::Iso8859_1,
+        Self::Iso8859_2,
+        Self::Iso8859_3,
+        Self::Iso8859_4,
+        Self::Iso8859_5,
+        Self::Iso8859_6,
+        Self::Iso8859_7,
+        Self::Iso8859_8,
+        Self::Iso8859_9,
+        Self::Iso8859_13,
+        Self::Iso8859_14,
         Self::Latin9,
+        Self::Dos437,
+        Self::Dos720,
+        Self::Dos737,
+        Self::Dos775,
+        Self::Dos850,
+        Self::Dos852,
+        Self::Dos855,
+        Self::Dos857,
+        Self::Dos858,
+        Self::Dos860,
+        Self::Dos861,
+        Self::Dos862,
+        Self::Dos863,
+        Self::Dos865,
+        Self::Dos866,
+        Self::Dos869,
         Self::MacRoman,
         Self::ShiftJis,
         Self::EucJp,
@@ -71,7 +128,34 @@ impl Encoding {
             Self::Vietnamese => "Windows-1258",
             Self::Thai => "Windows-874",
             Self::Koi8R => "KOI8-R",
+            Self::Iso8859_1 => "ISO-8859-1",
+            Self::Iso8859_2 => "ISO-8859-2",
+            Self::Iso8859_3 => "ISO-8859-3",
+            Self::Iso8859_4 => "ISO-8859-4",
+            Self::Iso8859_5 => "ISO-8859-5",
+            Self::Iso8859_6 => "ISO-8859-6",
+            Self::Iso8859_7 => "ISO-8859-7",
+            Self::Iso8859_8 => "ISO-8859-8",
+            Self::Iso8859_9 => "ISO-8859-9",
+            Self::Iso8859_13 => "ISO-8859-13",
+            Self::Iso8859_14 => "ISO-8859-14",
             Self::Latin9 => "ISO-8859-15",
+            Self::Dos437 => "DOS-437",
+            Self::Dos720 => "DOS-720",
+            Self::Dos737 => "DOS-737",
+            Self::Dos775 => "DOS-775",
+            Self::Dos850 => "DOS-850",
+            Self::Dos852 => "DOS-852",
+            Self::Dos855 => "DOS-855",
+            Self::Dos857 => "DOS-857",
+            Self::Dos858 => "DOS-858",
+            Self::Dos860 => "DOS-860",
+            Self::Dos861 => "DOS-861",
+            Self::Dos862 => "DOS-862",
+            Self::Dos863 => "DOS-863",
+            Self::Dos865 => "DOS-865",
+            Self::Dos866 => "DOS-866",
+            Self::Dos869 => "DOS-869",
             Self::MacRoman => "Macintosh",
             Self::ShiftJis => "Shift_JIS",
             Self::EucJp => "EUC-JP",
@@ -92,10 +176,98 @@ impl Encoding {
         )
     }
 
-    pub(crate) fn legacy_codec(name: &str) -> Option<&'static encoding_rs::Encoding> {
-        if !Self::from_label(name)?.is_legacy() {
+    pub(crate) fn legacy_codec(name: &str) -> Option<LegacyCodec> {
+        let encoding = Self::from_label(name)?;
+        if !encoding.is_legacy() {
             return None;
         }
-        encoding_rs::Encoding::for_label(name.as_bytes())
+        let table = match encoding {
+            Self::Iso8859_1 => &single_byte::ISO_8859_1,
+            Self::Iso8859_2 => &single_byte::ISO_8859_2,
+            Self::Iso8859_3 => &single_byte::ISO_8859_3,
+            Self::Iso8859_4 => &single_byte::ISO_8859_4,
+            Self::Iso8859_5 => &single_byte::ISO_8859_5,
+            Self::Iso8859_6 => &single_byte::ISO_8859_6,
+            Self::Iso8859_7 => &single_byte::ISO_8859_7,
+            Self::Iso8859_8 => &single_byte::ISO_8859_8,
+            Self::Iso8859_9 => &single_byte::ISO_8859_9,
+            Self::Iso8859_13 => &single_byte::ISO_8859_13,
+            Self::Iso8859_14 => &single_byte::ISO_8859_14,
+            Self::Latin9 => &single_byte::ISO_8859_15,
+            Self::Dos437 => &single_byte::DOS_437,
+            Self::Dos720 => &single_byte::DOS_720,
+            Self::Dos737 => &single_byte::DOS_737,
+            Self::Dos775 => &single_byte::DOS_775,
+            Self::Dos850 => &single_byte::DOS_850,
+            Self::Dos852 => &single_byte::DOS_852,
+            Self::Dos855 => &single_byte::DOS_855,
+            Self::Dos857 => &single_byte::DOS_857,
+            Self::Dos858 => &single_byte::DOS_858,
+            Self::Dos860 => &single_byte::DOS_860,
+            Self::Dos861 => &single_byte::DOS_861,
+            Self::Dos862 => &single_byte::DOS_862,
+            Self::Dos863 => &single_byte::DOS_863,
+            Self::Dos865 => &single_byte::DOS_865,
+            Self::Dos866 => &single_byte::DOS_866,
+            Self::Dos869 => &single_byte::DOS_869,
+            _ => return encoding_rs::Encoding::for_label(name.as_bytes()).map(LegacyCodec::Web),
+        };
+        Some(LegacyCodec::SingleByte(table))
+    }
+}
+
+pub(crate) enum LegacyCodec {
+    Web(&'static encoding_rs::Encoding),
+    SingleByte(&'static [u16; 128]),
+}
+
+impl LegacyCodec {
+    pub(crate) fn decode<'a>(&self, bytes: &'a [u8]) -> Option<Cow<'a, str>> {
+        match self {
+            Self::Web(codec) => codec.decode_without_bom_handling_and_without_replacement(bytes),
+            Self::SingleByte(table) => {
+                let mut text = String::with_capacity(bytes.len());
+                for &byte in bytes {
+                    if byte.is_ascii() {
+                        text.push(char::from(byte));
+                    } else {
+                        let code = table[usize::from(byte - 0x80)];
+                        if code == 0 {
+                            return None;
+                        }
+                        text.push(char::from_u32(u32::from(code))?);
+                    }
+                }
+                Some(Cow::Owned(text))
+            }
+        }
+    }
+
+    pub(crate) fn encode<'a>(&self, text: &'a str) -> Option<Cow<'a, [u8]>> {
+        match self {
+            Self::Web(codec) => {
+                let (bytes, _, replaced) = codec.encode(text);
+                (!replaced).then_some(bytes)
+            }
+            Self::SingleByte(_) if text.is_ascii() => Some(Cow::Borrowed(text.as_bytes())),
+            Self::SingleByte(table) => {
+                let reverse = table
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|&(_, code)| code != 0)
+                    .map(|(index, code)| (u32::from(code), index as u8 + 0x80))
+                    .collect::<HashMap<_, _>>();
+                let mut bytes = Vec::with_capacity(text.len());
+                for ch in text.chars() {
+                    bytes.push(if ch.is_ascii() {
+                        ch as u8
+                    } else {
+                        *reverse.get(&u32::from(ch))?
+                    });
+                }
+                Some(Cow::Owned(bytes))
+            }
+        }
     }
 }

@@ -1,12 +1,89 @@
 use super::*;
 use input::RopeExt;
-use rspad::recovery::{Record, Session, Store, portable::SessionFile};
+use rspad::recovery::{
+    Record, Session, Store,
+    portable::{SessionFile, ViewState},
+};
 use std::{
     cell::Cell,
+    collections::HashMap,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
+
+mod npp_xml;
+
+#[derive(Default)]
+struct PortableViews {
+    tabs: HashMap<usize, ViewState>,
+    alternate: Option<ViewState>,
+}
+
+struct RestoreState {
+    active: usize,
+    layout: Option<rspad::recovery::Layout>,
+    untouched: bool,
+    views: PortableViews,
+}
+
+fn capture_view(state: &EditorState, pane: usize) -> ViewState {
+    let selection = state.selected_range();
+    let selection = if state.cursor() == selection.start {
+        (selection.end, selection.start)
+    } else {
+        (selection.start, selection.end)
+    };
+    let height = f64::from(f32::from(state.line_height().unwrap_or(px(18.)))).max(1.);
+    ViewState {
+        pane,
+        selection,
+        first_visible_line: (-state.scroll_y_f64() / height).floor().max(0.) as usize,
+        horizontal_offset: (-f32::from(state.scroll_offset().x)).round().max(0.) as u32,
+        folded_lines: state
+            .fold_candidates()
+            .iter()
+            .filter_map(|fold| {
+                state
+                    .display_map()
+                    .is_folded_at(fold.start_line)
+                    .then_some(fold.start_line)
+            })
+            .collect(),
+    }
+}
+
+fn restore_view(
+    state: &mut EditorState,
+    view: ViewState,
+    w: &mut Window,
+    cx: &mut Context<EditorState>,
+) {
+    let (anchor, head) = view.selection;
+    let len = state.text().len();
+    state.set_selected_range_with_direction(
+        anchor.min(head).min(len)..anchor.max(head).min(len),
+        head < anchor,
+        cx,
+    );
+    state.set_initial_folded_lines(view.folded_lines, cx);
+    let scroll = move |state: &mut EditorState, cx: &mut Context<EditorState>| {
+        let height = f32::from(state.line_height().unwrap_or(px(18.))).max(1.);
+        let line = view.first_visible_line.min(1_000_000_000);
+        state.set_scroll_offset(
+            point(
+                px(-(view.horizontal_offset as f32)),
+                px(-(line as f32) * height),
+            ),
+            cx,
+        );
+    };
+    if state.line_height().is_some() {
+        scroll(state, cx);
+    } else {
+        cx.on_next_frame(w, move |state, _, cx| scroll(state, cx));
+    }
+}
 
 #[derive(Default)]
 struct Clock {
@@ -268,8 +345,17 @@ impl Pad {
             }
         }
         let untouched = self.tabs.is_empty() && self.open_request == 0;
-        let drafts =
-            self.install_records(records, session.active, session.layout, untouched, w, cx);
+        let drafts = self.install_records(
+            records,
+            RestoreState {
+                active: session.active,
+                layout: session.layout,
+                untouched,
+                views: PortableViews::default(),
+            },
+            w,
+            cx,
+        );
         if fallback {
             self.status = "Recovered an earlier checkpoint".into();
         } else if skipped > 0 {
@@ -287,14 +373,18 @@ impl Pad {
     fn install_records(
         &mut self,
         records: Vec<(usize, Record<String>, String)>,
-        active_index: usize,
-        layout: Option<rspad::recovery::Layout>,
-        untouched: bool,
+        restore: RestoreState,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
         // Keep a document opened during an asynchronous restore in front.
 
+        let RestoreState {
+            active,
+            layout,
+            untouched,
+            mut views,
+        } = restore;
         let current = if untouched {
             None
         } else {
@@ -337,6 +427,7 @@ impl Pad {
             restored[index] = Some(last.editor.entity_id());
             last.pinned = tab.pinned;
             last.read_only = tab.read_only;
+            last.tab_color = tab.tab_color.filter(|color| *color < 5);
             last.output_encoding = tab.output_encoding;
             if dirty {
                 last.revision = 1;
@@ -346,6 +437,8 @@ impl Pad {
             if last.file.as_ref().and_then(Source::page).is_none() {
                 last.set_marks(&tab.bookmarks, cx);
             }
+            let view = views.tabs.remove(&index);
+            last.session_view = view.as_ref().map(|view| view.pane);
             last.editor.update(cx, |state, cx| {
                 if last.read_only {
                     state.set_readonly(true, cx);
@@ -361,9 +454,14 @@ impl Pad {
                 if let Some(y) = tab.scroll_y {
                     state.set_scroll_y_f64(y.clamp(-1e10, 0.), cx);
                 }
+                if last.file.as_ref().and_then(Source::page).is_none()
+                    && let Some(view) = view
+                {
+                    restore_view(state, view, w, cx);
+                }
             });
         }
-        let saved = restored.get(active_index).copied().flatten();
+        let saved = restored.get(active).copied().flatten();
         if !self.tabs.is_empty() {
             self.tabs.sort_by_key(|t| !t.pinned);
             let wanted = current
@@ -380,6 +478,11 @@ impl Pad {
                 && let Some(layout) = layout
             {
                 self.restore_layout(layout, &restored, w, cx);
+                if let Some(view) = views.alternate
+                    && let Some(mirror) = self.panes.mirror()
+                {
+                    mirror.update(cx, |state, cx| restore_view(state, view, w, cx));
+                }
             }
         }
 
@@ -418,6 +521,7 @@ impl Pad {
                         title: tab.title.clone(),
                         pinned: tab.pinned,
                         read_only: tab.read_only,
+                        tab_color: tab.tab_color,
                         scroll_y: Some(state.scroll_y_f64()),
                         bookmarks: tab.marked_rows(cx),
                         cursor: (pos.line, pos.character),
@@ -565,6 +669,14 @@ impl Pad {
 
 impl Pad {
     pub(super) fn save_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.save_session_as(false, w, cx);
+    }
+
+    pub(super) fn export_npp_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.save_session_as(true, w, cx);
+    }
+
+    fn save_session_as(&mut self, xml: bool, w: &mut Window, cx: &mut Context<Self>) {
         if self.loading() || self.busy() {
             self.status = "Wait for file operations to finish".into();
             cx.notify();
@@ -574,7 +686,29 @@ impl Pad {
             return;
         };
         let folder = tab.output_folder();
-        let file = match SessionFile::capture(self.local_snapshot(cx)) {
+        let mut snapshot = self.local_snapshot(cx);
+        let mut alternate = None;
+        let file = if xml {
+            let views = self
+                .tabs
+                .iter()
+                .zip(&mut snapshot.tabs)
+                .map(|(tab, record)| {
+                    let state = tab.editor.read(cx);
+                    if state.language_name() != languages::AUTO {
+                        record.manual_language = Some(state.language_name().to_string());
+                    }
+                    Some(capture_view(state, tab.session_view.unwrap_or(0)))
+                })
+                .collect::<Vec<_>>();
+            if let Some(mirror) = self.panes.mirror() {
+                alternate = Some(capture_view(mirror.read(cx), 0));
+            }
+            SessionFile::capture_with_views(snapshot, views)
+        } else {
+            SessionFile::capture(snapshot)
+        };
+        let file = match file {
             Ok(file) => file,
             Err(error) => {
                 self.status = error;
@@ -593,14 +727,27 @@ impl Pad {
                 return;
             }
             let Ok(dialog) = view.update(cx, |_, cx| {
-                cx.prompt_for_new_path(&folder, Some("Session.nrrsession"))
+                let name = if xml {
+                    "Session.xml"
+                } else {
+                    "Session.nrrsession"
+                };
+                cx.prompt_for_new_path(&folder, Some(name))
             }) else {
                 return;
             };
             let Ok(Ok(Some(path))) = dialog.await else {
                 return;
             };
-            let result = cx.background_spawn(async move { file.save(&path) }).await;
+            let result = cx
+                .background_spawn(async move {
+                    if xml {
+                        npp_xml::save(&file, alternate.as_ref(), &path)
+                    } else {
+                        file.save(&path)
+                    }
+                })
+                .await;
             let _ = view.update(cx, |pad, cx| {
                 pad.status = match result {
                     Ok(()) => "Session saved".into(),
@@ -660,7 +807,7 @@ impl Pad {
         let request = self.open_request;
         self.status = "Loading session…".into();
         cx.notify();
-        let job = cx.background_spawn(async move { SessionFile::read(&path)?.open(existing) });
+        let job = cx.background_spawn(async move { npp_xml::open(&path, existing) });
         cx.spawn_in(w, async move |view, cx| {
             let result = job.await;
             let _ = view.update_in(cx, |pad, w, cx| {
@@ -669,7 +816,7 @@ impl Pad {
                     pad.status = "Session cancelled during replacement".into();
                     return;
                 }
-                let mut loaded = match result {
+                let (mut loaded, alternate) = match result {
                     Ok(data) => data,
                     Err(e) => {
                         pad.status = e;
@@ -696,9 +843,15 @@ impl Pad {
                     }
                     pad.install_records(
                         loaded.records,
-                        loaded.active,
-                        loaded.layout,
-                        unchanged,
+                        RestoreState {
+                            active: loaded.active,
+                            layout: loaded.layout,
+                            untouched: unchanged,
+                            views: PortableViews {
+                                tabs: loaded.views,
+                                alternate,
+                            },
+                        },
                         w,
                         cx,
                     );

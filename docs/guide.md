@@ -98,7 +98,7 @@ The save dialog starts in the clicked folder. Choose an unused name and confirm 
 NotepadRR requests the `.txt` default once from the installed copy in **Applications** or **~/Applications**. If prompted by macOS, confirm or decline. After that, changing the default in Finder or declining the request prevents another automatic attempt. The welcome sheet still offers a manual retry.
 
 1. Open **Settings → Preferences → File Association → Manage file associations…**.
-2. Search for a suffix such as `.csv` or a language such as **Rust**. The list includes 306 built-in extensions and extensions from your user-defined languages. The current default app appears beside each extension.
+2. Search for a suffix such as `.csv` or a language such as **Rust**. The list includes 320 built-in extensions and any extensions from your user-defined languages. The current default app appears beside each extension.
 3. Choose **Set as Default…** on the desired row and check the affected extensions before confirming. The list refreshes when macOS responds.
 
 macOS assigns defaults by file type. For example, `.md` and `.markdown` can share a default, as can `.txt` and `.text`. A filename such as `Makefile` has no extension to assign. For ambiguous extensions such as `.ts`, NotepadRR targets a text type when available. Other formats using the same suffix can still open in their own apps.
@@ -193,6 +193,8 @@ Double-click a row or press Return on a single selection to activate it. Use ⌘
 
 ### Appearance and editor settings
 
+Choose **Settings → Preferences → General → Interface language → Türkçe** to switch the main menus, toolbar tips, welcome screen, core preferences and search controls to Turkish. Return through **Ayarlar → Tercihler → Genel → Arayüz dili → English**. This changes neither syntax mode nor encoding. Some secondary dialogs, system prompts and status text remain in English.
+
 Open Settings → Preferences… (⌘,) or click the toolbar gear. Select a category on the left. Most changes apply immediately. **New Document** sets the encoding and word wrap for future blank tabs. It leaves open files and restored drafts alone. Click Close or press Escape to return. **General → Reset preferences** restores the defaults, including the recent file limit. Reducing the limit trims the list immediately. Recovery and custom shortcuts are managed separately.
 
 Settings → Style Configurator… previews the selected theme, font and size. Settings → Shortcut Mapper… lets you add an unused Command or Control combination to a listed command. The original bindings remain available. Additional shortcuts are saved in `shortcuts-v1.json` in the GPUI profile.
@@ -224,7 +226,9 @@ The tab bar scrolls to the selected tab. Hover over a filename to see its path. 
 
 Choose **Language → Define your language…** to create, edit or remove a language. Enter a name, extensions and space-separated literal keywords. You can define a line comment, a pair of block comment markers, a function keyword and case-insensitive matching. The editor uses your current theme for keywords, comments, strings and numbers. To start from an example, import [tasks.xml](examples/tasks.xml) and set the function keyword to `task`.
 
-The importer accepts a UTF-8 XML document up to 1 MiB with one Notepad++ UserLang definition. It reads the name, extensions, case flag, keyword groups and simple UDL 2.x comment markers. Keyword groups share a style. XML styling, folding, nested delimiters, multiword tokens and operator settings are outside this subset. Review the fields before clicking Save language. To share the definitions between installations, copy `languages-v1.json` in the GPUI profile with both editors closed.
+Import one Notepad++ UserLang definition per XML file, up to 1 MiB. The reader accepts UTF-8 and BOM-marked UTF-16. Imported rules include keyword groups, prefix and case settings, operators, comment and delimiter nesting, and fold markers. Review the group colors before saving. Saving a reimport with the same name updates that definition.
+
+Multiword tokens are limited to one line. A group with multiple delimiters can end at any of its closing markers. Custom font families and numeric prefix, suffix and range lists are unsupported. To edit advanced rules, change the XML and import it again. The designer edits the basic fields. To share definitions between installations, copy `languages-v1.json` in the GPUI profile with both editors closed.
 
 Manual selection overrides file detection. A custom extension overrides a built-in association. Choose **Automatic** to follow the filename again. Custom names appear under **User Defined** in both Language menus and in **Search Languages**. The language file is independent of draft recovery. It accepts up to 512 KiB total and 2,048 keywords per language.
 
@@ -234,6 +238,10 @@ The default trigger is three characters. Under **Settings → Preferences → Au
 
 Completion matches prefixes against up to 32,768 characters on each side of the cursor and the active keyword list, where available. It offers up to 48 matches. Choosing one replaces the identifier around the caret. Plain text uses nearby words. The provider has no network dependency or project-wide type information.
 
+For file completion, type a relative path such as `./src/` in a saved document and press **Control-Space**. Quoted paths, absolute paths and `~/` are also supported. The provider scans at most 8,192 directory entries and returns up to 48 suggestions. It resolves relative paths from the document folder.
+
+**Edit → Function Parameters** (⌥⌘I) shows a local declaration or a known built-in signature and emphasizes the current argument. Hints also appear while typing with auto-completion enabled. Coverage includes Rust, Python, JavaScript, TypeScript, TSX, Go, Swift, Kotlin, Java, C, C++ and C#. The provider uses nearby text and can miss declarations in other files or complex expressions.
+
 #### Function List
 
 Open **View → Function List** (⌥⌘J). Click a symbol or filter by name and press Return to visit the first result. The sort control switches between source order and alphabetical order. The panel follows the active tab. It indexes editable buffers up to 2 MiB and shows at most 2,000 symbols.
@@ -242,7 +250,7 @@ Declaration support varies by language. The panel extracts syntax-tree declarati
 
 ### Syntax highlighting
 
-The Language menu and the lower-left dropdown offer 131 languages and formats in 12 alphabetical groups. Click or right-click the language in the status bar to open the dropdown. Language → Search Languages… (⌥⌘L) opens a floating search field. Search by language, extension or filename, then press Return for the first match or click a language. Escape closes the picker. Choose Plain Text to turn highlighting off for the tab, or Automatic to resume detection. A dot after the language marks a manual choice. The choice follows the tab through Save As and local session recovery.
+The Language menu and the lower-left dropdown offer 136 languages and formats in 13 alphabetical groups. Click or right-click the language in the status bar to open the dropdown. Language → Search Languages… (⌥⌘L) opens a floating search field. Search by language, extension or filename, then press Return for the first match or click a language. Escape closes the picker. Choose Plain Text to turn highlighting off for the tab, or Automatic to resume detection. A dot after the language marks a manual choice. The choice follows the tab through Save As and local session recovery.
 
 Automatic detection checks filenames such as `Cargo.lock`, `Gemfile`, `.bashrc`, `.env.local`, `Dockerfile.dev` and `CMakeLists.txt`, then extensions. If neither matches, it checks the beginning of the file for XML, SVG, PHP, Git diffs and interpreter lines such as `#!/usr/bin/env python3`. Detection runs on open, save and reload. Unknown formats and read-only paged files use plain text.
 
@@ -252,9 +260,11 @@ For ambiguous suffixes, the editor defaults to Objective-C for `.m` and Pascal f
 |---|---:|---|
 | Tree-sitter | 35 | Incremental parsing. HTML includes JavaScript and CSS, EJS includes JavaScript and ERB includes Ruby. |
 | Syntect | 71 | Loads the two-face syntax collection on first use. Documents over 64 KiB are parsed in the background. Folding uses braces. |
-| Local rules | 25 | Compiles each ruleset on first use and colors requested lines. No syntax-tree folding. Nested constructs and multiline strings may be incomplete. |
+| Local rules | 30 | Compiles each ruleset on first use and colors requested lines. Nested constructs and multiline strings may be incomplete. |
 
-The [language registry](../gpui/src/editor/languages.rs) lists all 131 modes and their file extensions. Automatic and Plain Text are separate controls. The 35 Tree-sitter languages include Astro, CMake, Diff, EJS, Elixir, ERB, GraphQL, Kotlin, Lua, Makefile, PHP, Protocol Buffers, Scala and Zig, which previously used local rules. Syntect adds AppleScript, Assembly (x86), Fish, Fortran, F#, Groovy, Julia, MATLAB, Sass, SCSS, Solidity, Vue and more.
+AutoIt, COBOL, VHDL, Inno Setup and Intel HEX use line-based folding and outlines in documents up to 2 MiB. Intel HEX groups data records and lists addresses. A valid Intel HEX opening record can also identify an extensionless file.
+
+The [language registry](../gpui/src/editor/languages.rs) lists all 136 modes and their file extensions. Automatic and Plain Text are separate controls. The 35 Tree-sitter languages include Astro, CMake, Diff, EJS, Elixir, ERB, GraphQL, Kotlin, Lua, Makefile, PHP, Protocol Buffers, Scala and Zig, which previously used local rules. Syntect adds AppleScript, Assembly (x86), Fish, Fortran, F#, Groovy, Julia, MATLAB, Sass, SCSS, Solidity, Vue and more.
 
 ### Daily editing in 0.7.0
 
@@ -282,15 +292,17 @@ Duplicate, Delete and Move use the current line or complete selected lines. Form
 
 ### Character encoding
 
-Choose **File → Open with Encoding** to read a file in a specific character set. If you already opened it, use **Encoding → Reopen with Encoding** on a saved tab. A byte order mark (BOM) takes priority. A successful reload clears Undo and updates the recent file entry. A failed decode leaves the open buffer intact. The paged viewer and log monitor require UTF-8.
+Choose **File → Open with Encoding** to read a file in a specific character set. If you already opened it, use **Encoding → Reopen with Encoding** on a saved tab. A byte order mark (BOM) takes priority. A successful reload clears Undo and updates the recent file entry. A failed decode leaves the open buffer intact. The paged viewer supports UTF-8 and BOM-marked UTF-16. Log monitoring requires UTF-8.
 
-**Encoding → Convert to…** sets the next save format. The selection travels with unsaved drafts. Use **Save a Copy As…** to preserve the original file. A save is blocked if the chosen encoding cannot reproduce your text. **Preferences → New Document** uses the same 22 output choices.
+**Encoding → Convert to…** sets the next save format. The selection travels with unsaved drafts. Use **Save a Copy As…** to preserve the original file. A save is blocked if the chosen encoding cannot reproduce your text. **Preferences → New Document** uses the same 49 output choices.
 
 | Family | Available formats |
 | --- | --- |
 | Unicode | UTF-8 with or without BOM, UTF-16 LE or BE with BOM |
 | Windows | Windows-1250 through Windows-1258, Windows-874 |
-| Other single-byte formats | KOI8-R, ISO-8859-15, Macintosh |
+| ISO-8859 | Parts 1 through 9 and 13 through 15, including Turkish ISO-8859-9 |
+| DOS | 437, 720, 737, 775, 850, 852, 855, 857, 858, 860–863, 865, 866 and 869 |
+| Other single-byte formats | KOI8-R, Macintosh |
 | East Asian | Shift_JIS, EUC-JP, EUC-KR, Big5, GB18030 |
 
 The active tab checks disk metadata every two seconds. A banner warns about changes or a missing file. Reload replaces a clean buffer and clears undo history. If you edited the tab, save a copy under a new name or deliberately discard the edits before reopening. The original revision check still runs on save.
@@ -428,7 +440,17 @@ Mark All with Bookmark line and Invert Bookmarks allow up to 10,000 resulting bo
 - **Save All** applies to the current window. Disk replacements protect open documents and project files across all windows. Settings, custom keyboard shortcuts and user-defined languages are shared.
 - Use **⌘Q** to keep all windows together with local recovery enabled. Each window reopens with its own tabs, active document, folder roots and projects. Split and clone layouts retain both panes, the active side and scroll positions when the referenced tabs can be restored. Closing a window while others remain removes it from the session. NotepadRR asks before discarding unsaved changes in that window.
 
+### View controls and panels
+
+- Right-click a tab and choose **Tab Color**. Five colors and **No Color** are available. Colors follow tabs through local recovery and saved sessions.
+- In a split or cloned view, choose **View → Synchronize Views**. Horizontal and vertical linking start off. Align the documents first, enable an axis, then scroll the active editor. The other pane keeps its initial relative offset where possible. Zoom is linked by default. Turn it off to change each pane independently with the zoom commands.
+- **View → Fold Level** and **Unfold Level** act on one nesting depth from 1 to 8. **Distraction Free Mode** hides toolbars, tabs and panels. Press Escape or use the title bar to return.
+- **Edit → Clipboard History** keeps up to 24 different text selections copied or cut in this app. Double-click to paste into an editable tab. History is shared across windows in memory and cleared on quit. The limits are 256 KiB per entry and 1 MiB total. Use **Clear** to remove sensitive text immediately.
+- **Edit → Character Panel** displays the first 256 code points. Click a value to insert its representation, or type a decimal value, `U+1F980` or `0x1F980` to insert a Unicode character.
+
 ### Saved sessions
+
+**File → Load Session…** also recognizes Notepad++ XML. **File → Export Notepad++ Session…** writes a new XML file with file references, selected tabs, views, scroll positions, selections, bookmarks, folds and tab colors. Save your documents before exporting a session. Session files omit drafts and backup contents. XML paths may be absolute Mac paths or relative to the XML folder. Windows drive letters and UNC paths are skipped. Adjust the paths on a copy of the session when moving between machines. The two-pane model restores the active pair or a clone when possible. A changed document, different wrapping or an unavailable fold can shift the restored view.
 
 Choose **File → Save Session…** and select an unused filename such as `work.nrrsession`. The file records the current window’s absolute file paths, active document, cursor and scroll positions, page numbers, bookmarks, read-only locks, pins, wrapping, language overrides, decoding hints and pane layout. It omits untitled tabs, unsaved text, file contents, project trees and recent history. Save edits separately if you want to open them later. Anyone who reads this file can see the saved paths.
 

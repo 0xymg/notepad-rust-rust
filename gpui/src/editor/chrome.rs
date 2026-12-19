@@ -68,6 +68,13 @@ impl Pad {
             .children(self.tabs.iter().enumerate().map(|(i, tab)| {
                 let active = i == self.active;
                 let pinned = tab.pinned;
+                let selected_color = tab.tab_color;
+                let swatch = selected_color.and_then(|c| {
+                    [0xf06362, 0xf5a639, 0x3bb782, 0x5297f8, 0xaa81ec]
+                        .get(c as usize)
+                        .copied()
+                });
+                let tr = i18n::labels(prefs.turkish);
                 let id = tab.editor.entity_id();
                 let target = cx.weak_entity();
                 let path = tab
@@ -95,7 +102,9 @@ impl Pad {
                     .h(px(height))
                     .relative()
                     .border_t_2()
-                    .border_color(rgb(if active && prefs.active_stripe {
+                    .border_color(rgb(if let Some(color) = swatch {
+                        color
+                    } else if active && prefs.active_stripe {
                         accent
                     } else if active {
                         bg
@@ -180,10 +189,10 @@ impl Pad {
                                 .child(icon("icons/close.svg", 12.)),
                         )
                     })
-                    .context_menu(move |menu, _, _| {
+                    .context_menu(move |menu, w, cx| {
                         let item = |title: &'static str| {
                             let target = target.clone();
-                            PopupMenuItem::new(title).on_click(move |_, w, cx| {
+                            PopupMenuItem::new(tr(title)).on_click(move |_, w, cx| {
                                 let _ = target.update(cx, |p, cx| {
                                     let Some(index) =
                                         p.tabs.iter().position(|t| t.editor.entity_id() == id)
@@ -201,11 +210,38 @@ impl Pad {
                                 });
                             })
                         };
+                        let color_target = target.clone();
                         menu.item(item(if pinned { "Unpin Tab" } else { "Pin Tab" }))
                             .separator()
                             .item(item("Move Tab to New Window"))
                             .item(item("Move Tab to Other Window…"))
                             .item(item("Clone to Other View"))
+                            .submenu(tr("Tab Color"), w, cx, move |menu, _, _| {
+                                ["Red", "Orange", "Green", "Blue", "Purple", "No Color"]
+                                    .into_iter()
+                                    .enumerate()
+                                    .fold(menu, |menu, (i, label)| {
+                                        let color = (i < 5).then_some(i as u8);
+                                        let target = color_target.clone();
+                                        menu.item(
+                                            PopupMenuItem::new(tr(label))
+                                                .checked(selected_color == color)
+                                                .on_click(move |_, _, cx| {
+                                                    let _ = target.update(cx, |p, cx| {
+                                                        if let Some(tab) = p
+                                                            .tabs
+                                                            .iter_mut()
+                                                            .find(|t| t.editor.entity_id() == id)
+                                                        {
+                                                            tab.tab_color = color;
+                                                            p.schedule(cx);
+                                                            cx.notify();
+                                                        }
+                                                    });
+                                                }),
+                                        )
+                                    })
+                            })
                             .separator()
                             .item(item("Close"))
                     })

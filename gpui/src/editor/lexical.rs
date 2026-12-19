@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 mod rules;
+pub(super) mod structure;
 
 fn custom(def: &UserLanguage) -> Result<Rules, regex::Error> {
     let line = format!("{}.*", regex::escape(&def.line_comment));
@@ -60,6 +61,9 @@ fn custom(def: &UserLanguage) -> Result<Rules, regex::Error> {
 }
 
 pub(super) fn validate(def: &UserLanguage) -> Result<(), String> {
+    if def.grammar.is_some() {
+        return udl::grammar::validate(def);
+    }
     custom(def)
         .map(|_| ())
         .map_err(|_| "The keyword list is too complex. Try fewer words.".to_string())
@@ -69,6 +73,9 @@ pub(super) fn for_language(defs: &[UserLanguage], id: &str) -> InputHighlighterF
     let Some(def) = udl::find(defs, id) else {
         return factory();
     };
+    if def.grammar.is_some() {
+        return udl::grammar::factory(def);
+    }
     let name = udl::id(def);
     let rules = custom(def).ok();
     Rc::new(move |id| {
@@ -80,6 +87,7 @@ pub(super) fn for_language(defs: &[UserLanguage], id: &str) -> InputHighlighterF
             rules: Cow::Owned(rules.clone()?),
             text: Rope::new(),
             ends: RefCell::default(),
+            folds: RefCell::default(),
         }))
     })
 }
@@ -192,6 +200,7 @@ struct Lexer {
     text: Rope,
     // State at the end of each visited line. No token data retained for hidden rows.
     ends: RefCell<Vec<bool>>,
+    folds: RefCell<Option<Vec<FoldRange>>>,
 }
 
 impl Lexer {
@@ -201,12 +210,43 @@ impl Lexer {
             rules: Cow::Borrowed(rules),
             text: Rope::new(),
             ends: RefCell::default(),
+            folds: RefCell::default(),
         }
     }
 
     fn reset(&mut self, text: &Rope, from: usize) {
         self.text = text.clone();
         self.ends.get_mut().truncate(from);
+        self.folds.get_mut().take();
+    }
+
+    fn line(&self, line: &str, in_block: bool, mut emit: impl FnMut(Range<usize>, Class)) -> bool {
+        if self.id.as_ref() == "autoit" {
+            let (comment, next) = structure::autoit_comment(line, in_block);
+            if comment {
+                emit(0..line.len(), "comment");
+                return next;
+            }
+        } else if self.id.as_ref() == "ihex"
+            && let Some(record) = languages::hex_record(line)
+        {
+            let start = line.len() - line.trim_start().len() + 1;
+            let checksum = record.len() - 2;
+            for (range, kind) in [
+                (start - 1..start, "operator"),
+                (start..start + 2, "number"),
+                (start + 2..start + 6, "property"),
+                (start + 6..start + 8, "keyword"),
+                (start + 8..start + checksum, "string"),
+                (start + checksum..start + record.len(), "constant"),
+            ] {
+                if !range.is_empty() {
+                    emit(range, kind);
+                }
+            }
+            return false;
+        }
+        self.rules.line(line, in_block, emit)
     }
 
     fn visit(&self, range: &Range<usize>, mut emit: impl FnMut(Range<usize>, Class)) {
@@ -219,7 +259,9 @@ impl Lexer {
             .offset_to_point(range.end.min(self.text.len()) - 1)
             .row;
         let mut ends = self.ends.borrow_mut();
-        let begin = if self.rules.block.is_some() {
+        let autoit = self.id.as_ref() == "autoit";
+        let multiline = autoit || self.rules.block.is_some();
+        let begin = if multiline {
             first.min(ends.len())
         } else {
             first
@@ -240,13 +282,16 @@ impl Lexer {
                 }
             };
             if row < first {
-                let (open, close) = self.rules.block.as_ref().unwrap();
-                if line.contains(if in_block { close } else { open }) {
+                if autoit {
+                    in_block = structure::autoit_comment(line, in_block).1;
+                } else if let Some((open, close)) = &self.rules.block
+                    && line.contains(if in_block { close } else { open })
+                {
                     in_block = self.rules.line(line, in_block, |_, _| {});
                 }
             } else {
                 let offset = self.text.line_start_offset(row);
-                in_block = self.rules.line(line, in_block, |span, class| {
+                in_block = self.line(line, in_block, |span, class| {
                     let hit =
                         (offset + span.start).max(range.start)..(offset + span.end).min(range.end);
                     if !hit.is_empty() {
@@ -254,7 +299,7 @@ impl Lexer {
                     }
                 });
             }
-            if self.rules.block.is_some() && row == ends.len() {
+            if multiline && row == ends.len() {
                 ends.push(in_block);
             }
         }
@@ -305,8 +350,18 @@ impl InputHighlighter for Lexer {
         }
         runs
     }
-    fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
-        Vec::new()
+    fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange> {
+        if text.len() > structure::MAX_BYTES || !structure::supports(&self.id) {
+            return Vec::new();
+        }
+        self.folds
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                structure::analyze(&self.id, &text.to_string(), 0)
+                    .unwrap()
+                    .folds
+            })
+            .clone()
     }
 }
 

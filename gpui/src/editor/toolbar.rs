@@ -85,7 +85,13 @@ impl Tool {
         self.active = active;
         self
     }
-    fn draw(self, colors: Colors, large: bool, cx: &Context<Pad>) -> impl IntoElement + use<> {
+    fn draw(
+        self,
+        colors: Colors,
+        large: bool,
+        turkish: bool,
+        cx: &Context<Pad>,
+    ) -> impl IntoElement + use<> {
         let Self {
             name,
             icon,
@@ -94,17 +100,18 @@ impl Tool {
             enabled,
         } = self;
         let Colors { line, ink, .. } = colors;
+        let translated = i18n::labels(turkish)(name);
         div()
             .id(name)
             .role(Role::Button)
-            .aria_label(name)
+            .aria_label(translated)
             .size(px(if large { 33. } else { 27. }))
             .rounded(px(5.))
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
-            .tooltip(move |w, cx| Tooltip::new(name).build(w, cx))
+            .tooltip(move |w, cx| Tooltip::new(translated).build(w, cx))
             .when(active, |s| s.bg(rgb(line)))
             .when(!enabled, |s| s.opacity(0.33))
             .when(enabled, |s| {
@@ -283,7 +290,11 @@ impl Pad {
                         .bg(rgb(colors.line)),
                 );
             }
-            groups = groups.children(group.into_iter().map(|tool| tool.draw(colors, large, cx)));
+            groups = groups.children(
+                group
+                    .into_iter()
+                    .map(|tool| tool.draw(colors, large, self.settings.prefs.turkish, cx)),
+            );
         }
         div()
             .flex()
@@ -319,7 +330,7 @@ impl Pad {
                         state
                             .fixed()
                             .into_iter()
-                            .map(|tool| tool.draw(colors, large, cx)),
+                            .map(|tool| tool.draw(colors, large, self.settings.prefs.turkish, cx)),
                     ),
             )
     }

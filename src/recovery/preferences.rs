@@ -49,6 +49,7 @@ pub use crate::encoding::Encoding as NewEncoding;
 #[serde(default)]
 pub struct Preferences {
     pub appearance: Appearance,
+    pub turkish: bool,
     pub font: Typeface,
     pub size: u8,
     pub indent: u8,
@@ -91,6 +92,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             appearance: Appearance::System,
+            turkish: false,
             font: Typeface::Menlo,
             size: 13,
             indent: 4,
@@ -168,6 +170,34 @@ pub struct UserLanguage {
     pub block_end: String,
     pub function_word: String,
     pub ignore_case: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grammar: Option<UserLanguageGrammar>,
+}
+
+/// Structured rules from a Notepad++ UDL 2.x definition.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserLanguageGrammar {
+    pub keywords: [Vec<String>; 8],
+    pub prefix: [bool; 8],
+    pub operators: [Vec<String>; 2],
+    pub comments: [Vec<String>; 5],
+    pub delimiters: [[Vec<String>; 3]; 8],
+    pub folders: [[Vec<String>; 3]; 3],
+    pub styles: BTreeMap<String, UserTokenStyle>,
+    pub fold_comments: bool,
+    pub fold_compact: bool,
+    pub pure_line_comment: u8,
+    pub decimal_separator: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserTokenStyle {
+    pub foreground: Option<u32>,
+    pub background: Option<u32>,
+    pub font: Option<u8>,
+    pub nesting: u32,
 }
 
 const LANGUAGES: &str = "languages-v1.json";
@@ -254,11 +284,24 @@ mod tests {
         let old: Preferences = serde_json::from_str(r#"{"size":14}"#).unwrap();
         assert_eq!(old.completion_min, 3);
         assert!(old.auto_complete);
+        let legacy: UserLanguage =
+            serde_json::from_str(r#"{"name":"Legacy","keywords":"if else"}"#).unwrap();
+        assert!(legacy.grammar.is_none());
         let mut data = vec![UserLanguage {
             name: "Örnek".into(),
             keywords: "name ".repeat(2000),
             ..Default::default()
         }];
+        let mut grammar = UserLanguageGrammar::default();
+        grammar.keywords[0].push("end if".into());
+        grammar.styles.insert(
+            "KEYWORDS1".into(),
+            UserTokenStyle {
+                foreground: Some(0x10ff15),
+                ..Default::default()
+            },
+        );
+        data[0].grammar = Some(grammar);
         store.save_languages(&data).unwrap();
         assert_eq!(store.languages().unwrap(), data);
         data[0].keywords = "x".repeat(LANGUAGE_BYTES as usize);
@@ -317,6 +360,7 @@ mod tests {
             font: Typeface::Monaco,
             numbers: false,
             indent: 2,
+            turkish: true,
             hard_tabs: true,
             whitespace: true,
             toolbar: false,

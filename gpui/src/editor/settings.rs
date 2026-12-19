@@ -54,6 +54,7 @@ pub(super) struct Settings {
 
 #[derive(Clone, Copy)]
 pub(super) enum Change {
+    Turkish(bool),
     Theme(Appearance),
     Font(Typeface),
     Zoom(i8),
@@ -98,6 +99,7 @@ pub(super) enum Change {
 impl Change {
     fn apply(self, prefs: &mut Preferences) {
         match self {
+            Self::Turkish(v) => prefs.turkish = v,
             Self::Theme(v) => prefs.appearance = v,
             Self::Font(v) => prefs.font = v,
             Self::Zoom(step) => prefs.zoom(step),
@@ -210,6 +212,12 @@ impl Pad {
 
     fn apply_settings(&mut self, prefs: Preferences, w: &mut Window, cx: &mut Context<Self>) {
         let old = std::mem::replace(&mut self.settings.prefs, prefs);
+        if old.turkish != prefs.turkish {
+            self.frame.dirty = true;
+        }
+        if old.size != prefs.size {
+            self.views.sizes = [None; 2];
+        }
         if old.appearance != prefs.appearance {
             self.settings.sync_theme(w, cx);
         }
@@ -234,6 +242,7 @@ impl Pad {
                         &self.definitions,
                         prefs,
                         paged,
+                        tab.file.as_ref().map(Source::path),
                     );
                 });
             }
@@ -348,7 +357,7 @@ impl Pad {
                     .border_b_1()
                     .border_color(rgb(line))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(title)
+                    .child(i18n::labels(self.settings.prefs.turkish)(title))
                     .child(
                         div()
                             .id("close-tool")
@@ -451,12 +460,13 @@ impl Pad {
             muted,
         } = colors;
         let prefs = self.settings.prefs;
+        let tr = i18n::labels(prefs.turkish);
         let page = self.settings.page;
         let button = |label: &'static str| {
             div()
                 .id(label)
                 .role(Role::Button)
-                .aria_label(label)
+                .aria_label(tr(label))
                 .cursor_pointer()
                 .rounded_md()
                 .px_3()
@@ -465,13 +475,13 @@ impl Pad {
                 .border_color(rgb(line))
                 .bg(rgb(bg))
                 .hover(move |s| s.bg(rgb(line)))
-                .child(label)
+                .child(tr(label))
         };
         let option = |label: &'static str, active: bool, action: Change| {
             div()
                 .id(label)
                 .role(Role::Button)
-                .aria_label(label)
+                .aria_label(tr(label))
                 .cursor_pointer()
                 .rounded_md()
                 .h(px(27.))
@@ -483,7 +493,7 @@ impl Pad {
                 .text_color(rgb(if active { bg } else { ink }))
                 .when(active, |s| s.bg(rgb(ink)))
                 .when(!active, |s| s.hover(move |s| s.bg(rgb(soft))))
-                .child(label)
+                .child(tr(label))
                 .on_click(cx.listener(move |p, _, w, cx| p.change_settings(action, w, cx)))
         };
         let row = || div().flex().flex_wrap().gap_1().items_center();
@@ -504,14 +514,14 @@ impl Pad {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(muted))
                         .mb_1()
-                        .child(title),
+                        .child(tr(title)),
                 )
         };
         let check = |label: &'static str, active: bool, change: Change| {
             div()
                 .id(label)
                 .role(Role::Button)
-                .aria_label(label)
+                .aria_label(tr(label))
                 .aria_selected(active)
                 .flex()
                 .items_center()
@@ -530,7 +540,7 @@ impl Pad {
                         .border_color(rgb(if active { ink } else { muted }))
                         .when(active, |s| s.bg(rgb(ink)).text_color(rgb(bg)).child("✓")),
                 )
-                .child(label)
+                .child(tr(label))
                 .on_click(cx.listener(move |p, _, w, cx| p.change_settings(change, w, cx)))
         };
         let fonts = || {
@@ -566,7 +576,7 @@ impl Pad {
             div()
                 .id(label)
                 .role(Role::Button)
-                .aria_label(label)
+                .aria_label(tr(label))
                 .aria_selected(active)
                 .flex()
                 .items_center()
@@ -587,7 +597,7 @@ impl Pad {
                             s.child(div().rounded_full().size(px(8.)).bg(rgb(ink)))
                         }),
                 )
-                .child(label)
+                .child(tr(label))
                 .on_click(cx.listener(move |p, _, w, cx| p.change_settings(change, w, cx)))
         };
         let pair = || row().items_start().gap_3();
@@ -604,6 +614,9 @@ impl Pad {
         let panel = div().flex().flex_col().gap_3();
         let panel = match page {
             Page::General => centered()
+                .child(group("Interface language").child(row()
+                    .child(option("English",!prefs.turkish,Change::Turkish(false)))
+                    .child(option("Türkçe",prefs.turkish,Change::Turkish(true)))))
                 .child(group("Status Bar").child(check("Show status bar",prefs.status_bar,Change::Status(!prefs.status_bar))))
                 .child(group("Document List")
                     .child(check("Show extension column",prefs.list_ext,Change::ListExt(!prefs.list_ext)))
@@ -642,12 +655,12 @@ impl Pad {
             Page::Indentation => panel.child(pair().child(column("Indent Settings")
                 .child(radio("Spaces",!prefs.hard_tabs,Change::Tabs(false)))
                 .child(radio("Tabs",prefs.hard_tabs,Change::Tabs(true)))
-                .child(row().child("Tab size").children([("2",2),("4",4),("8",8)].map(|(name,n)|option(name,prefs.indent==n,Change::Indent(n))))))
+                .child(row().child(tr("Tab size")).children([("2",2),("4",4),("8",8)].map(|(name,n)|option(name,prefs.indent==n,Change::Indent(n))))))
                 .child(column("Auto-indent")
                     .child(radio("None",!prefs.smart_indent,Change::SmartIndent(false)))
                     .child(radio("Smart",prefs.smart_indent,Change::SmartIndent(true))))),
             Page::Recent => centered().child(group("Recent Files History")
-                .child(row().child("Max. number of entries")
+                .child(row().child(tr("Max. number of entries"))
                     .child(option("−",false,Change::HistoryLimit(prefs.recent_limit.saturating_sub(1))))
                     .child(div().w(px(25.)).text_center().child(prefs.recent_limit.to_string()))
                     .child(option("+",false,Change::HistoryLimit((prefs.recent_limit+1).min(30))))
@@ -661,12 +674,16 @@ impl Pad {
                     })))),
             Page::FileAssociation => centered()
                 .child(group("Default editor")
-                    .child("Choose which file extensions open in NotepadRR. Search by extension or language and check the current default app.")
+                    .child(tr("Choose which file extensions open in NotepadRR. Search by extension or language and check the current default app."))
                     .child(row().child(button("Manage file associations…")
                         .on_click(cx.listener(|p,_,_,_| finder::manage_associations(&p.definitions)))))
-                    .child("To switch back, use Finder → Get Info → Open with → Change All."))
+                    .child(tr("To switch back, use Finder → Get Info → Open with → Change All.")))
                 .child(group("Finder context menu")
-                    .child(if self.settings.finder_enabled {
+                     .child(if prefs.turkish && self.settings.finder_enabled {
+                        "Etkin. Yeni dosya oluşturmak için klasörün boş alanına, NotepadRR ile açmak için bir metin dosyasına sağ tıklayın.".to_owned()
+                    } else if prefs.turkish {
+                        "Kapalı. Giriş Öğeleri ve Uzantılar bölümünde NotepadRR yanındaki ⓘ düğmesine tıklayıp Dosya Sağlayıcı'yı etkinleştirin.".to_owned()
+                    } else if self.settings.finder_enabled {
                         format!("Enabled. Right-click a folder background for New File or a text file for Open with {}.", PRODUCT.trim())
                     } else {
                         format!("Off. In Login Items & Extensions, find {} (nrr) under By App. Click ⓘ and enable File Provider (Finder on earlier macOS versions).", PRODUCT.trim())
@@ -674,11 +691,11 @@ impl Pad {
                     .child(row().child(button("Manage Finder Extensions…")
                         .on_click(cx.listener(|_,_,_,_| finder::manage_extension())))
                         .child(button("Refresh").on_click(cx.listener(|p,_,_,cx|p.refresh_finder_status(cx)))))),
-            Page::Language if self.tabs.is_empty() => centered().child("Open a document to choose its language."),
+            Page::Language if self.tabs.is_empty() => centered().child(tr("Open a document to choose its language.")),
             Page::Language => {
                 let t = &self.tabs[self.active];
                 let label = syntax::label(&t.editor.read(cx).language_name());
-                centered().child(group("Language Menu").child("Current document")
+                centered().child(group("Language Menu").child(tr("Current document"))
                     .child(row().child(syntax::language_button(t,label,&self.definitions,cx)))
                     .when(cfg!(feature="syntax"), |p|p.child(row().child(button("Define your language…").on_click(cx.listener(|p,_,w,cx|p.design_language(w,cx)))))))
             }
@@ -696,23 +713,23 @@ impl Pad {
                     .child(radio("Language keywords",prefs.completion_keywords&&!prefs.completion_words,Change::Sources(true,false)))
                     .child(radio("Word completion",!prefs.completion_keywords&&prefs.completion_words,Change::Sources(false,true)))
                     .child(radio("Keywords and words",prefs.completion_keywords&&prefs.completion_words,Change::Sources(true,true))))
-                    .child(div().flex().flex_col().gap_1().child("From character")
+                    .child(div().flex().flex_col().gap_1().child(tr("From character"))
                         .child(row().child(option("−",false,Change::Minimum(prefs.completion_min.saturating_sub(1).max(1))))
                             .child(div().w(px(22.)).text_center().child(prefs.completion_min.to_string()))
                             .child(option("+",false,Change::Minimum((prefs.completion_min+1).min(9))))))))
-                .child("Control-Space shows suggestions on demand."),
+                .child(tr("Control-Space shows suggestions on demand.")),
             Page::Backup => panel.child(group("Session snapshot and periodic backup")
                 .child(self.recovery.label().to_owned())
                 .child(row().child(button("Toggle local recovery…").on_click(cx.listener(|p,_,w,cx| p.toggle_recovery(w,cx))))))
-                .child("Recovery stores unsaved text locally. Turning it off removes the saved session.")
+                .child(tr("Recovery stores unsaved text locally. Turning it off removes the saved session."))
                 .child(group("Backup on save")
                     .child(check("Keep a copy of the previous version", prefs.backup_on_save, Change::BackupOnSave(!prefs.backup_on_save)))
-                    .child("Applies to Save and Save All. Copies stay on this Mac until you delete them.")
+                    .child(tr("Applies to Save and Save All. Copies stay on this Mac until you delete them."))
                     .child(row().child(button("Show Backups in Finder").on_click(cx.listener(|p,_,_,cx|p.show_backups(cx)))))),
             Page::Style => panel.child(themes()).child(row().items_start()
                 .child(div().min_w(px(155.)).flex_1().flex().flex_col().gap_3().border_1().rounded_md().border_color(rgb(line)).p_3()
-                    .child(group("Language").child("Global Styles"))
-                    .child(group("Style").child(div().px_2().py_1().bg(rgb(soft)).child("Default Style"))))
+                    .child(group("Language").child(tr("Global Styles")))
+                    .child(group("Style").child(div().px_2().py_1().bg(rgb(soft)).child(tr("Default Style")))))
                 .child(div().flex().flex_col().gap_3().flex_1().min_w(px(250.))
                     .child(fonts()).child(size())
                     .child(group("Preview").child(div().bg(rgb(soft)).rounded_md().px_3().py_2()
@@ -730,7 +747,7 @@ impl Pad {
         }
         let sidebar = div()
             .id("preferences-sections")
-            .w(px(168.))
+            .w(px(if prefs.turkish { 194. } else { 168. }))
             .flex_shrink_0()
             .overflow_y_scroll()
             .bg(rgb(bg))
@@ -746,7 +763,7 @@ impl Pad {
                             div()
                                 .id(label)
                                 .role(Role::Button)
-                                .aria_label(label)
+                                .aria_label(tr(label))
                                 .aria_selected(page == id)
                                 .cursor_pointer()
                                 .px_2()
@@ -756,7 +773,7 @@ impl Pad {
                                 .rounded_sm()
                                 .when(page == id, |s| s.bg(rgb(ink)).text_color(rgb(bg)))
                                 .when(page != id, |s| s.hover(move |s| s.bg(rgb(line))))
-                                .child(label)
+                                .child(tr(label))
                                 .on_click(cx.listener(move |p, _, _, cx| {
                                     p.settings.page = id;
                                     p.refresh_finder_status(cx);
@@ -792,12 +809,12 @@ impl Pad {
                     .border_b_1()
                     .border_color(rgb(line))
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Preferences")
+                    .child(tr("Preferences"))
                     .child(
                         div()
                             .id("close-preferences")
                             .role(Role::Button)
-                            .aria_label("Close preferences")
+                            .aria_label(tr("Close preferences"))
                             .cursor_pointer()
                             .px_1()
                             .rounded_sm()

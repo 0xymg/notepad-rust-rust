@@ -3,6 +3,9 @@ mod desktop;
 mod file_actions;
 mod frame;
 mod history;
+mod i18n;
+mod panels;
+mod views;
 pub(crate) use desktop::route_files;
 use file_actions::{SaveMode, SaveResult};
 mod shortcuts;
@@ -83,6 +86,8 @@ actions!(
         NextResult,
         PreviousResult,
         CompleteWord,
+        SignatureHint,
+        ExportNppSession,
         GoLine,
         RecentFiles,
         ReopenClosed,
@@ -204,6 +209,8 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("shift-f2", PreviousMark, None),
         KeyBinding::new("cmd-alt-c", ColumnCursors, None),
         KeyBinding::new("cmd-shift-c", ColumnEditor, None),
+        KeyBinding::new("cmd-alt-i", SignatureHint, Some("Input && mode == editor")),
+        KeyBinding::new("cmd-shift-f11", views::FocusMode, None),
         KeyBinding::new(
             "cmd-/",
             transform::Edit(transform::Op::ToggleLineComment),
@@ -250,12 +257,20 @@ pub fn register(cx: &mut App) {
     ]);
 }
 
-fn native_menus(items: Vec<Menu>, cx: &mut App) {
+fn native_menus(items: Vec<Menu>, turkish: bool, cx: &mut App) {
+    let tr = i18n::labels(turkish);
     let app_menu = Menu::new(PRODUCT.trim()).items([
-        MenuItem::action("Check for Updates…", CheckUpdates),
-        MenuItem::action("Settings…", ShowSettings),
+        MenuItem::action(tr("Check for Updates…"), CheckUpdates),
+        MenuItem::action(tr("Settings…"), ShowSettings),
         MenuItem::Separator,
-        MenuItem::action(format!("Quit {}", PRODUCT.trim()), Quit),
+        MenuItem::action(
+            if turkish {
+                format!("{} uygulamasından çık", PRODUCT.trim())
+            } else {
+                format!("Quit {}", PRODUCT.trim())
+            },
+            Quit,
+        ),
     ]);
     cx.set_menus(std::iter::once(app_menu).chain(items));
 }
@@ -266,6 +281,9 @@ struct ViewChecks {
     folders: bool,
     map: bool,
     documents: bool,
+    clipboard: bool,
+    characters: bool,
+    views: views::Options,
 }
 
 fn settings_menu() -> Menu {
@@ -290,17 +308,35 @@ struct ReopenAs(Encoding);
 #[action(namespace = rspad, no_json)]
 struct ConvertTo(Encoding);
 
+fn encoding_items(
+    include: impl Fn(Encoding) -> bool,
+    action: impl Fn(Encoding) -> MenuItem,
+) -> Vec<MenuItem> {
+    let (mut main, mut iso, mut dos) = (Vec::new(), Vec::new(), Vec::new());
+    for &enc in Encoding::ALL.iter() {
+        if !include(enc) {
+            continue;
+        }
+        let group = if enc.label().starts_with("ISO-8859-") {
+            &mut iso
+        } else if enc.label().starts_with("DOS-") {
+            &mut dos
+        } else {
+            &mut main
+        };
+        group.push(action(enc));
+    }
+    for (name, items) in [("ISO-8859", iso), ("DOS", dos)] {
+        if !items.is_empty() {
+            main.push(MenuItem::submenu(Menu::new(name).items(items)));
+        }
+    }
+    main
+}
+
 fn input_encoding_menu(name: &'static str, action: impl Fn(Encoding) -> MenuItem) -> MenuItem {
     // A BOM is always detected, even when the user requested a legacy decoder.
-    MenuItem::submenu(
-        Menu::new(name).items(
-            Encoding::ALL
-                .iter()
-                .copied()
-                .filter(|e| *e != Encoding::Utf8Bom)
-                .map(action),
-        ),
-    )
+    MenuItem::submenu(Menu::new(name).items(encoding_items(|e| e != Encoding::Utf8Bom, action)))
 }
 
 fn encoding_menu(tab: Option<&Tab>) -> Menu {
@@ -318,22 +354,17 @@ fn encoding_menu(tab: Option<&Tab>) -> Menu {
         MenuItem::action("Convert to UTF-8 BOM", Encode1).checked(output == Some("UTF-8 BOM")),
         MenuItem::action("Convert to UTF-16 LE", Encode2).checked(output == Some("UTF-16 LE")),
         MenuItem::action("Convert to UTF-16 BE", Encode3).checked(output == Some("UTF-16 BE")),
-        MenuItem::submenu(
-            Menu::new("Convert to Character Set").items(
-                Encoding::ALL
-                    .iter()
-                    .copied()
-                    .filter(|e| e.is_legacy())
-                    .map(|e| {
-                        let item = match e {
-                            Encoding::Western => MenuItem::action(e.label(), Encode4),
-                            Encoding::Turkish => MenuItem::action(e.label(), Encode5),
-                            _ => MenuItem::action(e.label(), ConvertTo(e)),
-                        };
-                        item.checked(output == Some(e.label()))
-                    }),
-            ),
-        ),
+        MenuItem::submenu(Menu::new("Convert to Character Set").items(encoding_items(
+            |e| e.is_legacy(),
+            |e| {
+                let item = match e {
+                    Encoding::Western => MenuItem::action(e.label(), Encode4),
+                    Encoding::Turkish => MenuItem::action(e.label(), Encode5),
+                    _ => MenuItem::action(e.label(), ConvertTo(e)),
+                };
+                item.checked(output == Some(e.label()))
+            },
+        ))),
     ])
 }
 
@@ -365,6 +396,7 @@ fn file_menu(has_document: bool, paged: bool) -> Menu {
             MenuItem::action("Save a Copy As…", SaveCopy),
             MenuItem::action("Save All", SaveAll),
             MenuItem::action("Save Session…", SaveSession),
+            MenuItem::action("Export Notepad++ Session…", ExportNppSession),
             MenuItem::action("Rename…", RenameFile),
             MenuItem::action("Move to Trash…", MoveToTrash),
             MenuItem::Separator,
@@ -406,6 +438,11 @@ fn document_menus(
                 MenuItem::action("Select All", input::SelectAll),
                 MenuItem::Separator,
                 MenuItem::action("Complete Word", CompleteWord),
+                MenuItem::action("Function Parameters", SignatureHint),
+                MenuItem::action("Clipboard History", panels::ToggleClipboardHistory)
+                    .checked(checks.clipboard),
+                MenuItem::action("Character Panel", panels::ToggleCharacterPanel)
+                    .checked(checks.characters),
                 MenuItem::action("Column Editor…", ColumnEditor),
                 MenuItem::action("Read Only", ToggleReadOnly)
                     .checked(tabs.get(active).is_some_and(|t| t.read_only)),
@@ -460,6 +497,10 @@ fn document_menus(
             MenuItem::action("Focus Other Editor", SwitchPane),
             MenuItem::action("Compare Editors", CompareTabs),
             MenuItem::Separator,
+            MenuItem::action("Distraction Free Mode", views::FocusMode).checked(checks.views.focus),
+            views::sync_menu(checks.views),
+            views::level_menu(false),
+            views::level_menu(true),
             MenuItem::action("Fold All", Fold),
             MenuItem::action("Unfold All", Unfold),
             MenuItem::action("Toggle Word Wrap", Wrap),
@@ -557,6 +598,8 @@ struct Tab {
     file: Option<Source>,
     title: String,
     pinned: bool,
+    session_view: Option<usize>,
+    tab_color: Option<u8>,
     read_only: bool,
     history: history::History,
     occurrence_session: Option<transform::OccurrenceSession>,
@@ -598,6 +641,8 @@ pub struct Pad {
     documents: documents::Documents,
     writing_files: bool,
     panes: panes::Panes,
+    panels: panels::Panels,
+    views: views::State,
     tape: macros::Tape,
     library: library::Library,
     workspace: Workspace,
@@ -654,6 +699,8 @@ impl Pad {
             documents: Default::default(),
             writing_files: false,
             panes: panes::Panes::default(),
+            panels: panels::Panels::new(cx),
+            views: Default::default(),
             tape: macros::Tape::default(),
             library: library::Library::default(),
             workspace: Workspace::default(),
@@ -785,6 +832,7 @@ impl Pad {
                 &self.definitions,
                 self.settings.prefs,
                 paged,
+                file.as_ref().map(Source::path),
             );
             state
         });
@@ -804,6 +852,8 @@ impl Pad {
             file,
             title,
             pinned: false,
+            session_view: None,
+            tab_color: None,
             read_only: false,
             history: Default::default(),
             occurrence_session: None,
@@ -864,6 +914,14 @@ impl Pad {
                     return;
                 }
                 t.revision += 1;
+                if !t.read_only
+                    && this
+                        .tabs
+                        .get(this.active)
+                        .is_some_and(|tab| tab.editor == *buffer)
+                {
+                    this.refresh_signature(buffer, w, cx);
+                }
                 this.status.clear();
                 this.schedule(cx);
                 cx.notify();
@@ -872,6 +930,7 @@ impl Pad {
         let mut last_map_view = None;
         let mut last_cursor = (editor.read(cx).cursor(), editor.read(cx).selected_range());
         let cursor = cx.observe(editor, move |pad, buffer, cx| {
+            pad.sync_scroll(&buffer, cx);
             let state = buffer.read(cx);
             let current = (state.cursor(), state.selected_range());
             let map_view = pad.map.as_ref().map(|_| {
@@ -1318,6 +1377,8 @@ impl Render for Pad {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_page_line(cx);
         self.sync_clone(cx);
+        self.prepare_views(cx);
+        let focus_mode = self.views.options.focus && !self.tabs.is_empty();
         self.update_menus(w, cx);
         let colors = chrome::Colors::current(cx);
         let chrome::Colors {
@@ -1352,6 +1413,7 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &InstallCli, w, cx| p.install_cli(w, cx)))
             .on_action(cx.listener(|p, _: &LoadSession, w, cx| p.choose_session(w, cx)))
             .on_action(cx.listener(|p, _: &SaveSession, w, cx| p.save_session(w, cx)))
+            .on_action(cx.listener(|p, _: &ExportNppSession, w, cx| p.export_npp_session(w, cx)))
             .on_action(cx.listener(|p, _: &OpenLog, w, cx| p.choose_mode(OpenMode::Log, w, cx)))
             .on_action(cx.listener(|p, _: &Open, w, cx| p.choose("", w, cx)))
             .on_action(cx.listener(|p, _: &CloseTab, w, cx| {
@@ -1389,11 +1451,12 @@ impl Render for Pad {
             .child(self.title_row(colors, w, cx))
             .children(self.update_banner(colors, cx))
             .when(
-                !self.tabs.is_empty() && self.settings.prefs.toolbar,
+                !focus_mode && !self.tabs.is_empty() && self.settings.prefs.toolbar,
                 |root| root.child(self.toolbar(colors, w, cx)),
             )
             .when(
-                !self.settings.prefs.hide_tabs
+                !focus_mode
+                    && !self.settings.prefs.hide_tabs
                     && (!self.settings.prefs.hide_single || self.tabs.len() > 1),
                 |s| s.child(self.tab_strip(colors, cx)),
             );
@@ -1414,6 +1477,22 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &ToggleMap, w, cx| p.toggle_map(w, cx)))
             .on_action(cx.listener(|p, _: &ShowFunctionList, w, cx| p.toggle_outline(w, cx)))
             .on_action(cx.listener(|p, _: &CompleteWord, w, cx| p.complete(w, cx)))
+            .on_action(cx.listener(|p, _: &SignatureHint, w, cx| p.signature_hint(w, cx)))
+            .on_action(cx.listener(|p, _: &panels::ToggleClipboardHistory, _, cx| {
+                p.toggle_clipboard_history(cx)
+            }))
+            .on_action(cx.listener(|p, _: &panels::ToggleCharacterPanel, w, cx| {
+                p.toggle_character_panel(w, cx)
+            }))
+            .capture_action(
+                cx.listener(|p, _: &input::Copy, w, cx| p.collect_editor_clipboard(false, w, cx)),
+            )
+            .capture_action(
+                cx.listener(|p, _: &input::Cut, w, cx| p.collect_editor_clipboard(true, w, cx)),
+            )
+            .on_action(cx.listener(|p, _: &views::FocusMode, _, cx| p.toggle_focus_mode(cx)))
+            .on_action(cx.listener(|p, op: &views::Sync, _, cx| p.toggle_sync(*op, cx)))
+            .on_action(cx.listener(|p, op: &views::Level, _, cx| p.fold_level(*op, cx)))
             .on_action(cx.listener(|p, _: &DefineLanguage, w, cx| p.design_language(w, cx)))
             .on_action(cx.listener(|p, _: &ToggleToolbar, w, cx| {
                 p.change_settings(Change::Toolbar(!p.settings.prefs.toolbar), w, cx)
@@ -1447,15 +1526,9 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &MoveTabRight, _, cx| {
                 p.reorder(p.tabs[p.active].editor.entity_id(), p.active + 1, cx)
             }))
-            .on_action(
-                cx.listener(|p, _: &ZoomIn, w, cx| p.change_settings(Change::Zoom(1), w, cx)),
-            )
-            .on_action(
-                cx.listener(|p, _: &ZoomOut, w, cx| p.change_settings(Change::Zoom(-1), w, cx)),
-            )
-            .on_action(
-                cx.listener(|p, _: &ResetZoom, w, cx| p.change_settings(Change::ResetSize, w, cx)),
-            )
+            .on_action(cx.listener(|p, _: &ZoomIn, w, cx| p.view_zoom(Some(1), w, cx)))
+            .on_action(cx.listener(|p, _: &ZoomOut, w, cx| p.view_zoom(Some(-1), w, cx)))
+            .on_action(cx.listener(|p, _: &ResetZoom, w, cx| p.view_zoom(None, w, cx)))
             .capture_any_mouse_down(cx.listener(|p, e: &MouseDownEvent, w, cx| {
                 if p.panes.review.is_some()
                     || p.find_contains(e.position, w)
@@ -1685,6 +1758,9 @@ impl Render for Pad {
                 } else if p.find.is_some() {
                     p.hide_find(w, cx);
                     cx.stop_propagation();
+                } else if p.views.options.focus {
+                    p.toggle_focus_mode(cx);
+                    cx.stop_propagation();
                 } else if p.results.visible {
                     p.toggle_results(cx);
                     cx.stop_propagation();
@@ -1786,9 +1862,11 @@ impl Render for Pad {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .children(self.document_list(colors, w, cx))
-                    .children(self.folder_panel(colors, w, cx))
-                    .children(self.project_panel(colors, w, cx))
+                    .when(!focus_mode, |s| {
+                        s.children(self.document_list(colors, w, cx))
+                            .children(self.folder_panel(colors, w, cx))
+                            .children(self.project_panel(colors, w, cx))
+                    })
                     .child(
                         div()
                             .flex()
@@ -1797,14 +1875,19 @@ impl Render for Pad {
                             .min_w_0()
                             .child(self.content(line, soft, muted, cx)),
                     )
-                    .children(self.outline_panel(colors, w, cx))
-                    .children(self.map_panel(colors, w, cx)),
+                    .when(!focus_mode, |s| {
+                        s.children(self.outline_panel(colors, w, cx))
+                            .children(self.map_panel(colors, w, cx))
+                            .children(self.utility_panel(colors, w, cx))
+                    }),
             )
-            .children(self.find_results(colors, w, cx))
+            .when(!focus_mode, |s| {
+                s.children(self.find_results(colors, w, cx))
+            })
             .when(
-                self.settings.prefs.status_bar
+                (!focus_mode && self.settings.prefs.status_bar)
                     || self.recovery.warning.is_some()
-                    || !self.status.is_empty(),
+                    || (!focus_mode && !self.status.is_empty()),
                 |s| s.child(self.status_bar(colors, w, cx)),
             )
             .children(self.find_panel(colors, w, cx))

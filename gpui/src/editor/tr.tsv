@@ -1,0 +1,510 @@
+. matches newline	. satır sonuyla eşleşir
+1st Style	1. Stil
+2nd Style	2. Stil
+3rd Style	3. Stil
+4th Style	4. Stil
+5th Style	5. Stil
+Add Block Comment	Blok Yorumu Ekle
+Add Column Cursors	Sütun İmleçleri Ekle
+Add Line Comment	Satır Yorumu Ekle
+Add files or folders on the left. Check the panels to include on the right.	Soldan dosya veya klasör ekleyin. Sağdan aranacak panelleri seçin.
+Add files or folders…	Dosya veya klasör ekle…
+Advanced Find…	Gelişmiş Arama…
+Advanced find  ⇧⌘F	Gelişmiş arama  ⇧⌘F
+All Styles	Tüm Stiller
+Always	Her zaman
+Appearance	Görünüm
+Applies to Save and Save All. Copies stay on this Mac until you delete them.	Kaydet ve Tümünü Kaydet için geçerlidir. Kopyalar siz silene kadar bu Mac'te kalır.
+Apply	Uygula
+Ascending Ignoring Case	Artan (harf boyutunu yoksay)
+Auto-Completion	Otomatik tamamlama
+Auto-indent	Otomatik girinti
+Backup	Yedekleme
+Backup on save	Kaydederken yedekle
+Backward direction	Geriye doğru
+Behavior	Davranış
+Blank Operations	Boşluk İşlemleri
+Blue	Mavi
+Bookmark	Yer İmi
+Bookmark line	Satıra yer imi ekle
+Browse for directory	Klasör seç
+By Length Ascending	Kısadan Uzuna
+By Length Descending	Uzundan Kısaya
+Cancel	İptal
+Change History	Değişiklik Geçmişi
+Char	Kar.
+Character Panel	Karakter Paneli
+Check for Updates…	Güncellemeleri Denetle…
+Choose language  ⌥⌘L	Dil seç  ⌥⌘L
+Choose which file extensions open in NotepadRR. Search by extension or language and check the current default app.	NotepadRR ile açılacak uzantıları seçin. Uzantı veya dil arayıp geçerli varsayılan uygulamayı inceleyin.
+Clear	Temizle
+Clear 1st Style	1. Stili Temizle
+Clear 2nd Style	2. Stili Temizle
+Clear 3rd Style	3. Stili Temizle
+Clear 4th Style	4. Stili Temizle
+Clear 5th Style	5. Stili Temizle
+Clear All Marks	İşaretleri Temizle
+Clear All Styles	Tüm Stilleri Temizle
+Clear Bookmarks	Yer İmlerini Temizle
+Clear Recording	Kaydı Temizle
+Clear Style	Stili Temizle
+Clear clipboard history	Pano geçmişini temizle
+Clear history	Geçmişi temizle
+Clipboard History	Pano Geçmişi
+Clone to Other View	Diğer Görünümde Klonla
+Close	Kapat
+Close All	Tümünü Kapat
+Close All Unchanged	Değişmeyenleri Kapat
+Close All but Active Document	Etkin Belge Dışındakileri Kapat
+Close All but Pinned Documents	Sabitlenmemiş Belgeleri Kapat
+Close All to the Left	Soldakileri Kapat
+Close All to the Right	Sağdakileri Kapat
+Close Multiple Documents	Birden Fazla Belgeyi Kapat
+Close Tab	Sekmeyi Kapat
+Close preferences	Tercihleri kapat
+Close search	Aramayı kapat
+Close tab  ⌘W	Sekmeyi kapat  ⌘W
+Close window	Pencereyi kapat
+Column Editor	Sütun Düzenleyici
+Column Editor…	Sütun Düzenleyici…
+Comments	Yorumlar
+Compare Editors	Belgeleri Karşılaştır
+Compare editors  ⌥⌘D	Belgeleri karşılaştır  ⌥⌘D
+Complete Word	Sözcüğü Tamamla
+Content Length Ascending	İçerik uzunluğu (artan)
+Content Length Descending	İçerik uzunluğu (azalan)
+Control-Space shows suggestions on demand.	Önerileri görmek için Control-Boşluk tuşlarına basın.
+Convert Spaces to Tabs (All)	Tüm Boşlukları Sekmeye Dönüştür
+Convert Spaces to Tabs (Leading Only)	Baştaki Boşlukları Sekmeye Dönüştür
+Convert Tabs to Spaces	Sekmeleri Boşluğa Dönüştür
+Convert to CRLF	CRLF'ye Dönüştür
+Convert to Character Set	Karakter Kümesine Dönüştür
+Convert to LF	LF'ye Dönüştür
+Convert to UTF-16 BE	UTF-16 BE'ye Dönüştür
+Convert to UTF-16 LE	UTF-16 LE'ye Dönüştür
+Convert to UTF-8	UTF-8'e Dönüştür
+Convert to UTF-8 BOM	UTF-8 BOM'a Dönüştür
+Convert to Windows-1252	Windows-1252'ye dönüştür
+Convert to Windows-1254	Windows-1254'e dönüştür
+Copy	Kopyala
+Copy  ⌘C	Kopyala  ⌘C
+Copy Bookmarked Lines	İşaretli Satırları Kopyala
+Copy Marked Text	İşaretli Metni Kopyala
+Copy Styled Text	Renkli Metni Kopyala
+Copy or cut text in the editor to add it here.	Buraya eklemek için belgede metin kopyalayın veya kesin.
+Count	Say
+Current Line Indicator	Etkin satır göstergesi
+Current document	Geçerli belge
+Current page only	Yalnızca bu sayfa
+Custom decimal range	Özel ondalık aralık
+Cut	Kes
+Cut  ⌘X	Kes  ⌘X
+Cut Bookmarked Lines	İşaretli Satırları Kes
+Dark	Koyu
+Dark Mode	Koyu mod
+Decimals (Comma) Ascending	Virgüllü Sayılar (artan)
+Decimals (Comma) Descending	Virgüllü Sayılar (azalan)
+Decrease Font Size	Yazıyı Küçült
+Default Style	Varsayılan stil
+Default editor	Varsayılan düzenleyici
+Define your language…	Dil Tanımla…
+Delete Lines	Satırları Sil
+Descending Ignoring Case	Azalan (harf boyutunu yoksay)
+Directory	Klasör
+Directory:	Klasör:
+Disable wrap for current tab	Kaydırmayı kapat
+Display	Gösterim
+Display line numbers	Satır numaralarını göster
+Distraction Free Mode	Odak Modu
+Document List	Belge Listesi
+Document Map	Belge Haritası
+Done	Bitti
+Double click to close document	Çift tıklayarak belgeyi kapat
+Down	Aşağı
+Draw a colored bar on active tab	Etkin sekmede renkli çizgi göster
+Duplicate Lines	Satırları Çoğalt
+Edit	Düzen
+Edit Large File	Büyük Dosyayı Düzenle
+Editing 1	Düzenleme 1
+Editing 2	Düzenleme 2
+Enable auto-completion on each input	Yazarken otomatik tamamlamayı etkinleştir
+Enable wrap for current tab	Satırları kaydır
+Encoding	Kodlama
+Exit Distraction Free Mode  ·  Esc	Odak Modundan Çık  ·  Esc
+Exit comparison  ⌥⌘D	Karşılaştırmadan çık  ⌥⌘D
+Exit full screen	Tam ekrandan çık
+Export Notepad++ Session…	Notepad++ Oturumu Dışa Aktar…
+Export as PDF…	PDF Olarak Dışa Aktar…
+Extended (\n, \r, \t)	Genişletilmiş (\n, \r, \t)
+File	Dosya
+File Association	Dosya ilişkileri
+Fill Find field with selected text	Arama alanını seçili metinle doldur
+Fill Find in Files directory from the active document	Dosyalarda Bul klasörünü etkin belgeden al
+Filters	Filtreler
+Filters:	Filtreler:
+Find	Bul
+Find  ⌘F	Bul  ⌘F
+Find All	Tümünü Bul
+Find All in All Opened Documents	Açık Belgelerde Tümünü Bul
+Find All in All Pages	Tüm Sayfalarda Bul
+Find All in Current Document	Bu Belgede Tümünü Bul
+Find All in Selection	Seçimde Tümünü Bul
+Find All on Page	Sayfada Tümünü Bul
+Find Characters in Range	Aralıktaki Karakterleri Bul
+Find Characters in Range…	Aralıktaki Karakterleri Bul…
+Find Mark	Arama işareti
+Find Mark Style	Arama İşaretleri
+Find Next	Sonrakini Bul
+Find Previous	Öncekini Bul
+Find in Files	Dosyalarda Bul
+Find in Files…	Dosyalarda Bul…
+Find in Projects	Projelerde Bul
+Find in Projects…	Projelerde Bul…
+Find next	Sonrakini bul
+Find previous	Öncekini bul
+Find text in the active document or all open tabs.	Etkin belgede veya tüm açık sekmelerde metin bulun.
+Find what	Aranan
+Find what:	Aranan:
+Finder context menu	Finder bağlam menüsü
+First Page	İlk Sayfa
+First Tab	İlk Sekme
+First code point	İlk kod noktası
+Focus Other Editor	Diğer Görünüme Geç
+Fold All	Tümünü Katla
+Fold Level	Düzeyi Katla
+Fold all  ⌥⌘[	Tümünü katla  ⌥⌘[
+Folder as Workspace	Klasör Çalışma Alanı
+Font	Yazı tipi
+Font size	Yazı boyutu
+Format	Biçim
+From character	Başlangıç karakteri
+Full File Name Path	Tam dosya yolu
+Full screen · Option-click to zoom	Tam ekran · Büyütmek için Option ile tıklayın
+Function List	İşlev Listesi
+Function Parameters	İşlev Parametreleri
+General	Genel
+Global Styles	Genel stiller
+Go	Git
+Go To	Git
+Go to Line…	Satıra Git…
+Go to Matching Brace	Eşleşen Ayraca Git
+Go to line	Satıra git
+Green	Yeşil
+Hex case	Onaltılık harfler
+Hide	Gizle
+Hide when only one tab is open	Tek sekme açıkken gizle
+Highlight all	Tümünü vurgula
+Highlight matching text in the active document.	Etkin belgede eşleşen metni vurgulayın.
+Horizontal Scrolling	Yatay Kaydırma
+Icon size	Simge boyutu
+Ignore Case and Whole Word	Harf Boyutunu ve Sözcük Sınırını Yoksay
+In all sub-folders	Alt klasörlerde
+In hidden folders	Gizli klasörlerde
+In selection	Seçimde
+Increase Font Size	Yazıyı Büyüt
+Increase by	Artış
+Incremental Search	Yazarken Ara
+Indent Guide	Girinti kılavuzu
+Indent Settings	Girinti ayarları
+Indentation	Girinti
+Initial number	İlk sayı
+Insert	Ekle
+Insert Column Numbers	Sütuna Numara Ekle
+Install nrr Command…	nrr Komutunu Kur…
+Integers Ascending	Tam Sayılar (artan)
+Integers Descending	Tam Sayılar (azalan)
+Interface language	Arayüz dili
+Invert Bookmarks	Yer İmlerini Tersine Çevir
+Invert Case	Büyük/Küçük Harf Değiştir
+Join Lines	Satırları Birleştir
+Join editors  ⌥⌘2	Düzenleyicileri birleştir  ⌥⌘2
+Jump Down	Sonrakine Git
+Jump Up	Öncekine Git
+Jump to Line	Satıra Git
+Keep Find dialog open after Find All	Tümünü Bul işleminden sonra pencereyi açık tut
+Keep a copy of the previous version	Önceki sürümün bir kopyasını sakla
+Keywords and words	Anahtar sözcükler ve sözcükler
+Language	Dil
+Language Menu	Dil menüsü
+Language keywords	Dilin anahtar sözcükleri
+Large icons	Büyük simgeler
+Last Page	Son Sayfa
+Last Tab	Son Sekme
+Last code point	Son kod noktası
+Leading	Dolgu
+Light	Açık
+Line	Satır
+Line Number	Satır numarası
+Line Wrap	Satır kaydırma
+Line numbers	Satır numaraları
+Lines	Satırlar
+Load Session…	Oturumu Yükle…
+Locale Order Ascending	Yerel Alfabe (artan)
+Locale Order Descending	Yerel Alfabe (azalan)
+Lock (no drag and drop)	Sürükleyip bırakmayı kilitle
+Look & feel	Görsel ayarlar
+Lower Case a–f	Küçük harf a–f
+Lowercase	Küçük Harf
+Macro	Makro
+Macros	Makrolar
+Main Menu	Ana Menü
+Main menu	Ana menü
+Manage Finder Extensions…	Finder uzantılarını yönet…
+Manage file associations…	Dosya ilişkilerini yönet…
+Margins/Border/Edge	Kenar boşlukları
+Mark	İşaretle
+Mark All	Tümünü İşaretle
+Mark…	İşaretle…
+Match Case	Büyük/Küçük Harf Eşleştir
+Match Case and Whole Word	Harf Boyutunu ve Tam Sözcüğü Eşleştir
+Match Whole Word	Tam Sözcüğü Eşleştir
+Match case	Büyük/küçük harf eşleştir
+Match whole word only	Yalnızca tam sözcükler
+Matching Braces	Eşleşen Ayraçlar
+Max. number of entries	En fazla kayıt sayısı
+Maximum Find All results	En fazla sonuç sayısı
+Minimize	Simge durumuna küçült
+Modified Time Ascending	Değişiklik tarihi (artan)
+Modified Time Descending	Değişiklik tarihi (azalan)
+Monitoring (tail -f)	Günlüğü İzle (tail -f)
+Monitoring (tail -f)  ⇧⌘Y	Günlüğü izle (tail -f)  ⇧⌘Y
+More Sort Options	Diğer Sıralama Seçenekleri
+Move Lines Down	Satırları Aşağı Taşı
+Move Lines Up	Satırları Yukarı Taşı
+Move Tab Backward	Sekmeyi Geri Taşı
+Move Tab Forward	Sekmeyi İleri Taşı
+Move Tab to New Window	Sekmeyi Yeni Pencereye Taşı
+Move Tab to Other Window…	Sekmeyi Başka Pencereye Taşı…
+Move to Trash…	Çöp Sepetine Taşı…
+Name	Ad
+Name A to Z	Ada göre A'dan Z'ye
+Name Z to A	Ada göre Z'den A'ya
+New  ⌘N	Yeni  ⌘N
+New Document	Yeni belge
+New File	Yeni Dosya
+New Tab	Yeni Sekme
+New Window	Yeni Pencere
+Next	Sonraki
+Next Bookmark	Sonraki Yer İmi
+Next Page	Sonraki Sayfa
+Next Saved Change	Sonraki Kaydedilmiş Değişiklik
+Next Search Result	Sonraki Sonuç
+Next Tab	Sonraki Sekme
+Next Unsaved Change	Sonraki Kaydedilmemiş Değişiklik
+No Color	Renksiz
+Non-ASCII (128 and higher)	ASCII dışı (128 ve üstü)
+Non-Printing Characters	Yazdırılmayan karakterler
+None	Yok
+Number to Insert	Eklenecek sayı
+OK	Tamam
+Occurrences	Eşleşmeler
+Offset	Bayt konumu
+On losing focus	Odak dışındayken
+Only File Name	Yalnızca dosya adı
+Only when the editor has focus	Yalnızca düzenleyici odaktayken
+Open  ⌘O	Aç  ⌘O
+Open File…	Dosya Aç…
+Open Folder as Workspace…	Klasörü Çalışma Alanı Olarak Aç…
+Open Folder…	Klasör Aç…
+Open Log…	Günlük Aç…
+Open a document to choose its language.	Dilini seçmek için bir belge açın.
+Open as Windows-1252…	Windows-1252 olarak aç…
+Open as Windows-1254…	Windows-1254 olarak aç…
+Open with Encoding	Kodlama Seçerek Aç
+Open…	Aç…
+Orange	Turuncu
+Page	Sayfa
+Paged files are read-only.	Sayfalı dosyalar salt okunurdur.
+Paste	Yapıştır
+Paste  ⌘V	Yapıştır  ⌘V
+Path A to Z	Yola göre A'dan Z'ye
+Path Z to A	Yola göre Z'den A'ya
+Pin Tab	Sekmeyi Sabitle
+Play Last Macro	Son Makroyu Çalıştır
+Play macro  ⌥⌘P	Makroyu çalıştır  ⌥⌘P
+Preferences	Tercihler
+Preferences…	Tercihler…
+Preview	Önizleme
+Previous	Önceki
+Previous Bookmark	Önceki Yer İmi
+Previous Page	Önceki Sayfa
+Previous Saved Change	Önceki Kaydedilmiş Değişiklik
+Previous Search Result	Önceki Sonuç
+Previous Tab	Önceki Sekme
+Previous Unsaved Change	Önceki Kaydedilmemiş Değişiklik
+Print  ⌘P	Yazdır  ⌘P
+Print…	Yazdır…
+Project	Proje
+Project Panel 1	Proje Paneli 1
+Project Panel 2	Proje Paneli 2
+Project Panel 3	Proje Paneli 3
+Proper Case	Sözcük Başlarını Büyüt
+Proper Case (blend)	Sözcük Başlarını Büyüt (karma)
+Purge for each search	Her aramada temizle
+Purple	Mor
+Randomize Line Order	Satırları Karıştır
+Read Only	Salt Okunur
+Read only	Salt okunur
+Recent Files	Son Dosyalar
+Recent Files History	Son dosyalar
+Recent Files…	Son Dosyalar…
+Recent files…	Son dosyalar…
+Record macro  ⌥⌘R	Makro kaydet  ⌥⌘R
+Recovery stores unsaved text locally. Turning it off removes the saved session.	Kurtarma, kaydedilmemiş metinleri bu Mac'te saklar. Kapatırsanız kayıtlı oturum silinir.
+Red	Kırmızı
+Redo	Yinele
+Redo  ⇧⌘Z	Yinele  ⇧⌘Z
+Reduce	Daralt
+Refresh	Yenile
+Regular expression	Düzenli ifade
+Reload from Disk	Diskten Yeniden Yükle
+Remove Blank Lines	Yalnızca Boşluk İçeren Satırları Sil
+Remove Block Comment	Blok Yorumunu Kaldır
+Remove Bookmarked Lines	İşaretli Satırları Sil
+Remove Consecutive Duplicate Lines	Art Arda Yinelenen Satırları Sil
+Remove Duplicate Lines	Yinelenen Satırları Sil
+Remove Empty Lines	Boş Satırları Sil
+Remove Line Comment	Satır Yorumunu Kaldır
+Remove Unmarked Lines	İşaretsiz Satırları Sil
+Rename…	Yeniden Adlandır…
+Reopen Closed Tab	Kapatılan Sekmeyi Yeniden Aç
+Reopen with Encoding	Kodlama Seçerek Yeniden Aç
+Repeat	Tekrar
+Replace	Değiştir
+Replace  ⌥⌘F	Değiştir  ⌥⌘F
+Replace All	Tümünü Değiştir
+Replace All in All Opened Documents	Açık Belgelerde Tümünü Değiştir
+Replace a selected match or find the next one.	Seçili eşleşmeyi değiştirin veya sonrakini bulun.
+Replace in Files	Dosyalarda Değiştir
+Replace in Projects	Projelerde Değiştir
+Replace with	Yeni metin
+Replace with:	Yeni metin:
+Reset Font Size	Yazı Boyutunu Sıfırla
+Reset preferences	Tercihleri sıfırla
+Reset size	Boyutu sıfırla
+Reverse Line Order	Satır Sırasını Ters Çevir
+Run a Macro Multiple Times…	Makroyu Birden Çok Kez Çalıştır…
+Save	Kaydet
+Save  ⌘S	Kaydet  ⌘S
+Save All	Tümünü Kaydet
+Save As…	Farklı Kaydet…
+Save Session…	Oturumu Kaydet…
+Save a Copy As…	Kopyasını Kaydet…
+Save all  ⌥⌘S	Tümünü kaydet  ⌥⌘S
+Save as  ⇧⌘S	Farklı kaydet  ⇧⌘S
+Save or open a file to use its directory	Klasörünü kullanmak için bir dosya açın veya kaydedin
+Saved Macros…	Kayıtlı Makrolar…
+Saved macros  ⇧⌘M	Kayıtlı makrolar  ⇧⌘M
+Saving files…	Dosyalar kaydediliyor…
+Search	Ara
+Search Languages…	Dillerde Ara…
+Search Mode	Arama modu
+Search Results Window	Arama Sonuçları
+Searching	Arama
+Select All	Tümünü Seç
+Select All Occurrences	Tüm Eşleşmeleri Seç
+Select Inside Matching Braces	Ayraçların İçini Seç
+Select Next Occurrence	Sonraki Eşleşmeyi Seç
+Sentence case	Cümle Başlarını Büyüt
+Sentence case (blend)	Cümle Başlarını Büyüt (karma)
+Separate filters with semicolons. Disk replacement skips open files.	Filtreleri noktalı virgülle ayırın. Diskte değişiklik yapılırken açık dosyalar atlanır.
+Session snapshot and periodic backup	Oturum kaydı ve düzenli yedekleme
+Settings	Ayarlar
+Settings  ⌘,	Ayarlar  ⌘,
+Settings…	Ayarlar…
+Shortcut	Kısayol
+Shortcut Mapper	Kısayol ayarları
+Shortcut Mapper…	Kısayol Ayarları…
+Show All  ⇧⌘O	Tümünü Göster  ⇧⌘O
+Show Backups in Finder	Yedekleri Finder'da göster
+Show close button	Kapat düğmesini göster
+Show extension column	Uzantı sütununu göster
+Show indent guides	Girinti kılavuzlarını göster
+Show path column	Yol sütununu göster
+Show spaces and tabs	Boşluk ve sekmeleri göster
+Show status bar	Durum çubuğunu göster
+Side by side	Yan yana
+Size	Boyut
+Skip to Next Occurrence	Sonraki Eşleşmeye Atla
+Small icons	Küçük simgeler
+Smart	Akıllı
+Sort A to Z	A'dan Z'ye Sırala
+Sort By	Sıralama Ölçütü
+Sort Numbers Ascending	Küçükten Büyüğe Sırala
+Sort Numbers Descending	Büyükten Küçüğe Sırala
+Sort Z to A	Z'den A'ya Sırala
+Spaces	Boşluk
+Split Lines	Satırları Böl
+Split editor  ⌥⌘2	Düzenleyiciyi böl  ⌥⌘2
+Split or Join Editors	Düzenleyiciyi Böl/Birleştir
+Start or Stop Recording	Kaydı Başlat/Durdur
+Status Bar	Durum Çubuğu
+Stop	Durdur
+Stop recording  ⌥⌘R	Kaydı durdur  ⌥⌘R
+Style	Stil
+Style All Occurrences of Token	Tüm Eşleşmeleri Renklendir
+Style Configurator	Stil ayarları
+Style Configurator…	Stil Ayarları…
+Style One Token	Seçimi Renklendir
+Synchronize Views	Görünümleri Eşzamanla
+System	Sistem
+Tab Bar	Sekme çubuğu
+Tab Color	Sekme Rengi
+Tab size	Sekme boyutu
+Tabs	Sekme
+Tabs and Spaces	Sekmeler ve Boşluklar
+Text to Insert	Eklenecek metin
+To switch back, use Finder → Get Info → Open with → Change All.	Geri almak için Finder → Bilgi Ver → Birlikte Aç → Tümünü Değiştir yolunu izleyin.
+Toggle Block Comment	Blok Yorumu Ekle/Kaldır
+Toggle Bookmark	Yer İmi Ekle/Kaldır
+Toggle Line Comment	Satır Yorumu Ekle/Kaldır
+Toggle Line Numbers	Satır Numaralarını Göster/Gizle
+Toggle Local Recovery…	Yerel Kurtarmayı Aç/Kapat…
+Toggle Toolbar	Araç Çubuğunu Göster/Gizle
+Toggle Whitespace	Boşlukları Göster/Gizle
+Toggle Word Wrap	Satır Kaydırmayı Aç/Kapat
+Toggle bookmark  ⌘F2	Yer imi ekle/kaldır  ⌘F2
+Toggle local recovery…	Yerel kurtarmayı aç/kapat…
+Toolbar	Araç çubuğu
+Transparency	Saydamlık
+Trim Leading Space	Baştaki Boşlukları Sil
+Trim Leading and Trailing Space	Baştaki ve Sondaki Boşlukları Sil
+Trim Trailing Space	Sondaki Boşlukları Sil
+Type A to Z	Türe göre A'dan Z'ye
+Type Z to A	Türe göre Z'den A'ya
+Undo	Geri Al
+Undo  ⌘Z	Geri al  ⌘Z
+Undo Last Occurrence Selection	Son Eşleşme Seçimini Geri Al
+Unfold All	Tümünü Genişlet
+Unfold Level	Düzeyi Genişlet
+Unfold all  ⌥⌘]	Tümünü genişlet  ⌥⌘]
+Unicode code point	Unicode kod noktası
+Unified	Birleşik
+Unpin Tab	Sekmeyi Çöz
+Up	Yukarı
+Upper Case A–F	Büyük harf A–F
+Uppercase	Büyük Harf
+Use current document directory	Belgenin klasörünü kullan
+Use monospaced font in Find dialog	Aramada eş aralıklı yazı tipi kullan
+Use word under caret when nothing is selected	Seçim yoksa imlecin altındaki sözcüğü kullan
+User Defined	Kullanıcı Tanımlı
+Using 1st Style	1. Stili Kullan
+Using 2nd Style	2. Stili Kullan
+Using 3rd Style	3. Stili Kullan
+Using 4th Style	4. Stili Kullan
+Using 5th Style	5. Stili Kullan
+Vertical Scrolling	Dikey Kaydırma
+View	Görünüm
+When Find Dialog is Invoked	Arama penceresi açıldığında
+Whitespace	Boşluklar
+Window	Pencere
+Windows…	Pencereler…
+Word completion	Sözcük tamamlama
+Word wrap	Satır kaydırma
+Word wrap  ⌥⌘W	Satır kaydırma  ⌥⌘W
+Wrap around	Başa dön
+Wrap new documents	Yeni belgelerde satırları kaydır
+Zeros	Sıfırlar
+Zoom	Yakınlaştırma
+Zoom in  ⌘+	Yakınlaştır  ⌘+
+Zoom out  ⌘−	Uzaklaştır  ⌘−

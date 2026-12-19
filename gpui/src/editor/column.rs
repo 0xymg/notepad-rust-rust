@@ -335,12 +335,13 @@ impl Pad {
     ) -> Option<AnyElement> {
         let panel = self.column.as_ref()?;
         let chrome::Colors { line, muted, .. } = chrome::Colors::current(cx);
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let numeric = panel.numeric;
         let row = || div().flex().items_center().gap_3();
-        let label = |text| div().w(px(92.)).flex_shrink_0().child(text);
+        let label = |text| div().w(px(107.)).flex_shrink_0().child(tr(text));
         let mode = |index: usize| {
             Radio::new(("column-mode", index))
-                .label(MODE_NAMES[index])
+                .label(tr(MODE_NAMES[index]))
                 .small()
                 .checked(numeric == (index == 1))
                 .on_change(cx.listener(move |pad, _, w, cx| pad.column_mode(index, w, cx)))
@@ -390,7 +391,7 @@ impl Pad {
                     .rounded_md()
                     .border_1()
                     .border_color(rgb(line))
-                    .child(div().py_1().child("Format"))
+                    .child(div().py_1().child(tr("Format")))
                     .child(format)
                     .child(
                         row().mt_2().child(label("Hex case")).child(
@@ -402,33 +403,33 @@ impl Pad {
                         ),
                     ),
             );
-        let footer = row()
-            .pt_2()
-            .justify_end()
-            .child(
-                div()
-                    .mr_auto()
-                    .text_color(rgb(muted))
-                    .child(if panel.targets.len() == 1 {
+        let footer =
+            row()
+                .pt_2()
+                .justify_end()
+                .child(div().mr_auto().text_color(rgb(muted)).child(
+                    if self.settings.prefs.turkish {
+                        format!("{} konum", panel.targets.len())
+                    } else if panel.targets.len() == 1 {
                         "1 position".to_owned()
                     } else {
                         format!("{} positions", panel.targets.len())
-                    }),
-            )
-            .child(
-                Button::new("column-cancel")
-                    .label("Cancel")
-                    .small()
-                    .on_click(cx.listener(|pad, _, w, cx| pad.close_tools(w, cx))),
-            )
-            .child(
-                Button::new("column-ok")
-                    .label("OK")
-                    .primary()
-                    .small()
-                    .min_w(px(62.))
-                    .on_click(cx.listener(|pad, _, w, cx| pad.apply_column(w, cx))),
-            );
+                    },
+                ))
+                .child(
+                    Button::new("column-cancel")
+                        .label(tr("Cancel"))
+                        .small()
+                        .on_click(cx.listener(|pad, _, w, cx| pad.close_tools(w, cx))),
+                )
+                .child(
+                    Button::new("column-ok")
+                        .label(tr("OK"))
+                        .primary()
+                        .small()
+                        .min_w(px(62.))
+                        .on_click(cx.listener(|pad, _, w, cx| pad.apply_column(w, cx))),
+                );
         let body = div()
             .flex()
             .flex_col()
