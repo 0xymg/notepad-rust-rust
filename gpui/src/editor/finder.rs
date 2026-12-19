@@ -239,7 +239,7 @@ impl Pad {
                 // the next read too early would invalidate the previous open_request.
                 loop {
                     match view.update_in(cx, |pad, w, cx| {
-                        if pad.loading() || pad.writing_files {
+                        if pad.loading() || pad.replacing(cx) {
                             return None;
                         }
                         if let Some(index) = pad.tabs.iter().position(|tab| {

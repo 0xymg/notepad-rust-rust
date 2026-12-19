@@ -330,6 +330,13 @@ impl Pad {
 
     fn search(&mut self, action: SearchAction, w: &mut Window, cx: &mut Context<Self>) {
         let loading = self.loading();
+        let open = if action == SearchAction::ReplaceDisk {
+            replace::open_paths(self, cx)
+        } else {
+            Vec::new()
+        };
+        let replacing =
+            self.writing_files || (action == SearchAction::ReplaceDisk && self.peer_busy(cx));
         let Some(panel) = &mut self.find else { return };
         let last_empty = panel.last_empty;
         let backward = panel.backward;
@@ -382,15 +389,10 @@ impl Pad {
             recursive: projects || panel.recursive,
             hidden: !projects && panel.hidden,
         };
-        let open = if action == SearchAction::ReplaceDisk {
-            replace::open_paths(&self.tabs, &self.projects)
-        } else {
-            Vec::new()
-        };
         if matches!(
             action,
             SearchAction::ReplaceTabs | SearchAction::ReplaceDisk
-        ) && (self.writing_files
+        ) && (replacing
             || loading
             || self.projects.slots.iter().any(|slot| slot.busy)
             || self.tabs.iter().any(|t| t.saving || t.reading)

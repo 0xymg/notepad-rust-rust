@@ -51,7 +51,11 @@ impl Pad {
         GlobalState::global_mut(cx).set_app_menus(menus().into_iter().map(Menu::owned).collect());
         self.frame.menus.update(cx, |bar, cx| bar.reload(cx));
         let menus = menus();
-        w.on_next_frame(move |_, cx| native_menus(menus, cx));
+        w.on_next_frame(move |w, cx| {
+            if w.is_window_active() {
+                native_menus(menus, cx)
+            }
+        });
     }
 
     pub(super) fn title_row(
@@ -123,7 +127,7 @@ impl Pad {
             .child(
                 light("Close window", 0xff5f57, "icons/close.svg", true).on_click(cx.listener(
                     |p, _, w, cx| {
-                        if p.confirm_quit(w, cx) {
+                        if p.confirm_close(w, cx) {
                             w.remove_window();
                         }
                     },

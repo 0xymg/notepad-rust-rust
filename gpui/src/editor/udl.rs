@@ -367,11 +367,13 @@ impl Pad {
             }
             Ok(next) => {
                 let old = old.map(|name| format!("udl:{name}"));
-                self.apply_definitions(
-                    next,
-                    old.as_deref().map(|s| (s, (!delete).then(|| id(&def)))),
-                    cx,
-                );
+                let change = old.as_deref().map(|s| (s, (!delete).then(|| id(&def))));
+                for peer in self.peers(cx) {
+                    peer.update(cx, |p, cx| {
+                        p.apply_definitions(next.clone(), change.clone(), cx)
+                    });
+                }
+                self.apply_definitions(next, change, cx);
                 self.schedule(cx);
                 self.close_tools(w, cx);
                 self.status = if delete {

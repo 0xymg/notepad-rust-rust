@@ -29,6 +29,23 @@ fn test_dir() -> std::path::PathBuf {
     dir.to_owned()
 }
 
+fn window_options(cx: &App) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(1000.), px(685.)), cx);
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        #[cfg(feature = "editor")]
+        titlebar: Some(TitlebarOptions {
+            appears_transparent: true,
+            ..Default::default()
+        }),
+        #[cfg(feature = "editor")]
+        app_owns_titlebar_drag: true,
+        #[cfg(feature = "editor")]
+        window_min_size: Some(size(px(440.), px(320.))),
+        ..Default::default()
+    }
+}
+
 fn main() {
     // Let the packager enumerate supported extensions without launching GPUI.
     #[cfg(feature = "editor")]
@@ -66,66 +83,47 @@ fn main() {
             }
         })
         .detach();
-        let bounds = Bounds::centered(None, size(px(1000.), px(685.)), cx);
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                #[cfg(feature = "editor")]
-                titlebar: Some(TitlebarOptions {
-                    appears_transparent: true,
-                    ..Default::default()
-                }),
-                #[cfg(feature = "editor")]
-                app_owns_titlebar_drag: true,
-                #[cfg(feature = "editor")]
-                window_min_size: Some(size(px(440.), px(320.))),
-                ..Default::default()
-            },
-            cx,
-            move |window, cx| {
-                #[cfg(feature = "diagnostics")]
-                let window_us = started.elapsed().as_micros();
-                #[cfg(feature = "editor")]
-                let view = cx.new(|cx| {
-                    let pad = editor::Pad::new(window, cx);
-                    editor::Pad::receive_files(requests, window, cx);
-                    pad
+        #[cfg(feature = "editor")]
+        editor::route_files(requests, cx);
+        gpui_kit::open_window(window_options(cx), cx, move |window, cx| {
+            #[cfg(feature = "diagnostics")]
+            let window_us = started.elapsed().as_micros();
+            #[cfg(feature = "editor")]
+            let view = cx.new(|cx| editor::Pad::new(window, cx, None));
+            #[cfg(all(feature = "editor", target_os = "macos", not(feature = "diagnostics")))]
+            window.on_next_frame(|_, _| editor::finder::startup_check());
+            #[cfg(not(feature = "editor"))]
+            let view = cx.new(|_| Shell);
+            #[cfg(feature = "diagnostics")]
+            {
+                let init_us = started.elapsed().as_micros();
+                let init_focus = window.focused(cx).is_some();
+                window.on_next_frame(move |w, cx| {
+                    let elapsed = started.elapsed().as_micros();
+                    let focused = w.focused(cx).is_some();
+                    use std::io::Write;
+                    let dir = test_dir();
+                    for (name, row) in [
+                        ("frames.tsv", format!("{elapsed}\t{focused}")),
+                        ("init.tsv", format!("{init_us}\t{init_focus}")),
+                        ("stages.tsv", format!("{run_us}\t{kit_us}\t{window_us}")),
+                    ] {
+                        let mut file = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(dir.join(name))
+                            .unwrap();
+                        writeln!(file, "{row}").unwrap();
+                    }
+                    if std::env::args_os().any(|arg| arg == "--probe-quit") {
+                        cx.quit();
+                    }
                 });
-                #[cfg(all(feature = "editor", target_os = "macos", not(feature = "diagnostics")))]
-                window.on_next_frame(|_, _| editor::finder::startup_check());
-                #[cfg(not(feature = "editor"))]
-                let view = cx.new(|_| Shell);
-                #[cfg(feature = "diagnostics")]
-                {
-                    let init_us = started.elapsed().as_micros();
-                    let init_focus = window.focused(cx).is_some();
-                    window.on_next_frame(move |w, cx| {
-                        let elapsed = started.elapsed().as_micros();
-                        let focused = w.focused(cx).is_some();
-                        use std::io::Write;
-                        let dir = test_dir();
-                        for (name, row) in [
-                            ("frames.tsv", format!("{elapsed}\t{focused}")),
-                            ("init.tsv", format!("{init_us}\t{init_focus}")),
-                            ("stages.tsv", format!("{run_us}\t{kit_us}\t{window_us}")),
-                        ] {
-                            let mut file = std::fs::OpenOptions::new()
-                                .create(true)
-                                .append(true)
-                                .open(dir.join(name))
-                                .unwrap();
-                            writeln!(file, "{row}").unwrap();
-                        }
-                        if std::env::args_os().any(|arg| arg == "--probe-quit") {
-                            cx.quit();
-                        }
-                    });
-                }
-                #[cfg(not(any(feature = "editor", feature = "diagnostics")))]
-                let _ = window;
-                view
-            },
-        )
+            }
+            #[cfg(not(any(feature = "editor", feature = "diagnostics")))]
+            let _ = window;
+            view
+        })
         .detach_and_log_err(cx);
     });
 }

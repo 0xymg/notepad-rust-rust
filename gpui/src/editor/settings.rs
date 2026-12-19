@@ -242,8 +242,13 @@ impl Pad {
             || old.numbers != prefs.numbers
             || old.whitespace != prefs.whitespace
         {
-            for tab in &self.tabs {
-                tab.editor.update(cx, |state, cx| {
+            for editor in self
+                .tabs
+                .iter()
+                .map(|t| &t.editor)
+                .chain(self.panes.mirror())
+            {
+                editor.update(cx, |state, cx| {
                     if old.indent_guides != prefs.indent_guides {
                         state.set_indent_guides(prefs.indent_guides, w, cx);
                     }
@@ -283,6 +288,14 @@ impl Pad {
             self.apply_settings(next, w, cx);
             if !self.loading() {
                 self.save_settings();
+                for peer in self.peers(cx) {
+                    let handle = peer.read(cx).handle;
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, w, cx| {
+                            peer.update(cx, |p, cx| p.apply_settings(next, w, cx))
+                        });
+                    });
+                }
             }
         }
     }

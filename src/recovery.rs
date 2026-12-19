@@ -31,7 +31,10 @@ pub struct Record<T> {
 }
 
 #[derive(Serialize, Deserialize, Debug, Default)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Session<T> {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub windows: Vec<Session<T>>,
     #[serde(default)]
     pub recent: Vec<Recent>,
     #[serde(default)]
@@ -76,11 +79,18 @@ pub struct Restored {
 
 fn read(path: &Path) -> io::Result<Session<String>> {
     let session: Session<String> = serde_json::from_slice(&fs::read(path)?)?;
-    if session.active >= session.tabs.len().max(1)
+    let invalid = |session: &Session<String>| {
+        session.active >= session.tabs.len().max(1)
+            || session
+                .tabs
+                .iter()
+                .any(|t| t.file.as_ref().is_some_and(|s| !s.path().is_absolute()))
+    };
+    if invalid(&session)
         || session
-            .tabs
+            .windows
             .iter()
-            .any(|t| t.file.as_ref().is_some_and(|s| !s.path().is_absolute()))
+            .any(|w| !w.windows.is_empty() || invalid(w))
     {
         return Err(io::Error::other("Invalid session metadata"));
     }
@@ -160,27 +170,31 @@ impl Store {
             return Ok(());
         }
         let mut temp = NamedTempFile::new_in(&self.dir)?;
-        let state = Session {
-            recent: state.recent,
-            projects: state.projects,
-            workspaces: state.workspaces,
-            folders: state.folders,
-            active: state.active,
-            tabs: state
-                .tabs
-                .into_iter()
-                .map(|t| Record {
-                    file: t.file,
-                    output_encoding: t.output_encoding,
-                    manual_language: t.manual_language,
-                    title: t.title,
-                    wrap: t.wrap,
-                    bookmarks: t.bookmarks,
-                    cursor: t.cursor,
-                    draft: t.draft.map(|text| text.to_string()),
-                })
-                .collect(),
-        };
+        fn materialize<T: ToString>(state: Session<T>) -> Session<String> {
+            Session {
+                windows: state.windows.into_iter().map(materialize).collect(),
+                recent: state.recent,
+                projects: state.projects,
+                workspaces: state.workspaces,
+                folders: state.folders,
+                active: state.active,
+                tabs: state
+                    .tabs
+                    .into_iter()
+                    .map(|t| Record {
+                        file: t.file,
+                        output_encoding: t.output_encoding,
+                        manual_language: t.manual_language,
+                        title: t.title,
+                        wrap: t.wrap,
+                        bookmarks: t.bookmarks,
+                        cursor: t.cursor,
+                        draft: t.draft.map(|text| text.to_string()),
+                    })
+                    .collect(),
+            }
+        }
+        let state = materialize(state);
         {
             let mut writer = io::BufWriter::new(temp.as_file_mut());
             serde_json::to_writer(&mut writer, &state)?;
@@ -230,6 +244,7 @@ mod tests {
 
     fn sample(text: &str) -> Session<&str> {
         Session {
+            windows: vec![],
             recent: vec![],
             projects: Default::default(),
             workspaces: Default::default(),
@@ -258,6 +273,29 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn windows_share_one_generation_and_validate_each_active_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let store = Store::open(root.clone()).unwrap().store;
+        let mut state = sample("primary");
+        state.windows.push(sample("secondary"));
+        store.checkpoint(2, state, false).unwrap();
+        store.checkpoint(1, sample("stale"), false).unwrap();
+        let mut broken = sample("bad");
+        broken.windows.push(sample("invalid"));
+        broken.windows[0].active = 99;
+        store.checkpoint(3, broken, false).unwrap();
+        drop(store);
+        let reopened = Store::open(root).unwrap();
+        assert!(reopened.fallback);
+        assert_eq!(reopened.session.tabs[1].draft.as_deref(), Some("primary"));
+        assert_eq!(
+            reopened.session.windows[0].tabs[1].draft.as_deref(),
+            Some("secondary")
+        );
     }
 
     #[test]

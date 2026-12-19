@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{Icon, Theme, tooltip::Tooltip};
 
 #[derive(Clone, Copy)]
@@ -66,6 +67,8 @@ impl Pad {
             .track_scroll(&self.tab_scroll)
             .children(self.tabs.iter().enumerate().map(|(i, tab)| {
                 let active = i == self.active;
+                let id = tab.editor.entity_id();
+                let target = cx.weak_entity();
                 let path = tab
                     .file
                     .as_ref()
@@ -83,7 +86,7 @@ impl Pad {
                         )
                         .drag_over::<DragTab>(move |s, _, _, _| s.bg(rgb(line)))
                         .on_drop(
-                            cx.listener(move |p, drag: &DragTab, _, cx| p.reorder(drag.0, i, cx)),
+                            cx.listener(move |p, drag: &DragTab, _, cx| p.drop_tab(drag.0, i, cx)),
                         )
                     })
                     .flex()
@@ -175,12 +178,43 @@ impl Pad {
                                 .child(icon("icons/close.svg", 12.)),
                         )
                     })
+                    .context_menu(move |menu, _, _| {
+                        let item = |title: &'static str| {
+                            let target = target.clone();
+                            PopupMenuItem::new(title).on_click(move |_, w, cx| {
+                                let _ = target.update(cx, |p, cx| {
+                                    let Some(index) =
+                                        p.tabs.iter().position(|t| t.editor.entity_id() == id)
+                                    else {
+                                        return;
+                                    };
+                                    p.select(index, w, cx);
+                                    match title {
+                                        "Move Tab to New Window" => p.new_window(Some(id), cx),
+                                        "Move Tab to Other Window…" => p.move_other(w, cx),
+                                        "Clone to Other View" => p.clone_view(w, cx),
+                                        _ => p.close(w, cx),
+                                    }
+                                });
+                            })
+                        };
+                        menu.item(item("Move Tab to New Window"))
+                            .item(item("Move Tab to Other Window…"))
+                            .item(item("Clone to Other View"))
+                            .separator()
+                            .item(item("Close"))
+                    })
             }))
             // This sibling only occupies unused space. Tab, close and navigation
             // clicks never bubble through it, including double-click-to-close.
             .child(
                 div()
                     .id("new-text-tab")
+                    .when(!prefs.lock_tabs, |d| {
+                        d.on_drop(cx.listener(|p, drag: &DragTab, _, cx| {
+                            p.drop_tab(drag.0, usize::MAX, cx)
+                        }))
+                    })
                     .flex_1()
                     .min_w_0()
                     .h(px(height))
@@ -255,8 +289,9 @@ impl Pad {
     pub(super) fn toggle_wrap(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let tab = &mut self.tabs[self.active];
         tab.wrap = !tab.wrap;
-        tab.editor
-            .update(cx, |e, cx| e.set_soft_wrap(tab.wrap, w, cx));
+        for editor in std::iter::once(&tab.editor).chain(self.panes.mirror()) {
+            editor.update(cx, |e, cx| e.set_soft_wrap(tab.wrap, w, cx));
+        }
         self.schedule(cx);
         cx.notify();
     }

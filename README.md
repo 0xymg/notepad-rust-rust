@@ -19,7 +19,7 @@
 
 ## What can I do with it?
 
-Open a log, pull a few lines into a scratch tab, and compare them with yesterday’s output. Record a repetitive edit as a macro. Close the window and pick up your unsaved tabs when you come back.
+Open a log, pull a few lines into a scratch tab, and compare them with yesterday’s output. Record a repetitive edit as a macro. Quit with ⌘Q and pick up your unsaved tabs when you come back.
 
 The layout will feel familiar if you have used Notepad++ on Windows. The menus, toolbar and tabs sit above the editor. Click the language in the bottom-left corner to switch syntax modes, or click the cursor position to jump to a line.
 
@@ -32,6 +32,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Clean up a list | **Lines** sorts text or numbers and removes duplicates or blank lines. |
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
+
+## Multiple windows and Clone View in 0.9.15
+
+Press **⇧⌘N** for a new window. Right-click a tab to move it to a new or existing window with its unsaved text, bookmarks and undo history. With local recovery enabled, **⌘Q** saves all windows together.
+
+To edit two parts of one document side by side, choose **View → Clone to Other View**. Each pane has its own cursor and scroll position. Press **⌥⌘O** to switch sides and **⌥⌘2** to rejoin them. [Window and recovery details](docs/guide.md#multiple-windows-and-clone-view).
 
 ## Save, rename and print in 0.9.14
 
@@ -126,7 +132,7 @@ open dist/gpui/NotepadRR.app
 
 Run `scripts/package-dmg.sh` to build the app and its Finder and Quick Look extensions, verify the disk image and write a DMG and SHA-256 checksum under `dist/`. For a Developer ID release, follow the [notarization steps](docs/guide.md#notarizing-a-release).
 
-The first build prepares local copies of four pinned GPUI crates under `target/gpui-compat`. The scripts leave your Cargo registry untouched. Packaging runs offline and signs the app locally. See the [build notes](docs/guide.md#gpui-kit-100) for dependency cache and Metal options.
+The first build prepares local copies of five pinned GPUI crates under `target/gpui-compat`. The scripts leave your Cargo registry untouched. Packaging runs offline and signs the app locally. See the [build notes](docs/guide.md#gpui-kit-100) for dependency cache and Metal options.
 
 ## Before editing important files
 

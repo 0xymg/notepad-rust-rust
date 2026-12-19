@@ -7,7 +7,17 @@ pub(super) struct Edit {
     pub count: usize,
 }
 
-pub(super) fn open_paths(tabs: &[Tab], projects: &projects::Projects) -> Vec<PathBuf> {
+pub(super) fn open_paths(pad: &Pad, cx: &App) -> Vec<PathBuf> {
+    let mut paths = local_paths(&pad.tabs, &pad.projects);
+    for peer in pad.peers(cx) {
+        let other = peer.read(cx);
+        paths.extend(local_paths(&other.tabs, &other.projects));
+    }
+    paths.sort();
+    paths
+}
+
+fn local_paths(tabs: &[Tab], projects: &projects::Projects) -> Vec<PathBuf> {
     tabs.iter()
         .filter_map(|t| t.file.as_ref())
         .chain(
@@ -85,7 +95,8 @@ impl Pad {
                     return;
                 }
                 if pad.writing_files
-                    || open_paths(&pad.tabs, &pad.projects) != open
+                    || pad.peer_busy(cx)
+                    || open_paths(pad, cx) != open
                     || pad.projects.slots.iter().any(|slot| slot.busy)
                     || pad.tabs.iter().any(|t| t.saving || t.reading)
                 {

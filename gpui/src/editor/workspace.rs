@@ -363,6 +363,7 @@ impl Pad {
                 }
                 match result {
                     Ok((source, text)) => {
+                        p.panes.end_clone();
                         let paged = source.page().is_some();
                         let cursor = editor.read(cx).cursor_position();
                         let marks = tab.marked_rows(cx);

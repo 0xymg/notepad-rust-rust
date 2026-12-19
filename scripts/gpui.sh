@@ -16,6 +16,7 @@ export RSPAD_METAL="$metal_bin/metal"
 [[ -x "$RSPAD_METAL" ]] || { echo "Install the Metal toolchain." >&2; exit 1; }
 python3 scripts/gpui-compat.py
 python3 scripts/gpui-highlighter.py
+python3 scripts/gpui-views.py
 task=${1:-build}
 if (($#)); then shift; fi
 # cargo-clippy launches cargo again and only forwards options after the subcommand.

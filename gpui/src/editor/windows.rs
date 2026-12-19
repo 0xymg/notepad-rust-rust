@@ -133,6 +133,9 @@ pub(super) fn menu(tabs: &[Tab], active: usize) -> Menu {
         ),
     ];
     let mut items = vec![
+        MenuItem::action("Move Tab to New Window", MoveNewWindow),
+        MenuItem::action("Move Tab to Other Window…", MoveOtherWindow),
+        MenuItem::separator(),
         MenuItem::submenu(Menu::new("Sort By").items(sorts.into_iter().flat_map(
             |(column, asc, desc)| {
                 [
@@ -295,7 +298,7 @@ impl Pad {
     }
 
     pub(super) fn save_all(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.loading() || self.writing_files || self.tabs.iter().any(|t| t.saving || t.reading) {
+        if self.loading() || self.replacing(cx) || self.tabs.iter().any(|t| t.saving || t.reading) {
             self.status = "Wait for file operations to finish".into();
             cx.notify();
             return;

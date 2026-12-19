@@ -35,6 +35,13 @@ fn commands() -> Vec<(SharedString, Box<dyn Action>)> {
 }
 
 impl Mapper {
+    pub fn additional(&self) -> Self {
+        Self {
+            extra: self.extra.clone(),
+            defaults: self.defaults.clone(),
+            ..Self::default()
+        }
+    }
     pub fn cancel(&mut self) {
         self.listener = None;
         self.message.clear();
@@ -103,6 +110,13 @@ impl Pad {
         } else {
             self.shortcuts.extra = extra;
             self.shortcuts.rebuild(cx);
+            for peer in self.peers(cx) {
+                peer.update(cx, |p, cx| {
+                    p.shortcuts.extra = self.shortcuts.extra.clone();
+                    p.frame.dirty = true;
+                    cx.notify();
+                });
+            }
             self.frame.dirty = true;
         }
         cx.notify();
@@ -273,6 +287,27 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn window_commands_are_mappable_and_new_window_works_on_welcome() {
+        let actions = super::commands();
+        for name in [
+            "New Window",
+            "Move Tab to New Window",
+            "Move Tab to Other Window…",
+            "Clone to Other View",
+        ] {
+            assert_eq!(
+                actions
+                    .iter()
+                    .filter(|(label, _)| label.as_ref() == name)
+                    .count(),
+                1,
+                "{name}"
+            );
+        }
+        assert!(super::file_menu(false).items.iter().any(|item| matches!(item,super::MenuItem::Action{action,..} if action.as_any().is::<super::NewWindow>())));
+    }
+
     #[test]
     fn dock_and_search_commands_are_mappable() {
         let actions = super::commands();

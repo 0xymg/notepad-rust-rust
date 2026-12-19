@@ -133,12 +133,14 @@ mod native {
 impl Pad {
     #[cfg(target_os = "macos")]
     pub(super) fn rename_file(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let peer_busy = self.peer_busy(cx);
         let tab = &mut self.tabs[self.active];
         let Some(mut file) = tab.file.clone() else {
             return self.save(SaveMode::As, w, cx);
         };
         if tab.saving
             || tab.reading
+            || peer_busy
             || self.writing_files
             || self.projects.slots.iter().any(|s| s.busy)
         {
@@ -157,11 +159,14 @@ impl Pad {
             let result = if let Ok(Some(name)) = dialog.recv().await {
                 let target = original.with_file_name(&name);
                 let in_use = view
-                    .read_with(cx, |p, _| {
-                        p.tabs.iter().any(|t| {
-                            t.editor != editor
-                                && t.file.as_ref().is_some_and(|s| s.path() == target)
-                        })
+                    .read_with(cx, |p, cx| {
+                        let uses_path = |pad: &Pad| {
+                            pad.tabs.iter().any(|t| {
+                                t.editor != editor
+                                    && t.file.as_ref().is_some_and(|s| s.path() == target)
+                            })
+                        };
+                        uses_path(p) || p.peers(cx).iter().any(|peer| uses_path(peer.read(cx)))
                     })
                     .unwrap_or(true);
                 if in_use {
@@ -202,6 +207,25 @@ impl Pad {
                         p.workspace.closed.retain(|r| r.path != original);
                         p.remember(recent, cx);
                         p.relink_renamed_file(&original, &file, cx);
+                        for peer in p.peers(cx) {
+                            let (old, new) = (original.clone(), file.clone());
+                            cx.defer(move |cx| {
+                                peer.update(cx, |peer, cx| {
+                                    for entry in peer
+                                        .workspace
+                                        .recent
+                                        .iter_mut()
+                                        .chain(&mut peer.workspace.closed)
+                                    {
+                                        if entry.path == old {
+                                            *entry = Recent::from(&new);
+                                        }
+                                    }
+                                    peer.relink_renamed_file(&old, &new, cx);
+                                    cx.notify();
+                                })
+                            });
+                        }
                         if p.active == i {
                             p.select(i, w, cx);
                         }

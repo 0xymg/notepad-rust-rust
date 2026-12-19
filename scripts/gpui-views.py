@@ -1,0 +1,72 @@
+"""Add window rebinding and incremental secondary views to the staged input engine."""
+import os
+from pathlib import Path
+import shutil
+
+stage = Path(__file__).resolve().parents[1] / "target/gpui-compat"
+registry = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "registry/src"
+source = next(registry.glob("index.crates.io-*/gpui-base-1.0.0"), None)
+if source is None:
+    raise SystemExit("Fetch gpui-base 1.0.0 before running the offline build.")
+dest = stage / "gpui-base"
+marker = dest / ".ready"
+signature = Path(__file__).read_bytes()
+
+if not marker.exists() or marker.read_bytes() != signature:
+    marker.unlink(missing_ok=True)
+    shutil.copytree(source, dest, dirs_exist_ok=True)
+    path = dest / "src/input/base/state.rs"
+    text = path.read_text()
+    start = text.index("    /// Build the engine.")
+    subscriptions = text[text.index("        let _subscriptions = vec![", start):
+                         text.index("        let text_style = window.text_style();", start)]
+    # Reuse the exact input hooks installed by new_in_mode. Keep the same
+    # entity, history, decoration handles and selection when changing windows.
+    methods = """
+    pub fn nrr_move_to_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_mouse_gesture(cx);
+        let focus_handle = self.focus_handle.clone();
+        let blink_cursor = self.blink_cursor.clone();
+""" + subscriptions + """
+        self._subscriptions = _subscriptions;
+        cx.notify();
+    }
+
+    pub fn nrr_mirror(&mut self, event: &InputEditsEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let mut selections = self.selections();
+        let y = self.scroll_y_f64();
+        self.with_edits_allowed(|this| {
+            this.undo_manager.set_ignoring(true);
+            this.emit_events = false;
+            for (edit, after) in event.edits() {
+                let (a, b, c) = (edit.start_byte, edit.old_end_byte, edit.new_end_byte);
+                // Resynchronize after a silent buffer replacement or an IME commit.
+                if b > this.text.len() || this.text.len() - b != after.len() - c {
+                    this.replace_text_in_range_silent(Some(0..this.text.len_utf16()), &after.to_string(), window, cx);
+                    continue;
+                }
+                let utf16 = this.range_to_utf16(&(a..b));
+                let inserted = after.slice(a..c).to_string();
+                this.replace_text_in_range_silent(Some(utf16), &inserted, window, cx);
+                let shift = |p: usize| if p < a { p } else { c + p.saturating_sub(b) };
+                for (range, _) in &mut selections {
+                    *range = shift(range.start)..shift(range.end);
+                }
+            }
+            this.emit_events = true;
+            this.undo_manager.set_ignoring(false);
+        });
+        self.set_selections(selections, cx);
+        self.set_scroll_y_f64(y, cx);
+    }
+
+"""
+    path.write_text(text[:start] + methods + text[start:])
+    with (dest / "Cargo.toml").open("a") as out:
+        out.write("""
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'] }
+""")
+    marker.write_bytes(signature)
+with (stage / "config.toml").open("a") as config:
+    config.write(f'gpui-base = {{ path = "{dest}" }}\n')

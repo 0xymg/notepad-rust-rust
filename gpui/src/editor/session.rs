@@ -1,26 +1,55 @@
 use super::*;
 use input::RopeExt;
 use rspad::recovery::{Record, Session, Store};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+struct Clock {
+    enabled: Cell<bool>,
+    generation: Cell<u64>,
+    purge_pending: Cell<bool>,
+    restoring: Cell<bool>,
+}
+
+struct Prepared {
+    session: Session<String>,
+    records: Vec<(usize, Record<String>, String)>,
+    skipped: usize,
+}
 
 #[derive(Default)]
 pub(super) struct Recovery {
     pub(super) store: Option<Arc<Store>>,
     loading: bool,
-    enabled: bool,
-    generation: u64,
+    clock: Rc<Clock>,
     first_edit: Option<Instant>,
     timer: Option<Task<()>>,
     pub(super) warning: Option<String>,
-    purge_pending: bool,
 }
 
 impl Recovery {
+    pub(super) fn additional(&self) -> Self {
+        Self {
+            store: self.store.clone(),
+            clock: self.clock.clone(),
+            ..Self::default()
+        }
+    }
+    fn advance(&self) -> u64 {
+        let generation = self.clock.generation.get() + 1;
+        self.clock.generation.set(generation);
+        generation
+    }
+
     pub(super) fn label(&self) -> &str {
-        if self.loading {
+        if self.loading || self.clock.restoring.get() {
             "Restoring session…"
-        } else if !self.enabled {
+        } else if !self.clock.enabled.get() {
             "Recovery off"
         } else if self.first_edit.is_some() {
             "Checkpoint pending…"
@@ -30,6 +59,69 @@ impl Recovery {
     }
 }
 
+impl Prepared {
+    fn new(mut session: Session<String>) -> Self {
+        for (i, paths) in std::mem::take(&mut session.projects)
+            .into_iter()
+            .enumerate()
+        {
+            if !paths.is_empty() && session.workspaces[i].items.is_empty() {
+                session.workspaces[i] = projects::migrate(paths);
+            }
+        }
+        let mut records = vec![];
+        let mut skipped = 0;
+        for (index, mut tab) in std::mem::take(&mut session.tabs).into_iter().enumerate() {
+            let mut text = String::new();
+            if tab.draft.is_none()
+                && let Some(source) = &tab.file
+            {
+                match Source::open_with_hint(source.path(), source.legacy_hint()).map(
+                    |(file, text)| {
+                        if let Some(position) = source.page()
+                            && position.index != 0
+                            && file.page().is_some()
+                            && let Ok(saved_page) = source.read_page(position.index)
+                        {
+                            return saved_page;
+                        }
+                        (file, text)
+                    },
+                ) {
+                    Ok((source, content)) => {
+                        tab.file = Some(source);
+                        text = content;
+                    }
+                    Err(_) => {
+                        skipped += 1;
+                        continue;
+                    }
+                }
+            }
+            records.push((index, tab, text));
+        }
+        // Older versions saved a placeholder after closing the last tab.
+        if let [(_, tab, _)] = records.as_slice()
+            && tab.file.is_none()
+            && tab.draft.is_none()
+            && tab
+                .title
+                .strip_prefix("Untitled ")
+                .is_some_and(|s| s.parse::<u32>().is_ok())
+            && tab.output_encoding.is_none()
+            && !tab.wrap
+            && tab.manual_language.is_none()
+            && tab.bookmarks.is_empty()
+        {
+            records.clear();
+        }
+        Self {
+            session,
+            records,
+            skipped,
+        }
+    }
+}
 impl Pad {
     pub(super) fn restore(&mut self, w: &Window, cx: &mut Context<Self>) {
         self.recovery.loading = true;
@@ -40,75 +132,23 @@ impl Pad {
             let home = std::env::var_os("HOME").ok_or("Home directory unavailable")?;
             let dir = PathBuf::from(home).join("Library/Application Support/me.ymg.notepadrr");
             let mut restored = Store::open(dir).map_err(|e| e.to_string())?;
-            for (i, paths) in std::mem::take(&mut restored.session.projects)
+            let windows = std::mem::take(&mut restored.session.windows)
                 .into_iter()
-                .enumerate()
-            {
-                if !paths.is_empty() && restored.session.workspaces[i].items.is_empty() {
-                    restored.session.workspaces[i] = projects::migrate(paths);
-                }
-            }
-            let mut records = vec![];
-            let mut skipped = 0;
-            for (index, mut tab) in std::mem::take(&mut restored.session.tabs)
-                .into_iter()
-                .enumerate()
-            {
-                let mut text = String::new();
-                if tab.draft.is_none()
-                    && let Some(source) = &tab.file
-                {
-                    match Source::open_with_hint(source.path(), source.legacy_hint()).map(
-                        |(file, text)| {
-                            if let Some(position) = source.page()
-                                && position.index != 0
-                                && file.page().is_some()
-                                && let Ok(saved_page) = source.read_page(position.index)
-                            {
-                                return saved_page;
-                            }
-                            (file, text)
-                        },
-                    ) {
-                        Ok((source, content)) => {
-                            tab.file = Some(source);
-                            text = content;
-                        }
-                        Err(_) => {
-                            skipped += 1;
-                            continue;
-                        }
-                    }
-                }
-                records.push((index, tab, text));
-            }
-            // Older versions saved a placeholder after closing the last tab.
-            if let [(_, tab, _)] = records.as_slice()
-                && tab.file.is_none()
-                && tab.draft.is_none()
-                && tab
-                    .title
-                    .strip_prefix("Untitled ")
-                    .is_some_and(|s| s.parse::<u32>().is_ok())
-                && tab.output_encoding.is_none()
-                && !tab.wrap
-                && tab.manual_language.is_none()
-                && tab.bookmarks.is_empty()
-            {
-                records.clear();
-            }
+                .map(Prepared::new)
+                .collect::<Vec<_>>();
+            let primary = Prepared::new(std::mem::take(&mut restored.session));
             let settings = (
                 restored.store.preferences(),
                 restored.store.shortcuts(),
                 restored.store.languages(),
             );
-            Ok::<_, String>((restored, records, skipped, settings))
+            Ok::<_, String>((restored, primary, windows, settings))
         });
         cx.spawn_in(w, async move |view, cx| {
             let result = load.await;
             let _ = view.update_in(cx, |pad, w, cx| {
                 pad.recovery.loading = false;
-                let (restored, records, skipped, settings) = match result {
+                let (restored, primary, windows, settings) = match result {
                     Ok(data) => data,
                     Err(e) => {
                         pad.recovery.warning = Some(format!("Recovery unavailable · {e}"));
@@ -127,99 +167,12 @@ impl Pad {
                     Ok(defs) => pad.apply_definitions(defs, None, cx),
                     Err(e) => pad.language_error = Some(e),
                 }
-                for (i, workspace) in restored.session.workspaces.into_iter().enumerate() {
-                    let slot = &mut pad.projects.slots[i];
-                    slot.restore(workspace);
-                    if let Some(panel) = &mut pad.find
-                        && !slot.is_empty()
-                    {
-                        panel.project_changed(i, true);
-                    }
-                }
-                pad.restore_folders(restored.session.folders, cx);
-                for entry in restored.session.recent {
-                    if pad.workspace.recent.len() >= usize::from(pad.settings.prefs.recent_limit) {
-                        break;
-                    }
-                    if entry.path.is_absolute()
-                        && !pad.workspace.recent.iter().any(|r| r.path == entry.path)
-                    {
-                        pad.workspace.recent.push(entry);
-                    }
-                }
-                // Keep a document opened during an asynchronous restore in front.
-                let untouched = pad.tabs.is_empty() && pad.open_request == 0;
-                let mut active = pad.active;
-                let mut drafts = 0;
-                for (index, tab, text) in records {
-                    let dirty = tab.draft.is_some();
-                    if !dirty
-                        && tab.file.as_ref().is_some_and(|s| {
-                            pad.tabs
-                                .iter()
-                                .any(|t| t.file.as_ref().is_some_and(|f| f.path() == s.path()))
-                        })
-                    {
-                        continue;
-                    }
-                    if untouched && index == restored.session.active {
-                        active = pad.tabs.len();
-                    }
-                    let previous_counter = pad.counter;
-                    pad.insert_with_mode(
-                        tab.file,
-                        tab.draft.unwrap_or(text),
-                        tab.manual_language.as_deref(),
-                        w,
-                        cx,
-                    );
-                    let last = pad.tabs.last_mut().unwrap();
-                    if last.file.is_none() {
-                        if let Some(n) = tab
-                            .title
-                            .strip_prefix("Untitled ")
-                            .and_then(|n| n.strip_suffix(".txt").unwrap_or(n).parse::<u32>().ok())
-                        {
-                            pad.counter = previous_counter.max(n.min(u32::MAX / 2));
-                        }
-                        last.title = tab.title;
-                    }
-                    last.output_encoding = tab.output_encoding;
-                    if dirty {
-                        last.revision = 1;
-                        drafts += 1;
-                    }
-                    last.wrap = tab.wrap && last.file.as_ref().and_then(Source::page).is_none();
-                    if last.file.as_ref().and_then(Source::page).is_none() {
-                        last.set_marks(&tab.bookmarks, cx);
-                    }
-                    last.editor.update(cx, |state, cx| {
-                        if last.wrap {
-                            state.set_soft_wrap(true, w, cx);
-                        }
-                        let line = tab
-                            .cursor
-                            .0
-                            .min(state.text().lines_len().saturating_sub(1) as u32);
-                        state.set_cursor_position(input::Position::new(line, tab.cursor.1), w, cx);
-                    });
-                }
-                if pad.active != active {
-                    pad.select(active, w, cx);
-                } else if let Some(tab) = pad.tabs.get(active)
-                    && tab.file.is_none()
-                {
-                    w.set_window_title(&format!("{} — {}", tab.title, PRODUCT.trim()));
-                }
-                pad.recovery.enabled = restored.enabled;
-                if restored.fallback {
-                    pad.status = "Recovered an earlier checkpoint".into();
-                } else if skipped > 0 {
-                    pad.status = format!("Could not reopen {skipped} file(s)");
-                } else if drafts > 0 {
-                    pad.status = format!("Restored {drafts} unsaved tab(s)");
-                }
-                if !untouched {
+                pad.recovery.clock.restoring.set(!windows.is_empty());
+                pad.install_session(primary, restored.fallback, w, cx);
+                pad.recovery.clock.enabled.set(restored.enabled);
+                if !windows.is_empty() {
+                    pad.restore_windows(windows, w, cx);
+                } else if pad.open_request != 0 {
                     pad.schedule(cx);
                 }
                 cx.notify();
@@ -228,8 +181,184 @@ impl Pad {
         .detach();
     }
 
+    fn restore_windows(&mut self, windows: Vec<Prepared>, w: &Window, cx: &mut Context<Self>) {
+        cx.spawn_in(w, async move |view, cx| {
+            for prepared in windows {
+                let Ok(task) = view.update(cx, |_, cx| Self::open_additional(cx.entity(), cx))
+                else {
+                    return;
+                };
+                let mut pending = Some(prepared);
+                if let Ok((handle, peer)) = task.await {
+                    let _ = cx.update(|_, cx| {
+                        let _ = handle.update(cx, |_, w, cx| {
+                            peer.update(cx, |pad, cx| {
+                                pad.install_session(pending.take().unwrap(), false, w, cx)
+                            })
+                        });
+                    });
+                }
+                if let Some(mut fallback) = pending {
+                    // If the OS refuses another window, keep all recovered drafts accessible.
+                    let _ = view.update_in(cx, |p, w, cx| {
+                        for (extra, slot) in fallback
+                            .session
+                            .workspaces
+                            .iter_mut()
+                            .zip(&p.projects.slots)
+                        {
+                            if slot.workspace.source.is_some()
+                                || !slot.workspace.items.is_empty()
+                                || slot.workspace.dirty
+                            {
+                                let mut merged = slot.workspace.clone();
+                                if !extra.items.is_empty() {
+                                    merged.items.append(&mut extra.items);
+                                    merged.dirty = true;
+                                    merged.source = None;
+                                }
+                                *extra = merged;
+                            }
+                        }
+                        p.install_session(fallback, false, w, cx);
+                        p.status = "Could not open another window · tabs restored here".into();
+                    });
+                }
+            }
+            let _ = view.update_in(cx, |pad, w, cx| {
+                pad.recovery.clock.restoring.set(false);
+                w.activate_window();
+                pad.schedule(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn install_session(
+        &mut self,
+        prepared: Prepared,
+        fallback: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Prepared {
+            session,
+            records,
+            skipped,
+        } = prepared;
+        for (i, workspace) in session.workspaces.into_iter().enumerate() {
+            let slot = &mut self.projects.slots[i];
+            slot.restore(workspace);
+            if let Some(panel) = &mut self.find
+                && !slot.is_empty()
+            {
+                panel.project_changed(i, true);
+            }
+        }
+        self.restore_folders(session.folders, cx);
+        for entry in session.recent {
+            if self.workspace.recent.len() >= usize::from(self.settings.prefs.recent_limit) {
+                break;
+            }
+            if entry.path.is_absolute()
+                && !self.workspace.recent.iter().any(|r| r.path == entry.path)
+            {
+                self.workspace.recent.push(entry);
+            }
+        }
+        // Keep a document opened during an asynchronous restore in front.
+        let untouched = self.tabs.is_empty() && self.open_request == 0;
+        let mut active = self.active;
+        let mut drafts = 0;
+        for (index, tab, text) in records {
+            let dirty = tab.draft.is_some();
+            if !dirty
+                && tab.file.as_ref().is_some_and(|s| {
+                    self.tabs
+                        .iter()
+                        .any(|t| t.file.as_ref().is_some_and(|f| f.path() == s.path()))
+                })
+            {
+                continue;
+            }
+            if untouched && index == session.active {
+                active = self.tabs.len();
+            }
+            let previous_counter = self.counter;
+            self.insert_with_mode(
+                tab.file,
+                tab.draft.unwrap_or(text),
+                tab.manual_language.as_deref(),
+                w,
+                cx,
+            );
+            let last = self.tabs.last_mut().unwrap();
+            if last.file.is_none() {
+                if let Some(n) = tab
+                    .title
+                    .strip_prefix("Untitled ")
+                    .and_then(|n| n.strip_suffix(".txt").unwrap_or(n).parse::<u32>().ok())
+                {
+                    self.counter = previous_counter.max(n.min(u32::MAX / 2));
+                }
+                last.title = tab.title;
+            }
+            last.output_encoding = tab.output_encoding;
+            if dirty {
+                last.revision = 1;
+                drafts += 1;
+            }
+            last.wrap = tab.wrap && last.file.as_ref().and_then(Source::page).is_none();
+            if last.file.as_ref().and_then(Source::page).is_none() {
+                last.set_marks(&tab.bookmarks, cx);
+            }
+            last.editor.update(cx, |state, cx| {
+                if last.wrap {
+                    state.set_soft_wrap(true, w, cx);
+                }
+                let line = tab
+                    .cursor
+                    .0
+                    .min(state.text().lines_len().saturating_sub(1) as u32);
+                state.set_cursor_position(input::Position::new(line, tab.cursor.1), w, cx);
+            });
+        }
+        if self.active != active {
+            self.select(active, w, cx);
+        } else if let Some(tab) = self.tabs.get(active)
+            && tab.file.is_none()
+        {
+            w.set_window_title(&format!("{} — {}", tab.title, PRODUCT.trim()));
+        }
+
+        if fallback {
+            self.status = "Recovered an earlier checkpoint".into();
+        } else if skipped > 0 {
+            self.status = format!("Could not reopen {skipped} file(s)");
+        } else if drafts > 0 {
+            self.status = format!("Restored {drafts} unsaved tab(s)");
+        }
+        if !untouched {
+            self.schedule(cx);
+        }
+
+        cx.notify();
+    }
+
     fn snapshot(&self, cx: &App) -> Session<input::Rope> {
+        let mut state = self.local_snapshot(cx);
+        state.windows = self
+            .peers(cx)
+            .iter()
+            .map(|p| p.read(cx).local_snapshot(cx))
+            .collect();
+        state
+    }
+
+    fn local_snapshot(&self, cx: &App) -> Session<input::Rope> {
         Session {
+            windows: vec![],
             recent: self.workspace.recent.clone(),
             projects: Default::default(),
             folders: self.folders.roots.clone(),
@@ -257,17 +386,13 @@ impl Pad {
     }
 
     pub(super) fn schedule(&mut self, cx: &mut Context<Self>) {
-        if !self.recovery.enabled {
+        if !self.recovery.clock.enabled.get() || self.loading() {
             return;
         }
         let start = *self.recovery.first_edit.get_or_insert_with(Instant::now);
         let delay =
             Duration::from_millis(750).min(Duration::from_secs(5).saturating_sub(start.elapsed()));
-        if delay.is_zero() {
-            self.recovery.timer = None;
-            self.write_later(false, cx);
-            return;
-        }
+        // Even a zero delay runs after a cross-window transfer has finished.
         let timer = cx.background_executor().timer(delay);
         self.recovery.timer = Some(cx.spawn(async move |view, cx| {
             timer.await;
@@ -276,28 +401,27 @@ impl Pad {
     }
 
     pub(super) fn write_later(&mut self, purge: bool, cx: &mut Context<Self>) {
-        if !self.recovery.enabled {
+        if !self.recovery.clock.enabled.get() || self.loading() {
             return;
         }
         // Preserve the request to drop old drafts even if quit or another
         // checkpoint overtakes this background job.
         if purge {
             self.recovery.timer = None;
-            self.recovery.purge_pending = true;
+            self.recovery.clock.purge_pending.set(true);
         }
-        let purge = self.recovery.purge_pending;
+        let purge = self.recovery.clock.purge_pending.get();
         self.recovery.first_edit = None;
-        self.recovery.generation += 1;
-        let generation = self.recovery.generation;
+        let generation = self.recovery.advance();
         let store = self.recovery.store.clone().unwrap();
         let state = self.snapshot(cx);
         let job = cx.background_spawn(async move { store.checkpoint(generation, state, purge) });
         cx.spawn(async move |view, cx| {
             let result = job.await;
             let _ = view.update(cx, |pad, cx| {
-                if pad.recovery.generation == generation {
+                if pad.recovery.clock.generation.get() == generation {
                     if result.is_ok() {
-                        pad.recovery.purge_pending = false;
+                        pad.recovery.clock.purge_pending.set(false);
                     }
                     pad.recovery.warning = result.err().map(|e| format!("Recovery failed · {e}"));
                     cx.notify();
@@ -308,15 +432,15 @@ impl Pad {
     }
 
     pub(super) fn flush(&mut self, cx: &App) -> bool {
-        if !self.recovery.enabled {
+        if !self.recovery.clock.enabled.get() || self.loading() {
             return false;
         }
-        self.recovery.generation += 1;
+        let generation = self.recovery.advance();
         let store = self.recovery.store.as_ref().unwrap();
         match store.checkpoint(
-            self.recovery.generation,
+            generation,
             self.snapshot(cx),
-            self.recovery.purge_pending,
+            self.recovery.clock.purge_pending.get(),
         ) {
             Ok(()) => true,
             Err(e) => {
@@ -327,14 +451,14 @@ impl Pad {
     }
 
     pub(super) fn loading(&self) -> bool {
-        self.recovery.loading
+        self.recovery.loading || self.recovery.clock.restoring.get()
     }
 
     pub(super) fn toggle_recovery(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.recovery.store.is_none() {
+        if self.loading() || self.recovery.store.is_none() {
             return;
         }
-        let enable = !self.recovery.enabled;
+        let enable = !self.recovery.clock.enabled.get();
         let (question, detail) = if enable {
             (
                 "Turn on local recovery?",
@@ -358,16 +482,24 @@ impl Pad {
                 let _ = view.update(cx, |pad, cx| {
                     pad.recovery.timer = None;
                     pad.recovery.first_edit = None;
-                    pad.recovery.generation += 1;
+                    let generation = pad.recovery.advance();
                     match pad
                         .recovery
                         .store
                         .as_ref()
                         .unwrap()
-                        .set_enabled(pad.recovery.generation, enable)
+                        .set_enabled(generation, enable)
                     {
                         Ok(()) => {
-                            pad.recovery.enabled = enable;
+                            pad.recovery.clock.enabled.set(enable);
+                            for peer in pad.peers(cx) {
+                                peer.update(cx, |p, cx| {
+                                    p.recovery.timer = None;
+                                    p.recovery.first_edit = None;
+                                    p.recovery.warning = None;
+                                    cx.notify();
+                                });
+                            }
                             pad.recovery.warning = None;
                             pad.status.clear();
                             if enable {
@@ -375,7 +507,7 @@ impl Pad {
                             }
                         }
                         Err(e) => {
-                            pad.recovery.enabled = false;
+                            pad.recovery.clock.enabled.set(false);
                             pad.recovery.warning = Some(format!("Recovery unavailable · {e}"));
                         }
                     }
@@ -384,5 +516,42 @@ impl Pad {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Prepared, Recovery, Session};
+
+    #[test]
+    fn windows_share_checkpoint_order_and_recovery_policy() {
+        let first = Recovery::default();
+        first.clock.enabled.set(true);
+        let other = first.additional();
+        assert_eq!(other.label(), "Local recovery on");
+        assert_eq!(first.advance(), 1);
+        assert_eq!(other.advance(), 2);
+        first.clock.purge_pending.set(true);
+        assert!(other.clock.purge_pending.get());
+        other.clock.enabled.set(false);
+        assert_eq!(first.label(), "Recovery off");
+        drop(first);
+        assert_eq!(other.advance(), 3);
+    }
+
+    #[test]
+    fn independent_windows_preserve_empty_and_unicode_drafts() {
+        let mut state: Session<String> = serde_json::from_str(r#"{
+            "active":0,"tabs":[{"title":"Untitled 1.txt","file":null,"wrap":false,"cursor":[0,0],"draft":""}],
+            "windows":[{"active":0,"tabs":[{"title":"Untitled 2.txt","file":null,"wrap":true,"cursor":[1,0],"draft":"🦀\nİ","bookmarks":[1]}]}]
+        }"#).unwrap();
+        let other = Prepared::new(state.windows.pop().unwrap());
+        let first = Prepared::new(state);
+        assert_eq!(first.records[0].1.draft.as_deref(), Some(""));
+        let secondary = &other.records[0].1;
+        assert_eq!(secondary.draft.as_deref(), Some("🦀\nİ"));
+        assert_eq!(secondary.bookmarks, [1]);
+        assert!(secondary.wrap);
+        assert_eq!(secondary.cursor, (1, 0));
     }
 }

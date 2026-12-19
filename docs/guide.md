@@ -113,7 +113,7 @@ scripts/package-gpui.sh
 open "dist/gpui/$(cat PRODUCT_NAME).app"
 ```
 
-For a fresh machine, run the following once before packaging. The fetch uses registry sources. The first scripted build resolves the four local overrides in the lockfile. Subsequent builds use `--locked` and run offline.
+For a fresh machine, run the following once before packaging. The fetch uses registry sources. The first scripted build resolves the five local overrides in the lockfile. Subsequent builds use `--locked` and run offline.
 
 ```sh
 xcodebuild -downloadComponent MetalToolchain
@@ -122,7 +122,7 @@ cargo fetch --manifest-path gpui/Cargo.toml --target aarch64-apple-darwin
 scripts/gpui.sh build
 ```
 
-The manifest pins GPUI Kit to exactly 1.0.0. It supplies Editor and EditorState through GPUI Component 1.0.0 and uses GPUI 0.3.0. The stable Rust build uses disposable copies of gpui, gpui_platform_apple, gpui_platform_macos and gpui-component under `target/gpui-compat`. The staged gpui-component exposes both highlighter factories. The build script supplies a GraphQL query, enables the correct EJS and ERB injections and handles heading colors for Syntect. The script substitutes stable equivalents for DropGuard and map_or_default and precompiles shaders with Metal. The registry sources and GPUI Kit remain unchanged. Use scripts/gpui.sh for GPUI builds, tests and Clippy so Cargo uses these overrides.
+The manifest pins GPUI Kit to exactly 1.0.0. It supplies Editor and EditorState through GPUI Component 1.0.0 and uses GPUI 0.3.0. The stable Rust build uses disposable copies of gpui, gpui_platform_apple, gpui_platform_macos, gpui-base and gpui-component under `target/gpui-compat`. The staged gpui-base reconnects editor events after a tab move and mirrors edits into the second view. The staged gpui-component exposes both highlighter factories. The build script supplies a GraphQL query, enables the correct EJS and ERB injections and handles heading colors for Syntect. The script substitutes stable equivalents for DropGuard and map_or_default and precompiles shaders with Metal. The registry sources and GPUI Kit remain unchanged. Use scripts/gpui.sh for GPUI builds, tests and Clippy so Cargo uses these overrides.
 
 For an existing checkout with the generated overrides, fetch new dependencies with the checked-in lockfile. Version 0.8.0 locks `cc` to 1.2.67 to satisfy both Tree-sitter and the SQL grammar.
 
@@ -138,7 +138,7 @@ The first window prepares Metal pipelines in parallel with AppKit startup. If th
 - Use ⌘N/O/S/W, ⇧⌘S and Control-Tab for documents. Use ⌘F and ⌥⌘F for search and replacement. Toggle wrap with ⌥⌘W. Fold and unfold with ⌥⌘[ and ⌥⌘].
 - Save checks the original file revision. Save and Save As use the encoding shown in the status bar. Save As requires an unused filename. The AppKit bundle retains its original profile and recovery history.
 - Local recovery is on by default. Draft text is stored in plain text under `~/Library/Application Support/me.ymg.notepadrr`, with a private directory and owner-only files. Normal checkpoints retain one older generation. File → Toggle Local Recovery removes both checkpoints when turned off. Damaged records moved aside during recovery may remain in the profile.
-- The editor schedules a checkpoint after 750 ms of inactivity or five seconds of continuous edits. Quitting with ⌘Q or closing the window flushes the current state. Closing a dirty tab and choosing Discard removes that draft. Keep a saved copy of important work. A crash can lose changes since the last completed write.
+- The editor schedules a checkpoint after 750 ms of inactivity or five seconds of continuous edits. Quitting with ⌘Q or closing the last window flushes the current state. Closing a dirty tab and choosing Discard removes that draft. Keep a saved copy of important work. A crash can lose changes since the last completed write.
 - Restoring a draft retains its original encoding and on-disk revision. If another program changed the file, use Save As. Unmodified tabs reopen from disk. A second process cannot write the same recovery profile.
 - UTF-8 files of 10 MiB or more and files with lines reaching 256 KiB use a read-only viewer with 64 KiB pages. Use ⌘[ and ⌘] for previous and next, ⇧⌘B and ⇧⌘E for first and last. The gutter uses the loaded text. Choose Current page only in Find to restrict a search. Use File → Reload from Disk after an external change.
 
@@ -338,6 +338,14 @@ Copy and edit commands use complete lines, even when the search covered only a s
 
 Bookmark All and Invert Bookmarks allow up to 10,000 resulting bookmarks. If an operation would exceed that limit it stops without applying a partial result. The 500-result preview limit applies only to Find All. Paged files do not support bookmarks. Use **Settings → Shortcut Mapper…** to assign keys to the bookmark commands.
 
+### Multiple windows and Clone View
+
+- **File → New Window** (⇧⌘N) opens a separate welcome screen. Open files from Finder in the active window. If a file is already open, NotepadRR brings its window and tab forward.
+- Right-click a tab or open the **Window** menu. **Move Tab to New Window** detaches the live editor. **Move Tab to Other Window…** lists destinations by their current tab, or opens a new window if this is the only one. Finish saves and comparisons before moving a tab.
+- **View → Clone to Other View** shows two parts of the same editable document. Click a pane title or press ⌥⌘O to switch. Edits, undo and saving operate on one document. Press ⌥⌘2 to join the panes. Switching to another tab or reloading the file also ends the clone. Paged read-only files cannot be cloned.
+- **Save All** applies to the current window. Disk replacements protect open documents and project files across all windows. Settings, custom keyboard shortcuts and user-defined languages are shared.
+- Use **⌘Q** to keep all windows together with local recovery enabled. Each window reopens with its own tabs, active document, folder roots and projects. Split and clone layouts reopen as a single pane. Closing a window while others remain removes it from the session. NotepadRR asks before discarding unsaved changes in that window.
+
 ### Split editors, comparison and macros
 
 | Command | Shortcut |
@@ -350,7 +358,7 @@ Bookmark All and Invert Bookmarks allow up to 10,000 resulting bookmarks. If an 
 | Play the last recording | ⌥⌘P |
 | Open saved macros | ⇧⌘M |
 
-Split pairs the active tab with its previous neighbor, or with the next tab when the first is active. If only one tab is open, Split creates a blank second tab. Click a pane to work in it. Selecting a third tab replaces the focused pane. Join keeps both tabs open. Recovery restores documents in a single view.
+Split pairs the active tab with its previous neighbor, or with the next tab when the first is active. If only one tab is open, Split creates a blank second tab. Click a pane to work in it. Selecting a third tab replaces the focused pane. Join keeps both tabs open. Recovery restores one pane per window.
 
 Compare reads the current text including unsaved edits. Choose Unified or Side by side and use Previous or Next to move between changes. Done returns to editing. Carriage returns appear as ␍ and a literal marker is escaped with ␛. This is a read-only text comparison, limited to 2 MiB and 50,000 lines per editable tab. Paged files are excluded. Changing either tab invalidates a pending comparison.
 

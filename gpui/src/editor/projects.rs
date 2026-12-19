@@ -31,7 +31,7 @@ pub(super) struct Slot {
     pub files: Vec<PathBuf>,
     pub directories: Vec<PathBuf>,
     pub busy: bool,
-    revision: u64,
+    pub(super) revision: u64,
 }
 
 impl Projects {
@@ -182,7 +182,7 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.loading() || self.projects.slots[index].busy || self.writing_files {
+        if self.loading() || self.projects.slots[index].busy || self.replacing(cx) {
             return;
         }
         self.projects.rename = None;

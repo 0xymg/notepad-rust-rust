@@ -1,5 +1,7 @@
+mod desktop;
 mod file_actions;
 mod frame;
+pub(crate) use desktop::route_files;
 use file_actions::{SaveMode, SaveResult};
 mod shortcuts;
 mod toolbar;
@@ -99,6 +101,10 @@ actions!(
         Encode4,
         Encode5,
         NewTab,
+        NewWindow,
+        MoveNewWindow,
+        MoveOtherWindow,
+        CloneView,
         Open,
         Save,
         SaveAs,
@@ -149,6 +155,7 @@ actions!(
 const PRODUCT: &str = include_str!("../../PRODUCT_NAME");
 
 pub fn register(cx: &mut App) {
+    desktop::register(cx);
     cx.bind_keys([
         KeyBinding::new("cmd-shift-l", ShowWindows, None),
         KeyBinding::new("cmd-,", ShowSettings, None),
@@ -189,6 +196,7 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("cmd-alt-p", PlayMacro, None),
         KeyBinding::new("escape", input::Escape, None),
         KeyBinding::new("cmd-n", NewTab, None),
+        KeyBinding::new("cmd-shift-n", NewWindow, None),
         KeyBinding::new("cmd-o", Open, None),
         KeyBinding::new("cmd-s", Save, None),
         KeyBinding::new("cmd-shift-s", SaveAs, None),
@@ -237,6 +245,7 @@ fn settings_menu() -> Menu {
 fn file_menu(has_document: bool) -> Menu {
     let mut items = vec![
         MenuItem::action("New Tab", NewTab),
+        MenuItem::action("New Window", NewWindow),
         MenuItem::action("Open…", Open),
         MenuItem::action("Open Folder as Workspace…", OpenFolder),
         MenuItem::action("Open as Windows-1252…", OpenWestern),
@@ -319,6 +328,7 @@ fn document_menus(
             MenuItem::action("Toggle Whitespace", ToggleWhitespace),
             MenuItem::Separator,
             MenuItem::action("Split or Join Editors", SplitView),
+            MenuItem::action("Clone to Other View", CloneView),
             MenuItem::action("Focus Other Editor", SwitchPane),
             MenuItem::action("Compare Editors", CompareTabs),
             MenuItem::Separator,
@@ -402,6 +412,7 @@ impl Tab {
     }
 }
 pub struct Pad {
+    handle: AnyWindowHandle,
     tabs: Vec<Tab>,
     active: usize,
     counter: u32,
@@ -436,12 +447,14 @@ pub struct Pad {
 }
 
 impl Pad {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>, parent: Option<Entity<Pad>>) -> Self {
         let frame = frame::Frame::new(window, cx);
         let settings = settings::Settings::default();
         settings.sync_theme(window, cx);
         cx.observe_window_activation(window, |pad, w, cx| {
             if w.is_window_active() {
+                pad.frame.dirty = true;
+                cx.notify();
                 pad.refresh_finder_status(cx);
             }
         })
@@ -452,6 +465,7 @@ impl Pad {
         })
         .detach();
         let mut pad = Self {
+            handle: window.window_handle(),
             tabs: vec![],
             active: 0,
             counter: 0,
@@ -485,14 +499,29 @@ impl Pad {
             settings,
         };
         pad.show_welcome(window, cx);
-        pad.restore(window, cx);
-        Self::watch_file(cx);
-        if !cfg!(feature = "diagnostics") || !std::env::args_os().any(|arg| arg == "--probe-quit") {
-            cx.on_next_frame(window, |pad, _, cx| pad.check_updates(false, cx));
+        pad.attach(window, cx);
+        if let Some(parent) = parent {
+            let from = parent.read(cx);
+            let prefs = from.settings.prefs;
+            pad.recovery = from.recovery.additional();
+            pad.definitions = from.definitions.clone();
+            pad.shortcuts = from.shortcuts.additional();
+            pad.workspace.recent = from.workspace.recent.clone();
+            pad.counter = from.counter;
+            pad.restore_settings(Ok(prefs), window, cx);
+        } else {
+            pad.restore(window, cx);
+
+            if !cfg!(feature = "diagnostics")
+                || !std::env::args_os().any(|arg| arg == "--probe-quit")
+            {
+                cx.on_next_frame(window, |pad, _, cx| pad.check_updates(false, cx));
+            }
         }
+        Self::watch_file(cx);
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |w, cx| {
-            view.update(cx, |this, cx| this.confirm_quit(w, cx))
+            view.update(cx, |this, cx| this.confirm_close(w, cx))
                 .unwrap_or(true)
         });
         pad
@@ -540,7 +569,12 @@ impl Pad {
                 .to_string_lossy()
                 .into_owned()
         } else {
-            self.counter += 1;
+            self.counter = self
+                .peers(cx)
+                .iter()
+                .map(|p| p.read(cx).counter)
+                .fold(self.counter, u32::max)
+                .saturating_add(1);
             format!("Untitled {}.txt", self.counter)
         };
         let paged = file.as_ref().and_then(Source::page).is_some();
@@ -582,45 +616,69 @@ impl Pad {
         if file.as_ref().and_then(Source::page).is_some() {
             editor.update(cx, |state, cx| state.set_readonly(true, cx));
         }
-        let edits = cx.subscribe(
-            &editor,
-            |pad, buffer, event: &input::InputEditsEvent, cx| {
-                pad.capture_edits(buffer.entity_id(), event, cx);
-            },
-        );
-        let changes = cx.subscribe_in(
-            &editor,
-            window,
-            |this, buffer, event: &InputEvent, w, cx| {
-                if matches!(event, InputEvent::Focus)
-                    && this.panes.split()
-                    && this.panes.review.is_none()
-                    && buffer.focus_handle(cx).is_focused(w)
-                    && let Some(i) = this.tabs.iter().position(|t| t.editor == *buffer)
-                    && this.active != i
-                {
-                    this.select(i, w, cx);
-                }
-
-                if matches!(event, InputEvent::Change)
-                    && let Some(t) = this.tabs.iter_mut().find(|t| t.editor == *buffer)
-                {
-                    if t.file.as_ref().and_then(Source::page).is_some() {
-                        return;
-                    }
-                    t.revision += 1;
-                    this.status.clear();
-                    this.schedule(cx);
-                    cx.notify();
-                }
-            },
-        );
         let marks = editor.update(cx, |state, cx| {
             state.create_gutter_decorations_collection(vec![], cx)
         });
+        let (edits, changes, cursor) = Self::subscriptions(&editor, window, cx);
+        self.tabs.push(Tab {
+            _cursor: cursor,
+            marks,
+            editor,
+            file,
+            title,
+            revision: 0,
+            saved: 0,
+            output_encoding: None,
+            manual_language,
+            external: None,
+            saving: false,
+            reading: false,
+            wrap: false,
+            _changes: changes,
+            _edits: edits,
+        });
+        self.select(self.tabs.len() - 1, window, cx);
+    }
+
+    fn subscriptions(
+        editor: &Entity<EditorState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Subscription, Subscription, Subscription) {
+        let edits = cx.subscribe_in(
+            editor,
+            window,
+            |pad, buffer, event: &input::InputEditsEvent, w, cx| {
+                pad.mirror_edits(buffer.entity_id(), event, w, cx);
+                pad.capture_edits(buffer.entity_id(), event, cx);
+            },
+        );
+        let changes = cx.subscribe_in(editor, window, |this, buffer, event: &InputEvent, w, cx| {
+            if matches!(event, InputEvent::Focus)
+                && this.panes.split()
+                && this.panes.review.is_none()
+                && buffer.focus_handle(cx).is_focused(w)
+                && let Some(i) = this.tabs.iter().position(|t| t.editor == *buffer)
+                && this.active != i
+            {
+                this.select(i, w, cx);
+            }
+
+            if matches!(event, InputEvent::Change)
+                && let Some(t) = this.tabs.iter_mut().find(|t| t.editor == *buffer)
+            {
+                if t.file.as_ref().and_then(Source::page).is_some() {
+                    return;
+                }
+                t.revision += 1;
+                this.status.clear();
+                this.schedule(cx);
+                cx.notify();
+            }
+        });
         let mut last_map_view = None;
         let mut last_cursor = (editor.read(cx).cursor(), editor.read(cx).selected_range());
-        let cursor = cx.observe(&editor, move |pad, buffer, cx| {
+        let cursor = cx.observe(editor, move |pad, buffer, cx| {
             let state = buffer.read(cx);
             let current = (state.cursor(), state.selected_range());
             let map_view = pad.map.as_ref().map(|_| {
@@ -641,24 +699,7 @@ impl Pad {
                 }
             }
         });
-        self.tabs.push(Tab {
-            _cursor: cursor,
-            marks,
-            editor,
-            file,
-            title,
-            revision: 0,
-            saved: 0,
-            output_encoding: None,
-            manual_language,
-            external: None,
-            saving: false,
-            reading: false,
-            wrap: false,
-            _changes: changes,
-            _edits: edits,
-        });
-        self.select(self.tabs.len() - 1, window, cx);
+        (edits, changes, cursor)
     }
 
     fn select(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
@@ -735,9 +776,12 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<()> {
-        if self.writing_files {
+        if self.replacing(cx) {
             self.status = "Wait for replacement to finish".into();
             cx.notify();
+            return Task::ready(());
+        }
+        if self.focus_existing(&path, hit.as_ref(), cx) {
             return Task::ready(());
         }
         self.open_request += 1;
@@ -761,6 +805,11 @@ impl Pad {
                 let unchanged = current(p) == initial;
                 match result {
                     Ok((source, text)) => {
+                        if p.replacing(cx) || p.focus_existing(source.path(), hit.as_ref(), cx) {
+                            p.status.clear();
+                            cx.notify();
+                            return;
+                        }
                         p.remember(Recent::from(&source), cx);
                         if let Some(i) = p.tabs.iter().position(|t| {
                             t.file.as_ref().is_some_and(|s| s.path() == source.path())
@@ -780,6 +829,7 @@ impl Pad {
                             && p.tabs[0].revision == 0;
                         if blank {
                             p.stop_recording();
+                            p.panes = Default::default();
                             p.tabs.clear()
                         }
                         p.insert(Some(source), text, w, cx);
@@ -814,8 +864,11 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.replacing(cx) {
+            return;
+        }
         let t = &mut self.tabs[index];
-        if self.writing_files || t.saving || t.reading {
+        if t.saving || t.reading {
             return;
         }
         if t.file.as_ref().and_then(Source::page).is_some() {
@@ -977,11 +1030,8 @@ impl Pad {
     }
 
     fn confirm_quit(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.projects.slots.iter().any(|s| s.busy)
-            || self.writing_files
-            || self.library.busy
-            || self.tabs.iter().any(|t| t.saving)
-        {
+        let peers = self.peers(cx);
+        if self.busy() || peers.iter().any(|peer| peer.read(cx).busy()) {
             self.status = "Wait for saving to finish".into();
             cx.notify();
             return false;
@@ -991,10 +1041,7 @@ impl Pad {
             cx.notify();
             return false;
         }
-        if self.flush(cx)
-            || (self.tabs.iter().all(|t| !t.dirty())
-                && self.projects.slots.iter().all(|s| !s.workspace.dirty))
-        {
+        if self.flush(cx) || (!self.unsaved() && peers.iter().all(|p| !p.read(cx).unsaved())) {
             return true;
         }
         let dialog = w.prompt(
@@ -1016,6 +1063,7 @@ impl Pad {
 
 impl Render for Pad {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_clone(cx);
         self.update_menus(w, cx);
         let colors = chrome::Colors::current(cx);
         let chrome::Colors {
@@ -1045,6 +1093,7 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &ShowSettings, w, cx| p.toggle_settings(w, cx)))
             .on_action(cx.listener(|p, _: &CheckUpdates, _, cx| p.check_updates(true, cx)))
             .on_action(cx.listener(|p, _: &ToggleRecovery, w, cx| p.toggle_recovery(w, cx)))
+            .on_action(cx.listener(|p, _: &NewWindow, _, cx| p.new_window(None, cx)))
             .on_action(cx.listener(|p, _: &NewTab, w, cx| p.insert(None, String::new(), w, cx)))
             .on_action(cx.listener(|p, _: &Open, w, cx| p.choose("", w, cx)))
             .on_action(cx.listener(|p, _: &CloseTab, w, cx| {
@@ -1166,6 +1215,11 @@ impl Render for Pad {
                 }
                 p.gutter_click(e, w, cx)
             }))
+            .on_action(cx.listener(|p, _: &CloneView, w, cx| p.clone_view(w, cx)))
+            .on_action(cx.listener(|p, _: &MoveNewWindow, _, cx| {
+                p.new_window(Some(p.tabs[p.active].editor.entity_id()), cx)
+            }))
+            .on_action(cx.listener(|p, _: &MoveOtherWindow, w, cx| p.move_other(w, cx)))
             .on_action(cx.listener(|p, _: &SplitView, w, cx| p.split(w, cx)))
             .on_action(cx.listener(|p, _: &SwitchPane, w, cx| p.focus_other(w, cx)))
             .on_action(cx.listener(|p, _: &CompareTabs, w, cx| p.compare(w, cx)))

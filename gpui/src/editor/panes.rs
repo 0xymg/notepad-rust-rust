@@ -6,8 +6,19 @@ use std::time::Duration;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_LINES: usize = 50_000;
 
+// The live editor always owns the undo stack and all file operations. Only
+// viewport state changes places when the user enters the other pane.
+struct CloneView {
+    source: EntityId,
+    mirror: Entity<EditorState>,
+    active_side: usize,
+    _focus: Subscription,
+    marks: input::GutterDecorationCollection,
+}
+
 #[derive(Default)]
 pub(super) struct Panes {
+    cloned: Option<CloneView>,
     pair: Option<[EntityId; 2]>,
     pub review: Option<Entity<DiffState>>,
     pending: Option<Task<()>>,
@@ -17,6 +28,9 @@ impl Panes {
     pub fn select(&mut self, old: EntityId, next: EntityId) {
         self.review = None;
         self.pending = None;
+        if self.cloned.as_ref().is_some_and(|v| v.source != next) {
+            self.cloned = None;
+        }
         if let Some(pair) = &mut self.pair
             && !pair.contains(&next)
         {
@@ -25,17 +39,27 @@ impl Panes {
         }
     }
 
+    pub(super) fn mirror(&self) -> Option<&Entity<EditorState>> {
+        self.cloned.as_ref().map(|v| &v.mirror)
+    }
+
+    pub fn end_clone(&mut self) {
+        self.cloned = None;
+    }
     pub fn comparing(&self) -> bool {
         self.pending.is_some() || self.review.is_some()
     }
 
     pub fn split(&self) -> bool {
-        self.pair.is_some()
+        self.pair.is_some() || self.cloned.is_some()
     }
 
     pub fn remove(&mut self, id: EntityId) -> Option<EntityId> {
         self.review = None;
         self.pending = None;
+        if self.cloned.as_ref().is_some_and(|v| v.source == id) {
+            self.cloned = None;
+        }
         let [left, right] = self.pair?;
         if left != id && right != id {
             return None;
@@ -72,7 +96,114 @@ fn differences(left: &str, right: &str) -> Result<Vec<DiffFile>, String> {
 }
 
 impl Pad {
+    pub(super) fn clone_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.panes.cloned.is_some() {
+            self.split(w, cx);
+            return;
+        }
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        if tab.file.as_ref().and_then(Source::page).is_some() {
+            self.status = "Clone View requires an editable document".into();
+            cx.notify();
+            return;
+        }
+        let source = tab.editor.entity_id();
+        let state = tab.editor.read(cx);
+        let lang = state.language_name();
+        let value = state.text().to_string();
+        let selection = state.selections();
+        let y = state.scroll_y_f64();
+        let mirror = cx.new(|cx| {
+            let mut state = EditorState::new(w, cx)
+                .language(lang.clone())
+                .tab_size(self.settings.tab_size())
+                .line_number(self.settings.prefs.numbers)
+                .show_whitespaces(self.settings.prefs.whitespace)
+                .indent_guides(self.settings.prefs.indent_guides)
+                .active_line_only_when_focused(self.settings.prefs.focused_line)
+                .soft_wrap(tab.wrap)
+                .default_value(value);
+            #[cfg(feature = "syntax")]
+            state.set_highlighter_factory(lexical::for_language(&self.definitions, &lang), cx);
+            state.set_readonly(true, cx);
+            state.set_selections(selection, cx);
+            state.set_scroll_y_f64(y, cx);
+            state
+        });
+        let focus = cx.subscribe_in(&mirror, w, |pad, editor, event: &InputEvent, w, cx| {
+            if matches!(event, InputEvent::Focus)
+                && editor.focus_handle(cx).is_focused(w)
+                && pad
+                    .panes
+                    .cloned
+                    .as_ref()
+                    .is_some_and(|v| v.mirror == *editor)
+            {
+                pad.focus_other(w, cx);
+            }
+        });
+        let marks = mirror.update(cx, |e, cx| {
+            e.create_gutter_decorations_collection(vec![], cx)
+        });
+        self.panes = Panes {
+            cloned: Some(CloneView {
+                source,
+                mirror,
+                active_side: 0,
+                _focus: focus,
+                marks,
+            }),
+            ..Panes::default()
+        };
+        self.select(self.active, w, cx);
+    }
+
+    pub(super) fn sync_clone(&self, cx: &mut App) {
+        let Some(view) = &self.panes.cloned else {
+            return;
+        };
+        let tab = &self.tabs[self.active];
+        let lang = tab.editor.read(cx).language_name();
+        if lang != view.mirror.read(cx).language_name() {
+            view.mirror.update(cx, |s, cx| {
+                #[cfg(feature = "syntax")]
+                s.set_highlighter_factory(lexical::for_language(&self.definitions, &lang), cx);
+                s.set_highlighter(lang, cx);
+            });
+        }
+        let marks = tab.marks.get_ranges(cx);
+        if marks != view.marks.get_ranges(cx) {
+            view.marks.set(
+                marks
+                    .into_iter()
+                    .map(input::GutterDecoration::new)
+                    .collect(),
+                cx,
+            );
+        }
+    }
+
+    pub(super) fn mirror_edits(
+        &self,
+        id: EntityId,
+        event: &input::InputEditsEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = &self.panes.cloned
+            && view.source == id
+        {
+            view.mirror
+                .update(cx, |mirror, cx| mirror.nrr_mirror(event, w, cx));
+        }
+    }
+
     pub(super) fn pane_indices(&self) -> Option<[usize; 2]> {
+        if self.panes.cloned.is_some() {
+            return Some([self.active; 2]);
+        }
         let [left, right] = self.panes.pair?;
         let locate = |id| self.tabs.iter().position(|t| t.editor.entity_id() == id);
         Some([locate(left)?, locate(right)?])
@@ -98,7 +229,23 @@ impl Pad {
     }
 
     pub(super) fn focus_other(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some([a, b]) = self.pane_indices() {
+        if let Some(view) = &mut self.panes.cloned {
+            let editor = &self.tabs[self.active].editor;
+            let position = |state: &EditorState| (state.selections(), state.scroll_y_f64());
+            let (a, ay) = position(editor.read(cx));
+            let (b, by) = position(view.mirror.read(cx));
+            view.active_side = 1 - view.active_side;
+            view.mirror.update(cx, |state, cx| {
+                state.set_selections(a, cx);
+                state.set_scroll_y_f64(ay, cx);
+            });
+            editor.update(cx, |state, cx| {
+                state.set_selections(b, cx);
+                state.set_scroll_y_f64(by, cx);
+            });
+            editor.focus_handle(cx).focus(w, cx);
+            cx.notify();
+        } else if let Some([a, b]) = self.pane_indices() {
             self.select(if self.active == a { b } else { a }, w, cx);
         }
     }
@@ -119,6 +266,7 @@ impl Pad {
             cx.notify();
             return;
         }
+        self.panes.end_clone();
         if !self.panes.split() {
             self.split(w, cx);
         }
@@ -184,12 +332,15 @@ impl Pad {
         muted: u32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let editor = |i: usize| {
+        let inactive = |side: usize| self.panes.cloned.as_ref().filter(|v| v.active_side != side);
+        let editor = |i: usize, side: usize| {
             let tab = &self.tabs[i];
-            Editor::new(&tab.editor)
-                .readonly(tab.file.as_ref().and_then(Source::page).is_some())
+            Editor::new(inactive(side).map_or(&tab.editor, |v| &v.mirror))
+                .readonly(
+                    inactive(side).is_some() || tab.file.as_ref().and_then(Source::page).is_some(),
+                )
                 .bordered(false)
-                .aria_label(if i == self.active {
+                .aria_label(if i == self.active && inactive(side).is_none() {
                     "Document text"
                 } else {
                     "Other document"
@@ -199,7 +350,7 @@ impl Pad {
                 .flex_1()
         };
         let Some(pair) = self.pane_indices() else {
-            return editor(self.active).into_any_element();
+            return editor(self.active, 0).into_any_element();
         };
         if let Some(state) = &self.panes.review {
             let split = state.read(cx).mode() == DiffMode::Split;
@@ -287,6 +438,8 @@ impl Pad {
                     tab.title,
                     if tab.file.as_ref().and_then(Source::page).is_some() {
                         "  ·  Read only"
+                    } else if self.panes.cloned.is_some() {
+                        "  ·  Clone"
                     } else {
                         ""
                     }
@@ -301,6 +454,7 @@ impl Pad {
                 if side == 1 {
                     pane = pane.border_l_1().border_color(rgb(line));
                 }
+                let other = inactive(side).is_some();
                 let mut label = div()
                     .id(("pane-title", side))
                     .flex()
@@ -310,12 +464,18 @@ impl Pad {
                     .border_b_1()
                     .border_color(rgb(line))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |p, _, w, cx| p.select(i, w, cx)));
-                if i != self.active {
+                    .on_click(cx.listener(move |p, _, w, cx| {
+                        if other {
+                            p.focus_other(w, cx)
+                        } else {
+                            p.select(i, w, cx)
+                        }
+                    }));
+                if i != self.active || other {
                     label = label.text_color(rgb(muted)).bg(rgb(soft));
                 }
                 pane.child(label.child(div().truncate().child(title)))
-                    .child(editor(i))
+                    .child(editor(i, side))
             }))
             .into_any_element()
     }

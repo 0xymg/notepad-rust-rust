@@ -1,0 +1,336 @@
+//! Window ownership and routing. A tab belongs to exactly one Pad.
+use super::*;
+use async_channel::{Receiver, Sender};
+use finder::Request;
+use rspad::search::Hit;
+
+struct Entry {
+    window: AnyWindowHandle,
+    view: WeakEntity<Pad>,
+    files: Sender<Request>,
+}
+
+#[derive(Default)]
+struct Desktop {
+    windows: Vec<Entry>,
+}
+impl Global for Desktop {}
+
+pub(super) fn register(cx: &mut App) {
+    cx.set_global(Desktop::default());
+    cx.on_window_closed(|cx, id| {
+        let windows = &mut cx.global_mut::<Desktop>().windows;
+        let old = windows.len();
+        windows.retain(|entry| entry.window.window_id() != id);
+        if windows.len() < old
+            && let Some(view) = windows.first().map(|e| e.view.clone())
+        {
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |pad, cx| pad.write_later(true, cx));
+            });
+        }
+    })
+    .detach();
+}
+
+pub(crate) fn route_files(requests: Receiver<Request>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        while let Ok(request) = requests.recv().await {
+            // Finder can send its initial request before the first window exists.
+            loop {
+                let sender = cx.update(|cx| {
+                    let entries = &cx.global::<Desktop>().windows;
+                    entries
+                        .iter()
+                        .find(|e| Some(e.window) == cx.active_window())
+                        .or_else(|| entries.last())
+                        .map(|e| e.files.clone())
+                });
+                if let Some(sender) = sender {
+                    let _ = sender.try_send(request);
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(20))
+                    .await;
+            }
+        }
+    })
+    .detach();
+}
+
+impl Pad {
+    pub(super) fn attach(&self, w: &Window, cx: &mut Context<Self>) {
+        let (files, requests) = async_channel::unbounded();
+        let entry = Entry {
+            window: self.handle,
+            view: cx.weak_entity(),
+            files,
+        };
+        cx.global_mut::<Desktop>().windows.push(entry);
+        Self::receive_files(requests, w, cx);
+    }
+
+    pub(super) fn peers(&self, cx: &App) -> Vec<Entity<Self>> {
+        cx.global::<Desktop>()
+            .windows
+            .iter()
+            .filter(|e| e.window != self.handle)
+            .filter_map(|e| e.view.upgrade())
+            .collect()
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.projects.slots.iter().any(|s| s.busy)
+            || self.writing_files
+            || self.library.busy
+            || self.tabs.iter().any(|t| t.saving || t.reading)
+    }
+
+    pub(super) fn unsaved(&self) -> bool {
+        self.tabs.iter().any(Tab::dirty) || self.projects.slots.iter().any(|s| s.workspace.dirty)
+    }
+
+    pub(super) fn peer_busy(&self, cx: &App) -> bool {
+        self.peers(cx).iter().any(|peer| peer.read(cx).busy())
+    }
+
+    pub(super) fn replacing(&self, cx: &App) -> bool {
+        self.writing_files || self.peers(cx).iter().any(|p| p.read(cx).writing_files)
+    }
+
+    fn revisions(&self) -> (Vec<(EntityId, u64)>, [u64; 3]) {
+        (
+            self.tabs
+                .iter()
+                .map(|t| (t.editor.entity_id(), t.revision))
+                .collect(),
+            std::array::from_fn(|i| self.projects.slots[i].revision),
+        )
+    }
+
+    pub(super) fn confirm_close(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.peers(cx).is_empty() {
+            return self.confirm_quit(w, cx);
+        }
+        if self.busy() || self.loading() {
+            self.status = "Wait for file operations to finish".into();
+            cx.notify();
+            return false;
+        }
+        if !self.unsaved() {
+            return true;
+        }
+        let revisions = self.revisions();
+        let prompt = w.prompt(
+            PromptLevel::Warning,
+            "Discard changes in this window?",
+            Some("Unsaved documents and projects in this window will be removed from recovery."),
+            &["Cancel", "Discard and Close"],
+            cx,
+        );
+        cx.spawn_in(w, async move |view, cx| {
+            if let Ok(1) = prompt.await {
+                let _ = view.update_in(cx, |pad, w, cx| {
+                    if pad.revisions() == revisions
+                        && !pad.busy()
+                        && !pad.loading()
+                        && !pad.peers(cx).is_empty()
+                    {
+                        w.remove_window();
+                    }
+                });
+            }
+        })
+        .detach();
+        false
+    }
+
+    pub(super) fn focus_existing(
+        &self,
+        path: &std::path::Path,
+        hit: Option<&Hit>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        for peer in self.peers(cx) {
+            let pad = peer.read(cx);
+            if let Some(tab) = pad
+                .tabs
+                .iter()
+                .find(|t| t.file.as_ref().is_some_and(|s| s.path() == path))
+            {
+                let id = tab.editor.entity_id();
+                let handle = pad.handle;
+                let hit = hit.cloned();
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, w, cx| {
+                        peer.update(cx, |p, cx| {
+                            if let Some(i) = p.tabs.iter().position(|t| t.editor.entity_id() == id)
+                            {
+                                w.activate_window();
+                                p.select(i, w, cx);
+                                if let Some(hit) = hit {
+                                    p.highlight_hit(&hit, cx);
+                                }
+                            }
+                        })
+                    });
+                });
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn open_additional(
+        parent: Entity<Self>,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<(AnyWindowHandle, Entity<Self>)>> {
+        let mut options = crate::window_options(cx);
+        if let Some(WindowBounds::Windowed(bounds)) = &mut options.window_bounds {
+            let offset = px(22. * (cx.global::<Desktop>().windows.len() % 5) as f32);
+            bounds.origin.x += offset;
+            bounds.origin.y += offset;
+        }
+        gpui_kit::open_window(options, cx, move |w, cx| {
+            cx.new(|cx| Self::new(w, cx, Some(parent)))
+        })
+    }
+
+    pub(super) fn new_window(&mut self, tab: Option<EntityId>, cx: &mut Context<Self>) {
+        if self.loading() {
+            self.status = "Wait for session restore to finish".into();
+            cx.notify();
+            return;
+        }
+        let task = Self::open_additional(cx.entity(), cx);
+        cx.spawn(async move |source, cx| match task.await {
+            Ok((_, target)) => {
+                if let Some(id) = tab
+                    && let Some(source) = source.upgrade()
+                {
+                    cx.update(|cx| Self::transfer(source, target, id, usize::MAX, cx));
+                }
+            }
+            Err(e) => {
+                let _ = source.update(cx, |p, cx| {
+                    p.status = format!("Cannot open window · {e}");
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn move_other(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let id = self.tabs[self.active].editor.entity_id();
+        let peers = self.peers(cx);
+        if peers.is_empty() {
+            self.new_window(Some(id), cx);
+            return;
+        }
+        let mut names = vec!["Cancel".to_string()];
+        names.extend(peers.iter().enumerate().map(|(i, peer)| {
+            let p = peer.read(cx);
+            format!(
+                "{} · {}",
+                i + 1,
+                p.tabs.get(p.active).map_or("Welcome", |t| t.title.as_str())
+            )
+        }));
+        let labels = names.iter().map(String::as_str).collect::<Vec<_>>();
+        let answer = w.prompt(
+            PromptLevel::Info,
+            "Move tab to window",
+            Some(&self.tabs[self.active].title),
+            &labels,
+            cx,
+        );
+        cx.spawn(async move |source, cx| {
+            if let Ok(choice) = answer.await
+                && let Some(target) = choice.checked_sub(1).and_then(|i| peers.get(i))
+                && let Some(source) = source.upgrade()
+            {
+                cx.update(|cx| Self::transfer(source, target.clone(), id, usize::MAX, cx));
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn drop_tab(&mut self, id: EntityId, to: usize, cx: &mut Context<Self>) {
+        if self.tabs.iter().any(|t| t.editor.entity_id() == id) {
+            self.reorder(id, to.min(self.tabs.len() - 1), cx);
+        } else if let Some(source) = self
+            .peers(cx)
+            .into_iter()
+            .find(|p| p.read(cx).tabs.iter().any(|t| t.editor.entity_id() == id))
+        {
+            let target = cx.entity();
+            cx.defer(move |cx| Self::transfer(source, target, id, to, cx));
+        }
+    }
+
+    fn transfer(source: Entity<Self>, target: Entity<Self>, id: EntityId, to: usize, cx: &mut App) {
+        let from = source.read(cx).handle;
+        let dest = target.read(cx).handle;
+        if from == dest {
+            return;
+        }
+        if [&source, &target].iter().any(|view| {
+            let p = view.read(cx);
+            p.busy() || p.loading() || p.panes.comparing()
+        }) {
+            source.update(cx, |p, cx| {
+                p.status = "Finish file operations and close Compare before moving a tab".into();
+                cx.notify();
+            });
+            return;
+        }
+        // Acquire both windows before detaching anything. No await or fallible
+        // open between removal and insertion, even when a window was closed.
+        let _ = dest.update(cx, |_, w, cx| {
+            let Ok(Some(mut tab)) = from.update(cx, |_, old, cx| {
+                source.update(cx, |p, cx| {
+                    let index = p.tabs.iter().position(|t| t.editor.entity_id() == id)?;
+                    let current = p.tabs[p.active].editor.entity_id();
+                    p.stop_recording();
+                    let other = p.panes.remove(id);
+                    let tab = p.tabs.remove(index);
+                    if p.tabs.is_empty() {
+                        p.show_welcome(old, cx);
+                    } else {
+                        let keep = if current != id { Some(current) } else { other };
+                        let next = p
+                            .tabs
+                            .iter()
+                            .position(|t| Some(t.editor.entity_id()) == keep)
+                            .unwrap_or(index.min(p.tabs.len() - 1));
+                        p.select(next, old, cx);
+                    }
+                    Some(tab)
+                })
+            }) else {
+                return;
+            };
+            tab.editor.update(cx, |state, cx| {
+                state.dismiss_lsp_overlays(cx);
+                state.nrr_move_to_window(w, cx);
+            });
+            target.update(cx, |p, cx| {
+                (tab._edits, tab._changes, tab._cursor) = Self::subscriptions(&tab.editor, w, cx);
+                if let Some(file) = &tab.file {
+                    p.remember(Recent::from(file), cx);
+                }
+                let index = to.min(p.tabs.len());
+                if !p.tabs.is_empty() && index <= p.active {
+                    p.active += 1;
+                }
+                p.tabs.insert(index, tab);
+                p.counter = p.counter.max(source.read(cx).counter);
+                p.select(index, w, cx);
+                w.activate_window();
+                p.write_later(false, cx);
+            });
+        });
+    }
+}
