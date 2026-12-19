@@ -116,6 +116,19 @@ impl Pad {
                     Ok(defs) => pad.apply_definitions(defs, None, cx),
                     Err(e) => pad.language_error = Some(e),
                 }
+                for (i, group) in restored.session.projects.into_iter().enumerate() {
+                    if pad.projects.groups[i].is_empty() {
+                        pad.projects.groups[i] = group
+                            .into_iter()
+                            .filter(|path| path.is_absolute())
+                            .collect();
+                        if let Some(panel) = &mut pad.find
+                            && !pad.projects.groups[i].is_empty()
+                        {
+                            panel.project_changed(i, true);
+                        }
+                    }
+                }
                 for entry in restored.session.recent {
                     if pad.workspace.recent.len() >= 20 {
                         break;
@@ -219,6 +232,7 @@ impl Pad {
     fn snapshot(&self, cx: &App) -> Session<input::Rope> {
         Session {
             recent: self.workspace.recent.clone(),
+            projects: self.projects.groups.clone(),
             active: self.active,
             tabs: self
                 .tabs

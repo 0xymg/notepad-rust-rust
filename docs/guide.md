@@ -140,16 +140,29 @@ Press **⌘F** for Find, **⌥⌘F** for Replace or **⇧⌘F** for Advanced Fin
 | --- | --- |
 | Find | Press Return for the next match. Backward direction searches toward the beginning. Wrap around continues at the other end. Count reports the full match count. Find All opens the results below the editor. Click a result to select it or Edit search to return to the panel. |
 | Replace | Enter the replacement text. Replace changes the selected match, or selects the next match if the selection does not match. Replace All changes the active editable document in one undo step. |
-| Find in Files | Select Browse to choose a directory. Separate filename patterns with semicolons, for example `*.rs;*.toml`. Clear In all sub-folders to search only that directory. |
+| Find in Files | Type an absolute directory path, use **…** to browse or **≪** to use the current document’s folder. Separate filename patterns with semicolons, for example `*.rs;*.toml`. Clear In all sub-folders to search only that directory. |
+| Find in Projects | Use **+** to add files and folders to a panel. Check one or more panels on the right, then choose **Find All**. |
 | Mark | Bookmark All adds matching lines. Purge for each search replaces existing bookmarks with the new set. |
 
-Choose Normal for literal text, Extended for escaped line endings and tabs, or Regular expression for Rust regex. Regex replacements accept capture groups such as `$1`. The **. matches newline** option also lets a dot match line breaks. **In selection** limits bulk operations to the current selection. Stop cancels a pending search. Replacing across files is unavailable.
+Choose Normal for literal text, Extended for escaped line endings and tabs, or Regular expression for Rust regex. Regex replacements accept capture groups such as `$1`. The **. matches newline** option also lets a dot match line breaks. **In selection** limits bulk operations to the current selection. Stop cancels a pending search.
 
 On paged tabs, Find All in All Pages streams the entire file in the background. Current page only and In selection search loaded text. Find All in All Opened Documents includes entire paged files. The results list counts file lines by LF. Clicking a hit loads its page and the next page if needed to select the whole match.
 
 All Pages supports literal and escaped queries, case and word filters, and regular expressions with a finite maximum length of 65,528 UTF-8 bytes. Use a bounded repetition such as `.{0,80}` for a variable-length gap. Page and Selection accept unbounded regex. Find All stops at 500 results. The viewer checks file identity and version before jumping to a result.
 
-Open Tabs includes unsaved changes. Folder searches disk, skips hidden files, symlinks, binary data, files above 4 MiB and common build directories, and applies simple per-directory .gitignore patterns. It shows the first match per line. Scans stop at 50,000 entries or 500 results. For multiline searches open the file in the editor.
+### Replacing across documents
+
+**Open tabs.** On the Replace tab, clear **In selection** and choose **Replace All in All Opened Documents**. Confirm the count to edit each matching document in one undo step. Switch to a tab and press **⌘Z** to undo its change. The editor leaves the documents unsaved and skips paged tabs and tabs with multiple selections.
+
+**Project panels.** Choose **View → Project** to show the left sidebar. Switch between panels 1, 2 and 3 along the bottom. **+ Add…** accepts multiple files and folders. The minus button removes an item from the panel and leaves the original on disk. Local session recovery remembers each panel’s paths. Each panel holds a list of files and recursive folder roots. Importing Notepad++ workspace XML is not supported.
+
+**Files on disk.** Find in Files and Find in Projects use the version on disk. **Find All** shows the first match starting on each line, up to 500 rows. **Replace in Files** and **Replace in Projects** count every match, including repeated matches on the same line. Overlapping folders are scanned once. Open files and protected files are skipped during disk replacement. To change open files, use the Replace tab.
+
+Review the count and sample paths in the confirmation dialog. **Cancel** leaves every file untouched. **Replace** saves directly to disk and cannot be undone in the editor. The app checks all file versions before starting, then checks each again during its individual atomic save. If a later save fails, earlier saves stay in place. The error reports how many files were saved.
+
+Folder scans skip symlinks, binary data, files over 4 MiB, hidden files, common build folders and simple per-directory `.gitignore` matches. **In hidden folders** includes hidden subfolders in Find in Files. Version control folders remain excluded during traversal. Disk operations accept UTF-8 and BOM-marked UTF-16. Replacement preserves the encoding and untouched line endings.
+
+Search stops at 50,000 directory entries. Disk replacement refuses an incomplete scan at this limit, more than 500 changed files or more than 64 MiB of combined output. The same 64 MiB output limit applies to replacing across tabs.
 
 | Command | Shortcut |
 |---|---|

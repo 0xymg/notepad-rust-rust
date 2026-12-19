@@ -25,6 +25,7 @@ mod lines;
 mod macros;
 mod paging;
 mod panes;
+mod projects;
 use paging::Direction;
 mod session;
 use super::Quit;
@@ -98,6 +99,10 @@ actions!(
         LastPage,
         AdvancedFind,
         FindInFiles,
+        FindInProjects,
+        ProjectOne,
+        ProjectTwo,
+        ProjectThree,
         MarkDialog,
         ToggleMark,
         NextMark,
@@ -224,6 +229,7 @@ fn document_menus(
             MenuItem::action("Replace", input::Replace),
             MenuItem::action("Advanced Find…", AdvancedFind),
             MenuItem::action("Find in Files…", FindInFiles),
+            MenuItem::action("Find in Projects…", FindInProjects),
             MenuItem::action("Mark…", MarkDialog),
             MenuItem::Separator,
             MenuItem::submenu(bookmarks::menu()),
@@ -233,6 +239,11 @@ fn document_menus(
             MenuItem::action("Decrease Font Size", ZoomOut),
             MenuItem::action("Reset Font Size", ResetZoom),
             MenuItem::Separator,
+            MenuItem::submenu(Menu::new("Project").items([
+                MenuItem::action("Project Panel 1", ProjectOne),
+                MenuItem::action("Project Panel 2", ProjectTwo),
+                MenuItem::action("Project Panel 3", ProjectThree),
+            ])),
             MenuItem::action("Function List", ShowFunctionList).checked(outline),
             MenuItem::action("Toggle Toolbar", ToggleToolbar),
             MenuItem::action("Toggle Line Numbers", ToggleNumbers),
@@ -335,6 +346,8 @@ pub struct Pad {
     open_request: u64,
     recovery: session::Recovery,
     find: Option<find::Panel>,
+    projects: projects::Projects,
+    writing_files: bool,
     panes: panes::Panes,
     tape: macros::Tape,
     library: library::Library,
@@ -371,6 +384,8 @@ impl Pad {
             open_request: 0,
             recovery: session::Recovery::default(),
             find: None,
+            projects: projects::Projects::default(),
+            writing_files: false,
             panes: panes::Panes::default(),
             tape: macros::Tape::default(),
             library: library::Library::default(),
@@ -603,6 +618,11 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.writing_files {
+            self.status = "Wait for replacement to finish".into();
+            cx.notify();
+            return;
+        }
         self.open_request += 1;
         let request = self.open_request;
         let initial = self.tabs[self.active].editor.clone();
@@ -831,7 +851,7 @@ impl Pad {
     }
 
     fn confirm_quit(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.library.busy || self.tabs.iter().any(|t| t.saving) {
+        if self.writing_files || self.library.busy || self.tabs.iter().any(|t| t.saving) {
             self.status = "Wait for saving to finish".into();
             cx.notify();
             return false;
@@ -1069,6 +1089,12 @@ impl Render for Pad {
                     .on_action(cx.listener(|p, _: &AdvancedFind, w, cx| {
                         p.show_find(find::TabKind::Find, w, cx)
                     }))
+                    .on_action(cx.listener(|p, _: &FindInProjects, w, cx| {
+                        p.show_find(find::TabKind::Projects, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &ProjectOne, _, cx| p.show_project(0, cx)))
+                    .on_action(cx.listener(|p, _: &ProjectTwo, _, cx| p.show_project(1, cx)))
+                    .on_action(cx.listener(|p, _: &ProjectThree, _, cx| p.show_project(2, cx)))
                     .on_action(cx.listener(|p, _: &FindInFiles, w, cx| {
                         p.show_find(find::TabKind::Files, w, cx)
                     }))
@@ -1204,6 +1230,7 @@ impl Render for Pad {
                     .flex()
                     .flex_1()
                     .min_h_0()
+                    .children(self.project_panel(colors, w, cx))
                     .child(
                         div()
                             .flex()

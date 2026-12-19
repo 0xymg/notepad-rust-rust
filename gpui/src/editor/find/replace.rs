@@ -1,0 +1,189 @@
+use super::*;
+
+pub(super) struct Edit {
+    pub id: EntityId,
+    pub revision: u64,
+    pub output: String,
+    pub count: usize,
+}
+
+pub(super) fn open_paths(tabs: &[Tab]) -> Vec<PathBuf> {
+    tabs.iter()
+        .filter_map(|t| t.file.as_ref().map(|f| f.path().to_owned()))
+        .collect()
+}
+
+fn quantity(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
+impl Pad {
+    fn finish_batch(&mut self, job: &Arc<AtomicBool>, message: String, cx: &mut Context<Self>) {
+        if let Some(panel) = &mut self.find
+            && panel.job.as_ref().is_some_and(|j| Arc::ptr_eq(j, job))
+        {
+            panel.job = None;
+            panel.message = message;
+        } else {
+            self.status = message;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn review_disk(
+        &mut self,
+        plan: ReplacementPlan,
+        open: Vec<PathBuf>,
+        job: Arc<AtomicBool>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let n = plan.paths().len();
+        let skipped = plan.skipped;
+        let files = quantity(n, "file");
+        let protected = quantity(skipped, "open or protected file");
+        let changes = quantity(plan.matches(), "replacement");
+        if n == 0 {
+            self.finish_batch(
+                &job,
+                format!("No files to change · {protected} skipped"),
+                cx,
+            );
+            return;
+        }
+        let mut detail = format!(
+            "{changes} in {files}. {protected} skipped. Changes on disk cannot be undone in the editor.\n"
+        );
+        for path in plan.paths().take(6) {
+            detail.push_str(&format!("\n{}", path.display()));
+        }
+        if n > 6 {
+            detail.push_str(&format!("\n… and {} more", n - 6));
+        }
+        let prompt = w.prompt(
+            PromptLevel::Warning,
+            "Replace and save files on disk?",
+            Some(&detail),
+            &["Cancel", "Replace"],
+            cx,
+        );
+        cx.spawn_in(w, async move |view, cx| {
+            let approved = matches!(prompt.await, Ok(1));
+            let _ = view.update_in(cx, |pad, w, cx| {
+                if job.load(Ordering::Relaxed) {
+                    return;
+                }
+                if !approved {
+                    pad.finish_batch(&job, "Cancelled · nothing written".into(), cx);
+                    return;
+                }
+                if pad.writing_files
+                    || open_paths(&pad.tabs) != open
+                    || pad.tabs.iter().any(|t| t.saving || t.reading)
+                {
+                    pad.finish_batch(&job, "Open files changed. Try again.".into(), cx);
+                    return;
+                }
+                pad.open_request += 1;
+                pad.writing_files = true;
+                if let Some(panel) = &mut pad.find {
+                    panel.message = "Saving files…".into();
+                }
+                cx.notify();
+                let save = cx.background_spawn(async move { plan.apply() });
+                cx.spawn_in(w, async move |view, cx| {
+                    let result = save.await;
+                    let _ = view.update_in(cx, |p, _, cx| {
+                        p.writing_files = false;
+                        let message = match result {
+                            Ok(()) => format!("{changes} · {files} saved · {skipped} skipped"),
+                            Err(e) => e,
+                        };
+                        p.finish_batch(&job, message, cx);
+                    });
+                })
+                .detach();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn review_tabs(
+        &mut self,
+        edits: Vec<Edit>,
+        skipped: usize,
+        job: Arc<AtomicBool>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let n = edits.len();
+        let count: usize = edits.iter().map(|edit| edit.count).sum();
+        if n == 0 {
+            self.finish_batch(
+                &job,
+                format!("No documents to change · {skipped} skipped"),
+                cx,
+            );
+            return;
+        }
+        let changes = quantity(count, "replacement");
+        let documents = quantity(n, "document");
+        let excluded = quantity(skipped, "read-only or multiple-selection tab");
+        let detail = format!(
+            "{changes} in {documents}. {excluded} skipped. Use Undo in each tab to revert. Files will stay unsaved."
+        );
+        let prompt = w.prompt(
+            PromptLevel::Warning,
+            "Replace in opened documents?",
+            Some(&detail),
+            &["Cancel", "Replace"],
+            cx,
+        );
+        cx.spawn_in(w, async move |view, cx| {
+            let approved = matches!(prompt.await, Ok(1));
+            let _ = view.update_in(cx, |p, w, cx| {
+                if job.load(Ordering::Relaxed) {
+                    return;
+                }
+                if !approved {
+                    p.finish_batch(&job, "Cancelled · no documents changed".into(), cx);
+                    return;
+                }
+                let targets = edits
+                    .iter()
+                    .map(|edit| {
+                        p.tabs.iter().find(|t| {
+                            t.editor.entity_id() == edit.id
+                                && t.revision == edit.revision
+                                && !t.saving
+                                && !t.reading
+                                && t.file.as_ref().and_then(Source::page).is_none()
+                                && t.editor.read(cx).selections().len() == 1
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>();
+                let Some(targets) = targets.filter(|_| !p.panes.comparing()) else {
+                    p.finish_batch(&job, "Documents changed. Try again.".into(), cx);
+                    return;
+                };
+                for (tab, edit) in targets.into_iter().zip(edits) {
+                    let marks = tab.marked_rows(cx);
+                    let lines = tab.editor.read(cx).text().lines_len();
+                    tab.editor.update(cx, |state, cx| {
+                        state.set_selected_range(0..state.text().len(), cx);
+                        state.replace(edit.output, w, cx);
+                    });
+                    if tab.editor.read(cx).text().lines_len() == lines {
+                        tab.set_marks(&marks, cx);
+                    }
+                }
+                p.finish_batch(
+                    &job,
+                    format!("{changes} in {documents} · {skipped} skipped · unsaved"),
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+}

@@ -1,6 +1,6 @@
 use super::*;
 use input::{Input, InputState, RopeExt};
-use rspad::search::{Hit, Mode, Query};
+use rspad::search::{FileScope, Hit, Mode, Query, ReplacementPlan};
 use std::ops::Range;
 use std::sync::{
     Arc,
@@ -8,12 +8,14 @@ use std::sync::{
 };
 
 mod dialog;
+mod replace;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TabKind {
     Find,
     Replace,
     Files,
+    Projects,
     Mark,
 }
 
@@ -61,7 +63,9 @@ pub(super) struct Panel {
     mode: Mode,
     case: bool,
     word: bool,
-    folder: Option<PathBuf>,
+    folder: Entity<InputState>,
+    hidden: bool,
+    projects: [bool; 3],
     job: Option<Arc<AtomicBool>>,
     rows: Vec<Row>,
     message: String,
@@ -69,6 +73,16 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub(super) fn project_changed(&mut self, slot: usize, checked: bool) {
+        if self.tab == TabKind::Projects {
+            self.reset();
+        }
+        self.projects[slot] = checked;
+    }
+    pub(super) fn select_project(&mut self, slot: usize) {
+        self.reset();
+        self.projects = std::array::from_fn(|i| i == slot);
+    }
     fn reset(&mut self) {
         if let Some(flag) = self.job.take() {
             flag.store(true, Ordering::Relaxed);
@@ -91,6 +105,8 @@ enum SearchAction {
     ReplaceOne,
     Count,
     AllTabs,
+    ReplaceTabs,
+    ReplaceDisk,
     Find,
     Replace,
     Bookmark,
@@ -98,6 +114,8 @@ enum SearchAction {
 
 enum Output {
     Count(usize),
+    Disk(ReplacementPlan),
+    Tabs(Vec<replace::Edit>, usize),
     Step(EntityId, u64, Range<usize>, Option<Range<usize>>),
     Bookmarks(EntityId, u64, Range<usize>, Vec<usize>),
     Results(Vec<Row>, bool),
@@ -125,7 +143,8 @@ impl Pad {
             });
             let replacement = cx.new(|cx| InputState::new(w, cx).placeholder("Replace with"));
             let filters = cx.new(|cx| InputState::new(w, cx).placeholder("*.*"));
-            let subscriptions = [&needle, &filters, &replacement]
+            let folder = cx.new(|cx| InputState::new(w, cx).placeholder("Choose a folder"));
+            let subscriptions = [&needle, &filters, &replacement, &folder]
                 .into_iter()
                 .map(|field| {
                     cx.subscribe_in(field, w, |pad, _, event: &InputEvent, w, cx| match event {
@@ -160,7 +179,9 @@ impl Pad {
                 mode: Mode::Literal,
                 case: false,
                 word: false,
-                folder: None,
+                folder,
+                hidden: false,
+                projects: std::array::from_fn(|i| !self.projects.groups[i].is_empty()),
                 job: None,
                 rows: vec![],
                 message: String::new(),
@@ -174,7 +195,7 @@ impl Pad {
         panel.tab = tab;
         panel.collapsed = false;
         panel.scope = match (tab, panel.scope) {
-            (TabKind::Files, _) => Scope::Folder,
+            (TabKind::Files | TabKind::Projects, _) => Scope::Folder,
             (_, Scope::Folder) => Scope::Document,
             (_, scope) => scope,
         };
@@ -195,7 +216,7 @@ impl Pad {
             .is_some();
         let action = match panel.tab {
             TabKind::Mark => SearchAction::Bookmark,
-            TabKind::Files => SearchAction::Find,
+            TabKind::Files | TabKind::Projects => SearchAction::Find,
             _ if panel.scope == Scope::Selection || (paged && panel.scope == Scope::Document) => {
                 SearchAction::Find
             }
@@ -221,13 +242,15 @@ impl Pad {
             if let Ok(Ok(Some(paths))) = prompt.await
                 && let Some(root) = paths.into_iter().next()
             {
-                let _ = view.update_in(cx, |pad, _, cx| {
+                let _ = view.update_in(cx, |pad, w, cx| {
                     if let Some(panel) = &mut pad.find
                         && panel.tab == TabKind::Files
                     {
                         panel.reset();
                         panel.scope = Scope::Folder;
-                        panel.folder = Some(root);
+                        panel.folder.update(cx, |field, cx| {
+                            field.set_value(root.display().to_string(), w, cx)
+                        });
                         cx.notify();
                     }
                 });
@@ -237,6 +260,7 @@ impl Pad {
     }
 
     fn search(&mut self, action: SearchAction, w: &mut Window, cx: &mut Context<Self>) {
+        let loading = self.loading();
         let Some(panel) = &mut self.find else { return };
         let last_empty = panel.last_empty;
         let backward = panel.backward;
@@ -245,7 +269,7 @@ impl Pad {
         panel.reset();
         cx.notify();
         let needle = panel.needle.read(cx).value().to_string();
-        let mut scope = if action == SearchAction::AllTabs {
+        let mut scope = if matches!(action, SearchAction::AllTabs | SearchAction::ReplaceTabs) {
             Scope::Tabs
         } else {
             panel.scope
@@ -263,9 +287,46 @@ impl Pad {
         let mode = panel.mode;
         let case = panel.case;
         let word = panel.word;
-        let folder = panel.folder.clone();
-        let filters = panel.filters.read(cx).value().to_string();
-        let recursive = panel.recursive;
+        let projects = panel.tab == TabKind::Projects;
+        let folder = PathBuf::from(panel.folder.read(cx).value().as_ref());
+        let paths = if projects {
+            let mut paths = Vec::new();
+            for (i, selected) in panel.projects.iter().enumerate() {
+                if *selected {
+                    if self.projects.groups[i].is_empty() {
+                        panel.message =
+                            format!("Add files or folders to {} first", projects::NAMES[i]);
+                        return;
+                    }
+                    paths.extend(self.projects.groups[i].iter().cloned());
+                }
+            }
+            paths
+        } else {
+            vec![folder.clone()]
+        };
+        let files = FileScope {
+            paths,
+            filters: panel.filters.read(cx).value().to_string(),
+            recursive: projects || panel.recursive,
+            hidden: !projects && panel.hidden,
+        };
+        let open = if action == SearchAction::ReplaceDisk {
+            replace::open_paths(&self.tabs)
+        } else {
+            Vec::new()
+        };
+        if matches!(
+            action,
+            SearchAction::ReplaceTabs | SearchAction::ReplaceDisk
+        ) && (self.writing_files
+            || loading
+            || self.tabs.iter().any(|t| t.saving || t.reading)
+            || self.panes.comparing())
+        {
+            panel.message = "Finish file operations and close Compare before replacing".into();
+            return;
+        }
         let purge = panel.purge;
         let replacement = panel.replacement.read(cx).value().to_string();
         let active = &self.tabs[self.active];
@@ -301,6 +362,7 @@ impl Pad {
         let original_marks =
             (action == SearchAction::Bookmark).then(|| self.tabs[self.active].marked_rows(cx));
         let mut buffers = vec![];
+        let mut skipped = 0;
         if scope != Scope::Folder {
             for (i, t) in self.tabs.iter().enumerate() {
                 if scope != Scope::Tabs && i != self.active {
@@ -321,6 +383,12 @@ impl Pad {
                     .as_ref()
                     .and_then(Source::page)
                     .map(|p| (p.index, p.extended));
+                if action == SearchAction::ReplaceTabs
+                    && (page.is_some() || state.selections().len() != 1)
+                {
+                    skipped += 1;
+                    continue;
+                }
                 let stream = if page.is_some() && matches!(scope, Scope::Document | Scope::Tabs) {
                     t.file.clone()
                 } else {
@@ -341,6 +409,7 @@ impl Pad {
         panel.job = Some(stop.clone());
         panel.message = "Searching…".into();
         let check = stop.clone();
+        let before = open.clone();
         let task = cx.background_spawn(async move {
             let needle = if mode == Mode::Regex && dot_all {
                 format!("(?s:{needle})")
@@ -350,17 +419,29 @@ impl Pad {
             let query = Query::new(&needle, mode, case, word)?;
             let mut rows = vec![];
             let mut limited = false;
+            let mut edits = Vec::new();
+            let mut bytes = 0;
             if scope == Scope::Folder {
-                let root = folder.ok_or("Choose a folder")?;
-                let found = query
-                    .filtered_files(&root, &filters, recursive, || check.load(Ordering::Relaxed))?;
+                if !projects && (!folder.is_absolute() || !folder.is_dir()) {
+                    return Err("Choose an absolute directory path".into());
+                }
+                let cancelled = || check.load(Ordering::Relaxed);
+                if action == SearchAction::ReplaceDisk {
+                    return query
+                        .plan_replacement(&files, &replacement, &open, cancelled)
+                        .map(Output::Disk);
+                }
+                let found = query.search_in(&files, cancelled)?;
                 limited = found.limited;
                 for (path, hit) in found.rows {
-                    let label = path
-                        .strip_prefix(&root)
-                        .unwrap_or(&path)
-                        .display()
-                        .to_string();
+                    let label = if projects {
+                        path.display().to_string()
+                    } else {
+                        path.strip_prefix(&folder)
+                            .unwrap_or(&path)
+                            .display()
+                            .to_string()
+                    };
                     rows.push(Row {
                         target: Target::Disk(path),
                         label,
@@ -386,6 +467,22 @@ impl Pad {
                         continue;
                     }
                     let text = rope.to_string();
+                    if action == SearchAction::ReplaceTabs {
+                        let (output, count) = query.replace(&text, &replacement)?;
+                        if text != output {
+                            bytes += output.len();
+                            if bytes > 64 * 1024 * 1024 {
+                                return Err("Over 64 MiB of output. Narrow your search.".into());
+                            }
+                            edits.push(replace::Edit {
+                                id,
+                                revision,
+                                output,
+                                count,
+                            });
+                        }
+                        continue;
+                    }
                     if action == SearchAction::Count {
                         return Ok(Output::Count(
                             query.count_matches(&text[range], || check.load(Ordering::Relaxed))?,
@@ -429,6 +526,9 @@ impl Pad {
                     }
                 }
             }
+            if action == SearchAction::ReplaceTabs {
+                return Ok(Output::Tabs(edits, skipped));
+            }
             Ok(Output::Results(rows, limited))
         });
         cx.spawn_in(w, async move |view, cx| {
@@ -442,11 +542,19 @@ impl Pad {
                 {
                     return;
                 }
+                let outcome = match outcome {
+                    Ok(Output::Disk(plan)) => return pad.review_disk(plan, before, stop, w, cx),
+                    Ok(Output::Tabs(edits, skipped)) => {
+                        return pad.review_tabs(edits, skipped, stop, w, cx);
+                    }
+                    other => other,
+                };
                 panel.job = None;
                 let mut marks_changed = false;
                 panel.message = match outcome {
+                    Ok(Output::Disk(_) | Output::Tabs(..)) => unreachable!(),
                     Err(e) => e.lines().next_back().unwrap_or("Search failed").into(),
-                    Ok(Output::Count(count)) => format!("Count: {count} matches"),
+                    Ok(Output::Count(count)) => format!("Matches: {count}"),
                     Ok(Output::Step(id, rev, previous, next)) => {
                         let tab = &pad.tabs[pad.active];
                         if tab.editor.entity_id() != id
@@ -474,10 +582,11 @@ impl Pad {
                         if panel.collapsed {
                             pad.tabs[pad.active].editor.focus_handle(cx).focus(w, cx);
                         }
-                        let unit = if scope == Scope::Folder {
-                            "matching lines"
-                        } else {
-                            "matches"
+                        let unit = match (scope, count) {
+                            (Scope::Folder, 1) => "matching line",
+                            (Scope::Folder, _) => "matching lines",
+                            (_, 1) => "match",
+                            _ => "matches",
                         };
                         format!(
                             "{count} {unit}{}",

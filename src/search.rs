@@ -63,6 +63,9 @@ pub struct FileResults {
     pub rows: Vec<(std::path::PathBuf, Hit)>,
     pub limited: bool,
 }
+mod batch;
+pub use batch::{FileScope, ReplacementPlan};
+
 fn folder(
     root: &Path,
     pat: &Regex,
@@ -73,104 +76,13 @@ fn folder(
     if !root.is_dir() {
         return Err("Choose an accessible directory".into());
     }
-    let mut out = vec![];
-    let patterns = filters
-        .split(';')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| Glob::new(if s == "*.*" { "*" } else { s }).map(|glob| glob.compile_matcher()))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let mut pending = vec![root.to_path_buf()];
-    let mut seen = 0;
-    while let Some(dir) = pending.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        let ignore_file = dir.join(".gitignore");
-        let ignores = fs::symlink_metadata(&ignore_file)
-            .ok()
-            .filter(|m| m.is_file() && m.len() < 65536)
-            .and_then(|_| fs::read_to_string(ignore_file).ok())
-            .unwrap_or_default()
-            .lines()
-            .take(500)
-            .filter(|s| !s.starts_with(['!', '#']) && !s.is_empty())
-            .filter_map(|s| Glob::new(s.trim_matches('/')).ok())
-            .map(|g| g.compile_matcher())
-            .collect::<Vec<_>>();
-        for item in entries.flatten() {
-            if cancelled() {
-                return Err("Cancelled".into());
-            }
-            seen += 1;
-            if seen > 50000 || out.len() >= 500 {
-                return Ok(FileResults {
-                    rows: out,
-                    limited: true,
-                });
-            }
-            let p = item.path();
-            let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if name.starts_with('.')
-                || matches!(name, "target" | "node_modules" | "build" | "dist")
-                || ignores.iter().any(|g| g.is_match(name))
-            {
-                continue;
-            }
-            let Ok(meta) = fs::symlink_metadata(&p) else {
-                continue;
-            };
-            if meta.is_dir() {
-                if recursive {
-                    pending.push(p);
-                }
-                continue;
-            }
-            if !patterns.is_empty() && !patterns.iter().any(|g| g.is_match(name)) {
-                continue;
-            }
-            if !meta.is_file() || meta.len() > 4 * 1024 * 1024 {
-                continue;
-            }
-            let Ok(f) = fs::File::open(&p) else { continue };
-            let mut b = Vec::new();
-            if f.take(4194305).read_to_end(&mut b).is_err() || b.len() > 4194304 {
-                continue;
-            }
-            let Ok((text, _)) = files::decode(&b, "") else {
-                continue;
-            };
-            let stamp = files::version(&meta);
-            let mut offset = 0;
-            for (i, raw) in text.split_inclusive('\n').enumerate() {
-                let line = raw.trim_end_matches(['\r', '\n']);
-                if cancelled() {
-                    return Err("Cancelled".into());
-                }
-                if let Some(m) = pat.find(line) {
-                    out.push((
-                        p.clone(),
-                        Hit {
-                            range: offset + m.start()..offset + m.end(),
-                            line: i + 1,
-                            preview: line.trim().chars().take(140).collect(),
-                            stamp: Some(stamp.clone()),
-                        },
-                    ));
-                    if out.len() >= 500 {
-                        break;
-                    }
-                }
-                offset += raw.len();
-            }
-        }
+    FileScope {
+        paths: vec![root.into()],
+        filters: filters.into(),
+        recursive,
+        hidden: false,
     }
-    Ok(FileResults {
-        limited: out.len() >= 500,
-        rows: out,
-    })
+    .search(pat, cancelled)
 }
 pub fn run(q: &Value, p: &Path) -> Result<Value> {
     let id = q["id"].as_u64().unwrap_or_default();

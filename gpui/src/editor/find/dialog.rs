@@ -8,6 +8,7 @@ impl TabKind {
             Find => "Find",
             Replace => "Replace",
             Files => "Find in Files",
+            Projects => "Find in Projects",
             Mark => "Mark",
         }
     }
@@ -17,7 +18,8 @@ impl Panel {
     fn bounds(&self, w: &Window) -> Bounds<Pixels> {
         let viewport = w.viewport_size();
         let width = px(656.).min(viewport.width - px(16.));
-        let height = px(412.).min(viewport.height - px(16.));
+        let height =
+            px(if self.tab == Projects { 444. } else { 412. }).min(viewport.height - px(16.));
         let max_x = viewport.width - width - px(8.);
         let max_y = viewport.height - height - px(8.);
         let origin = self.position.unwrap_or(point(max_x - px(12.), px(114.)));
@@ -67,6 +69,7 @@ fn button(label: &'static str, primary: bool, colors: Colors) -> Stateful<Div> {
                 .max_w_full()
                 .whitespace_normal()
                 .child(match label {
+                    "Replace All in All Opened Documents" => "Replace All in All\nOpened Documents",
                     "Find All in All Opened Documents" => "Find All in All\nOpened Documents",
                     "Find All in Current Document" => "Find All in\nCurrent Document",
                     _ => label,
@@ -227,25 +230,29 @@ impl Pad {
             .pt_2()
             .bg(rgb(soft))
             .flex_shrink_0()
-            .children([Find, Replace, Files, Mark].into_iter().map(|kind| {
-                let active = tab == kind;
-                div()
-                    .id(kind.title())
-                    .role(Role::Tab)
-                    .aria_label(kind.title())
-                    .aria_selected(active)
-                    .px_3()
-                    .py_1()
-                    .rounded_t_md()
-                    .cursor_pointer()
-                    .text_color(rgb(if active { ink } else { muted }))
-                    .when(active, |s| s.bg(rgb(bg)).font_weight(FontWeight::MEDIUM))
-                    .when(!active, |s| {
-                        s.hover(move |s| s.text_color(rgb(ink)).bg(rgb(line)))
-                    })
-                    .child(kind.title())
-                    .on_click(cx.listener(move |p, _, w, cx| p.show_find(kind, w, cx)))
-            }));
+            .children(
+                [Find, Replace, Files, Projects, Mark]
+                    .into_iter()
+                    .map(|kind| {
+                        let active = tab == kind;
+                        div()
+                            .id(kind.title())
+                            .role(Role::Tab)
+                            .aria_label(kind.title())
+                            .aria_selected(active)
+                            .px(px(if narrow { 6. } else { 12. }))
+                            .py_1()
+                            .rounded_t_md()
+                            .cursor_pointer()
+                            .text_color(rgb(if active { ink } else { muted }))
+                            .when(active, |s| s.bg(rgb(bg)).font_weight(FontWeight::MEDIUM))
+                            .when(!active, |s| {
+                                s.hover(move |s| s.text_color(rgb(ink)).bg(rgb(line)))
+                            })
+                            .child(kind.title())
+                            .on_click(cx.listener(move |p, _, w, cx| p.show_find(kind, w, cx)))
+                    }),
+            );
         let mut fields = div().flex().flex_col().min_h(px(74.)).gap_1().child(field(
             "Find what:",
             Input::new(&panel.needle)
@@ -253,7 +260,7 @@ impl Pad {
                 .cleanable(true),
             narrow,
         ));
-        if tab == Replace {
+        if matches!(tab, Replace | Files | Projects) {
             fields = fields.child(field(
                 "Replace with:",
                 Input::new(&panel.replacement)
@@ -262,37 +269,116 @@ impl Pad {
                 narrow,
             ));
         }
+        let disk = matches!(tab, Files | Projects);
+        if disk {
+            fields = fields.child(field(
+                "Filters:",
+                Input::new(&panel.filters).aria_label("Filters"),
+                narrow,
+            ));
+        }
         if tab == Files {
-            let path = panel
-                .folder
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "Choose a folder".into());
-            fields = fields
-                .child(field(
-                    "Filters:",
-                    Input::new(&panel.filters).aria_label("Filters"),
-                    narrow,
-                ))
-                .child(field(
-                    "Directory:",
+            fields = fields.child(field(
+                "Directory:",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&panel.folder).aria_label("Directory")),
+                    )
+                    .child(
+                        button("…", false, colors)
+                            .aria_label("Browse for directory")
+                            .on_click(cx.listener(|p, _, w, cx| p.folder_dialog(w, cx))),
+                    )
+                    .child(
+                        button("≪", false, colors)
+                            .aria_label("Use current document directory")
+                            .on_click(cx.listener(|p, _, w, cx| {
+                                let parent = p.tabs[p.active]
+                                    .file
+                                    .as_ref()
+                                    .and_then(|f| f.path().parent());
+                                if let Some(panel) = &mut p.find {
+                                    panel.reset();
+                                    if let Some(path) = parent {
+                                        panel.folder.update(cx, |field, cx| {
+                                            field.set_value(path.display().to_string(), w, cx)
+                                        });
+                                    } else {
+                                        panel.message =
+                                            "Save or open a file to use its directory".into();
+                                    }
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+                narrow,
+            ));
+        }
+        if tab == Projects {
+            let mut list = div().flex().flex_col().pl_1().gap_1().mt_1();
+            for (i, group) in self.projects.groups.iter().enumerate() {
+                let name = group
+                    .first()
+                    .map(|path| {
+                        path.file_name()
+                            .unwrap_or(path.as_os_str())
+                            .to_string_lossy()
+                            .to_string()
+                    })
+                    .unwrap_or_else(|| "Add files or folders…".into());
+                let extra = if group.len() > 1 {
+                    format!("+{}", group.len() - 1)
+                } else {
+                    String::new()
+                };
+                list = list.child(
                     div()
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(div().flex_1().min_w_0().truncate().child(path))
                         .child(
-                            button("Browse…", false, colors)
-                                .on_click(cx.listener(|p, _, w, cx| p.folder_dialog(w, cx))),
+                            div()
+                                .w(px(if narrow { 76. } else { 95. }))
+                                .text_right()
+                                .text_color(rgb(muted))
+                                .child(format!("Panel {}:", i + 1)),
+                        )
+                        .child(
+                            div()
+                                .id(("project-source", i))
+                                .role(Role::Button)
+                                .aria_label(format!("Add to {}", projects::NAMES[i]))
+                                .flex_1()
+                                .min_w_0()
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .px_1()
+                                .rounded_sm()
+                                .hover(move |d| d.bg(rgb(soft)))
+                                .child(div().flex_1().truncate().child(name))
+                                .child(extra)
+                                .child("+")
+                                .on_click(
+                                    cx.listener(move |p, _, w, cx| p.add_to_project(i, w, cx)),
+                                ),
                         ),
-                    narrow,
-                ));
+                );
+            }
+            fields = fields.child(list);
         }
         let mut options = div()
             .flex()
             .flex_col()
             .justify_end()
-            .min_h(px(if tab == Files { 78. } else { 92. }))
+            .min_h(px(if disk { 44. } else { 92. }))
             .pl_1();
         if tab == Mark {
             options = options.child(option(
@@ -343,16 +429,37 @@ impl Pad {
         }
         let mut checks = div().flex().flex_col().gap_1();
         if tab == Files {
-            checks = checks.child(option(
-                "In all sub-folders",
-                panel.recursive,
-                false,
-                colors,
-                |s| s.recursive = !s.recursive,
-                cx,
-            ));
+            checks = checks
+                .child(option(
+                    "In all sub-folders",
+                    panel.recursive,
+                    false,
+                    colors,
+                    |s| s.recursive = !s.recursive,
+                    cx,
+                ))
+                .child(option(
+                    "In hidden folders",
+                    panel.hidden,
+                    false,
+                    colors,
+                    |s| s.hidden = !s.hidden,
+                    cx,
+                ));
         }
-        if tab != Files {
+        if tab == Projects {
+            for (i, name) in projects::NAMES.into_iter().enumerate() {
+                checks = checks.child(option(
+                    name,
+                    panel.projects[i],
+                    false,
+                    colors,
+                    move |s| s.projects[i] = !s.projects[i],
+                    cx,
+                ));
+            }
+        }
+        if !disk {
             checks = checks.child(option(
                 "In selection",
                 selection,
@@ -427,6 +534,8 @@ impl Pad {
                 modes = modes.child(choice);
             }
         }
+        let mut checks = Some(checks);
+        let side_checks = if disk { checks.take() } else { None };
         let left = div()
             .flex()
             .flex_col()
@@ -437,15 +546,15 @@ impl Pad {
                 div()
                     .flex()
                     .flex_1()
-                    .min_h(px(if tab == Files { 82. } else { 97. }))
+                    .min_h(px(if disk { 46. } else { 97. }))
                     .items_end()
                     .justify_between()
                     .when(narrow, |s| s.flex_col().items_start())
                     .child(options)
                     .child(
                         div()
-                            .when(!narrow && tab != Files, |s| s.self_start().pt_1())
-                            .child(checks),
+                            .when(!narrow && !disk, |s| s.self_start().pt_1())
+                            .children(checks),
                     ),
             )
             .child(modes);
@@ -459,7 +568,9 @@ impl Pad {
             button(label, primary, colors)
                 .on_click(cx.listener(move |p, _, w, cx| p.search(action, w, cx)))
         };
-        if panel.job.is_some() {
+        if self.writing_files {
+            right = right.child("Saving files…");
+        } else if panel.job.is_some() {
             right = right.child(button("Stop", true, colors).on_click(cx.listener(
                 |p, _, _, cx| {
                     if let Some(s) = &mut p.find {
@@ -507,8 +618,27 @@ impl Pad {
                         right = right.child(run("Replace", false, SearchAction::ReplaceOne));
                     }
                     right = right.child(run("Replace All", !can_step, SearchAction::Replace));
+                    if !selection {
+                        right = right.child(run(
+                            "Replace All in All Opened Documents",
+                            false,
+                            SearchAction::ReplaceTabs,
+                        ));
+                    }
                 }
-                Files => right = right.child(run("Find All", true, SearchAction::Find)),
+                Files | Projects => {
+                    right = right
+                        .child(run("Find All", true, SearchAction::Find))
+                        .child(run(
+                            if tab == Files {
+                                "Replace in Files"
+                            } else {
+                                "Replace in Projects"
+                            },
+                            false,
+                            SearchAction::ReplaceDisk,
+                        ))
+                }
                 Mark if !paged => {
                     right = right
                         .child(run("Bookmark All", true, SearchAction::Bookmark))
@@ -582,7 +712,7 @@ impl Pad {
                         cx,
                     )),
             );
-        right = right.child(div().flex_1()).child(
+        right = right.child(div().flex_1()).children(side_checks).child(
             button("Close", false, colors).on_click(cx.listener(|p, _, w, cx| p.hide_find(w, cx))),
         );
         right = right.child(transparency);
@@ -591,7 +721,10 @@ impl Pad {
         let hint = match tab {
             Find => "Find text in the active document or all open tabs.",
             Replace => "Replace a selected match or find the next one.",
-            Files => "Separate filename filters with semicolons, e.g. *.rs;*.toml.",
+            Files => "Separate filters with semicolons. Disk replacement skips open files.",
+            Projects => {
+                "Add files or folders on the left. Check the panels to include on the right."
+            }
             Mark => "Add matching lines to this tab’s bookmarks.",
         };
         let message = if panel.message.is_empty() {

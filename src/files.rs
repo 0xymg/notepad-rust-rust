@@ -106,7 +106,7 @@ pub fn version(m: &fs::Metadata) -> String {
         m.ctime_nsec()
     )
 }
-fn safe(m: &fs::Metadata) -> bool {
+pub(crate) fn safe(m: &fs::Metadata) -> bool {
     m.is_file() && m.nlink() == 1 && !m.permissions().readonly() && m.mode() & 0o7000 == 0
 }
 pub fn stat(p: &Path) -> Result<Value> {

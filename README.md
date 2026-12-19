@@ -32,6 +32,14 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Reopen a Windows file | **File** offers Windows-1252 and Windows-1254. **Encoding** controls the next save. |
 
+## Search across projects in 0.9.6
+
+1. Choose **View → Project → Project Panel 1**. Add the files or folders you want to search. You can group related code in up to three panels.
+2. Open **Search → Find in Projects…**, check the panels to include and enter a filter such as `*.rs;*.toml`. **Find All** lists matching lines below the editor.
+3. Choose **Replace in Projects** to review the number of replacements before saving. The editor skips open files and checks for external edits before it writes.
+
+For unsaved work, use **⌥⌘F → Replace All in All Opened Documents**. Undo works separately in each tab. [The editor guide](docs/guide.md#replacing-across-documents) explains the limits and which changes go directly to disk.
+
 ## Pull errors out of a log in 0.9.5
 
 1. Open an editable log in a fresh tab. Press **⌘F**, choose **Mark**, type `ERROR` and click **Bookmark All**.

@@ -33,6 +33,8 @@ pub struct Record<T> {
 pub struct Session<T> {
     #[serde(default)]
     pub recent: Vec<Recent>,
+    #[serde(default)]
+    pub projects: [Vec<PathBuf>; 3],
     pub active: usize,
     pub tabs: Vec<Record<T>>,
 }
@@ -155,6 +157,7 @@ impl Store {
         let mut temp = NamedTempFile::new_in(&self.dir)?;
         let state = Session {
             recent: state.recent,
+            projects: state.projects,
             active: state.active,
             tabs: state
                 .tabs
@@ -221,6 +224,7 @@ mod tests {
     fn sample(text: &str) -> Session<&str> {
         Session {
             recent: vec![],
+            projects: Default::default(),
             active: 1,
             tabs: vec![
                 Record {
@@ -263,6 +267,8 @@ mod tests {
             path: dir.join("İstanbul.txt"),
             hint: "Windows-1254".into(),
         };
+        assert!(state.projects.iter().all(Vec::is_empty));
+        state.projects[2].push(entry.path.clone());
         state.recent.push(entry.clone());
         state.tabs[0].output_encoding = Some("UTF-16 BE".into());
         restored.store.checkpoint(1, state, false).unwrap();
@@ -272,6 +278,7 @@ mod tests {
             restored.session.tabs[0].output_encoding.as_deref(),
             Some("UTF-16 BE")
         );
+        assert_eq!(restored.session.projects[2], vec![entry.path.clone()]);
         assert_eq!(restored.session.recent, vec![entry]);
         assert_eq!(
             restored.session.tabs[0].manual_language.as_deref(),
