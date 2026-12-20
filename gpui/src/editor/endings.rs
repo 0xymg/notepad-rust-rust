@@ -46,6 +46,8 @@ impl Pad {
             cx.notify();
             return;
         }
+        t.editor
+            .update(cx, |state, _| state.nrr_set_crlf(ending == Ending::Crlf));
         let classic = ending == Ending::Cr;
         if t.classic_mac != classic {
             let t = &mut self.tabs[self.active];

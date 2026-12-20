@@ -441,7 +441,12 @@ impl Pad {
             state.nrr_set_classic_mac(classic, cx);
             state.set_value(text, w, cx);
             state.set_readonly(paged || tab.read_only, cx);
-            state.set_scroll_beyond_last_line(None, w, cx);
+            state.nrr_set_crlf(false);
+            state.set_scroll_beyond_last_line(
+                (!self.settings.prefs.scroll_beyond).then_some(0),
+                w,
+                cx,
+            );
             state.set_soft_wrap(tab.wrap, w, cx);
             let row = cursor
                 .line

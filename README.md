@@ -33,6 +33,14 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.33
+
+- Set a language, line ending, encoding and word wrap for new documents. Give individual languages their own tab width and choice of tabs or spaces.
+- Keep tabs on one line, wrap them across rows or move them to the left. Choose how Control-Tab cycles through documents and whether hovering shows a preview.
+- Adjust the caret width and blink rate, mark a column with a vertical guide, align wrapped lines and choose whether to scroll past the last line.
+
+Open **Settings → Preferences…** (⌘,) to [configure the editor](docs/guide.md#appearance-and-editor-settings).
+
 ## What's new in 0.9.32
 
 - **Find and Replace** remembers recent searches during this run. Swap the search and replacement fields, use separate direction buttons or stop after replacing one match.

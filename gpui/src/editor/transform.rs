@@ -593,8 +593,9 @@ impl Pad {
             return;
         }
         let selection = state.selected_range();
+        let tab_size = state.indent_tab_size();
         let mut options = Options {
-            tab_width: self.settings.prefs.indent.into(),
+            tab_width: tab_size.tab_size,
             ..Options::default()
         };
         if matches!(op, ToggleLineComment | AddLineComment | RemoveLineComment)
@@ -628,7 +629,8 @@ impl Pad {
             }
             let layout = cx.new(|cx| {
                 let mut layout = EditorState::new(w, cx)
-                    .tab_size(self.settings.tab_size())
+                    .tab_size(tab_size)
+                    .wrapping_indent(self.settings.wrap_indent())
                     .soft_wrap(true)
                     .default_value(text.slice(range.clone()).to_string());
                 let font = font(self.settings.prefs.font.name());
@@ -647,7 +649,7 @@ impl Pad {
                 }
             }
         }
-        let tab_width = self.settings.prefs.indent;
+        let tab_width = tab_size.tab_size as u8;
         let job = cx.background_spawn(async move {
             transform(&text, selection.clone(), op, options).map(|p| (p, selection))
         });

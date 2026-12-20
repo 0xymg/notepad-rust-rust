@@ -192,6 +192,7 @@ impl Tab {
                 s.dismiss_lsp_overlays(cx);
                 #[cfg(feature = "syntax")]
                 s.set_highlighter_factory(lexical::for_language(defs, &id), cx);
+                s.set_tab_size(settings::tab_size(&prefs, &id), cx);
                 s.set_highlighter(id, cx)
             }
         });

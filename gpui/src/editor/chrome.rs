@@ -104,6 +104,11 @@ impl Pad {
         }
     }
 
+    pub(super) fn vertical_tabs(&self) -> bool {
+        !self.tabs.is_empty()
+            && self.settings.prefs.tab_layout == rspad::recovery::preferences::TabLayout::Vertical
+    }
+
     fn group_strip(
         &self,
         side: Option<usize>,
@@ -139,13 +144,20 @@ impl Pad {
         };
         let prefs = self.settings.prefs;
         let height = if prefs.compact_tabs { 26. } else { 32. };
+        let vertical = self.vertical_tabs();
+        let multi = prefs.tab_layout == rspad::recovery::preferences::TabLayout::MultiLine;
         let strip = div()
             .id(("tabs", side.unwrap_or(2)))
             .role(Role::TabList)
             .flex()
             .min_w_0()
             .flex_1()
-            .overflow_x_scroll()
+            .when(!multi && !vertical, |s| s.overflow_x_scroll())
+            .when(multi || vertical, |s| s.overflow_y_scroll().min_h_0())
+            .when(vertical, |s| s.flex_col().w_full())
+            .when(multi, |s| {
+                s.flex_wrap().min_h(px(height)).max_h(px(height * 3.))
+            })
             .track_scroll(scroll)
             .children(tabs.into_iter().map(|i| {
                 let tab = &self.tabs[i];
@@ -189,6 +201,7 @@ impl Pad {
                     .flex()
                     .items_center()
                     .h(px(height))
+                    .when(vertical, |s| s.w_full())
                     .relative()
                     .border_t_2()
                     .border_color(rgb(if let Some(color) = swatch {
@@ -250,8 +263,9 @@ impl Pad {
                         div()
                             .id(("filename", i))
                             .max_w(px(174.))
+                            .when(vertical, |s| s.min_w_0().flex_1())
                             .truncate()
-                            .tooltip(switcher::peeker(tab, path))
+                            .tooltip(switcher::peeker(tab, path, prefs.tab_preview))
                             .child(tab.title.clone()),
                     )
                     .when(tab.external.is_some(), |s| {
@@ -361,6 +375,7 @@ impl Pad {
                     .flex_1()
                     .min_w_0()
                     .h(px(height))
+                    .when(vertical, |s| s.w_full().min_h(px(height)))
                     .on_click(cx.listener(move |p, event: &ClickEvent, w, cx| {
                         if event.click_count() == 2 {
                             p.add_from_strip(side, w, cx);
@@ -387,7 +402,15 @@ impl Pad {
             .id(("tab-strip", side.unwrap_or(2)))
             .flex()
             .items_center()
-            .h(px(height + 1.))
+            .when(vertical, |s| {
+                s.flex_col()
+                    .w(px(186.))
+                    .max_w(relative(0.42))
+                    .h_full()
+                    .border_r_1()
+            })
+            .when(multi, |s| s.w_full().max_h(px(height * 3. + 1.)))
+            .when(!multi && !vertical, |s| s.h(px(height + 1.)))
             .flex_shrink_0()
             .bg(rgb(soft))
             .border_b_1()
@@ -399,10 +422,13 @@ impl Pad {
                     .flex_1()
                     .flex()
                     .items_center()
+                    .when(vertical, |s| s.min_h_0().w_full().flex_col())
                     .child(strip)
-                    .child(gpui_kit::component::scroll::ScrollableMask::vertical_wheel(
-                        scroll,
-                    )),
+                    .when(!multi && !vertical, |s| {
+                        s.child(gpui_kit::component::scroll::ScrollableMask::vertical_wheel(
+                            scroll,
+                        ))
+                    }),
             )
             .child(
                 div()
@@ -589,8 +615,12 @@ impl Pad {
                         item("Indentation")
                             .child(format!(
                                 "{} {}",
-                                if prefs.hard_tabs { "Tabs" } else { "Spaces" },
-                                prefs.indent
+                                if state.indent_tab_size().hard_tabs {
+                                    "Tabs"
+                                } else {
+                                    "Spaces"
+                                },
+                                state.indent_tab_size().tab_size
                             ))
                             .on_click(cx.listener(|p, _, w, cx| {
                                 p.open_settings(settings::Page::Indentation, w, cx)
@@ -609,7 +639,11 @@ impl Pad {
                             .child(if tab.classic_mac {
                                 "CR"
                             } else {
-                                first_ending(text)
+                                if state.nrr_crlf() {
+                                    "CRLF"
+                                } else {
+                                    first_ending(text)
+                                }
                             })
                             .tooltip(|w, cx| {
                                 Tooltip::new(

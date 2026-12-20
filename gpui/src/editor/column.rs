@@ -191,7 +191,7 @@ impl Pad {
         let targets = match column_targets(
             state.text(),
             state.selections(),
-            self.settings.tab_size().tab_size,
+            state.indent_tab_size().tab_size,
         ) {
             Ok(targets) => targets,
             Err(message) => {

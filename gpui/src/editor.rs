@@ -890,7 +890,19 @@ impl Pad {
         cx: &mut Context<Self>,
     ) {
         let blank = file.is_none();
-        self.insert_with_mode(file, value, None, window, cx);
+        let new_doc = blank && value.is_empty();
+        let mode = new_doc.then(|| self.settings.prefs.new_language.id());
+        self.insert_with_mode(file, value, mode, window, cx);
+        if new_doc {
+            use rspad::recovery::preferences::NewEnding;
+            let tab = &mut self.tabs[self.active];
+            let ending = self.settings.prefs.new_ending;
+            tab.classic_mac = ending == NewEnding::Cr;
+            tab.editor.update(cx, |state, cx| {
+                state.nrr_set_classic_mac(tab.classic_mac, cx);
+                state.nrr_set_crlf(ending == NewEnding::Crlf);
+            });
+        }
         if blank {
             self.apply_blank_defaults(window, cx);
         }
@@ -950,7 +962,9 @@ impl Pad {
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .language(lang.clone())
-                .tab_size(self.settings.tab_size())
+                .tab_size(settings::tab_size(&self.settings.prefs, &lang))
+                .wrapping_indent(self.settings.wrap_indent())
+                .scroll_beyond_last_line((!self.settings.prefs.scroll_beyond).then_some(0))
                 .line_number(self.settings.prefs.numbers)
                 .show_whitespaces(self.settings.prefs.whitespace)
                 .smart_indent(self.settings.prefs.smart_indent)
@@ -958,6 +972,11 @@ impl Pad {
                 .active_line_only_when_focused(self.settings.prefs.focused_line)
                 .soft_wrap(false)
                 .default_value(value);
+            state.nrr_set_display(
+                self.settings.prefs.caret_width,
+                self.settings.prefs.edge_column,
+                cx,
+            );
             state.nrr_set_symbols(self.settings.prefs.symbols, classic_mac, cx);
             #[cfg(feature = "syntax")]
             state.set_highlighter_factory(lexical::for_language(&self.definitions, &lang), cx);
@@ -1544,6 +1563,10 @@ impl Render for Pad {
             muted,
         } = colors;
         self.track_switcher(w);
+        let show_tabs = !focus_mode
+            && (!self.panes.split() || self.panes.review.is_some())
+            && !self.settings.prefs.hide_tabs
+            && (!self.settings.prefs.hide_single || self.tabs.len() > 1);
         let root = div()
             .on_modifiers_changed(cx.listener(Self::switcher_modifiers))
             .size_full()
@@ -1625,13 +1648,9 @@ impl Render for Pad {
                 !focus_mode && !self.tabs.is_empty() && self.settings.prefs.toolbar,
                 |root| root.child(self.toolbar(colors, w, cx)),
             )
-            .when(
-                !focus_mode
-                    && (!self.panes.split() || self.panes.review.is_some())
-                    && !self.settings.prefs.hide_tabs
-                    && (!self.settings.prefs.hide_single || self.tabs.len() > 1),
-                |s| s.child(self.tab_strip(colors, cx)),
-            );
+            .when(show_tabs && !self.vertical_tabs(), |s| {
+                s.child(self.tab_strip(colors, cx))
+            });
         if self.tabs.is_empty() {
             return root
                 .track_focus(&self.welcome_focus)
@@ -2124,6 +2143,9 @@ impl Render for Pad {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
+                            .when(show_tabs && self.vertical_tabs(), |s| {
+                                s.flex_row().child(self.tab_strip(colors, cx))
+                            })
                             .child(self.content(line, soft, muted, cx)),
                     )
                     .when(!focus_mode, |s| {

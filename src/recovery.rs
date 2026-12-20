@@ -24,6 +24,8 @@ pub struct Record<T> {
     pub output_encoding: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub classic_mac: bool,
+    #[serde(default)]
+    pub crlf: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rtl: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -237,6 +239,7 @@ impl Store {
                         file: t.file,
                         output_encoding: t.output_encoding,
                         classic_mac: t.classic_mac,
+                        crlf: t.crlf,
                         rtl: t.rtl,
                         manual_language: t.manual_language,
                         title: t.title,
@@ -315,6 +318,7 @@ mod tests {
                     file: None,
                     output_encoding: None,
                     classic_mac: false,
+                    crlf: false,
                     rtl: None,
                     manual_language: None,
                     title: "Untitled 1".into(),
@@ -331,6 +335,7 @@ mod tests {
                     file: None,
                     output_encoding: None,
                     classic_mac: false,
+                    crlf: false,
                     rtl: None,
                     manual_language: None,
                     title: "Untitled 2".into(),
@@ -354,6 +359,7 @@ mod tests {
         let store = Store::open(root.clone()).unwrap().store;
         let mut state = sample("primary");
         state.tabs[0].pinned = true;
+        state.tabs[0].crlf = true;
         state.tabs[0].tab_color = Some(2);
         state.tabs[0].read_only = true;
         state.tabs[1].scroll_y = Some(-225.5);
@@ -372,6 +378,8 @@ mod tests {
         let state = Store::open(root).unwrap().session;
         assert_eq!(state.layout, Some(split));
         assert!(state.tabs[0].pinned);
+        assert!(state.tabs[0].crlf);
+        assert!(!state.windows[0].tabs[0].crlf);
         assert!(state.tabs[0].read_only);
         assert_eq!(state.tabs[0].tab_color, Some(2));
         assert_eq!(state.tabs[1].scroll_y, Some(-225.5));
@@ -435,6 +443,7 @@ mod tests {
         let restored = Store::open(dir.into()).unwrap();
         let mut state = restored.session;
         assert_eq!(state.tabs[0].output_encoding, None);
+        assert!(!state.tabs[0].crlf);
         assert!(!state.tabs[0].classic_mac && state.tabs[0].rtl.is_none());
         state.tabs[0].classic_mac = true;
         state.tabs[0].rtl = Some(true);

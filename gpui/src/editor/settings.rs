@@ -1,8 +1,15 @@
 pub(super) mod styles;
 mod theme_xml;
 use super::*;
+use gpui_kit::component::{
+    Sizable,
+    button::Button,
+    menu::{DropdownMenu, PopupMenuItem},
+};
 use gpui_kit::component::{Theme, ThemeMode};
-use rspad::recovery::preferences::{Appearance, NewEncoding, Preferences, Typeface};
+use rspad::recovery::preferences::{
+    Appearance, Indentation, Language, NewEncoding, NewEnding, Preferences, TabLayout, Typeface,
+};
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -55,6 +62,7 @@ pub(super) struct Settings {
     pub visible: bool,
     pub page: Page,
     finder_enabled: bool,
+    indent_language: Language,
     designer: Option<styles::Designer>,
     pub(super) signature_index: Option<(EntityId, usize, i32)>,
     pub(super) pair_fields: Option<completion::PairFields>,
@@ -69,6 +77,18 @@ pub(super) enum Change {
     Zoom(i8),
     ResetSize,
     Indent(u8),
+    Override(Language, Option<Indentation>),
+    NewLanguage(Language),
+    NewEnding(NewEnding),
+    CaretWidth(u8),
+    Blink(u16),
+    Edge(u16),
+    ScrollBeyond(bool),
+    AlignWrap(bool),
+    Layout(TabLayout),
+    Preview(bool),
+    Switcher(bool),
+    MostRecent(bool),
     Tabs(bool),
     Numbers(bool),
     Whitespace(bool),
@@ -126,6 +146,18 @@ impl Change {
             Self::Zoom(step) => prefs.zoom(step),
             Self::ResetSize => prefs.size = Preferences::default().size,
             Self::Indent(v) => prefs.indent = v,
+            Self::Override(id, v) => prefs.language_indents.set(id, v),
+            Self::NewLanguage(id) => prefs.new_language = id,
+            Self::NewEnding(e) => prefs.new_ending = e,
+            Self::CaretWidth(v) => prefs.caret_width = v,
+            Self::Blink(v) => prefs.blink_ms = v,
+            Self::Edge(v) => prefs.edge_column = v,
+            Self::ScrollBeyond(v) => prefs.scroll_beyond = v,
+            Self::AlignWrap(v) => prefs.align_wrap = v,
+            Self::Layout(v) => prefs.tab_layout = v,
+            Self::Preview(v) => prefs.tab_preview = v,
+            Self::Switcher(v) => prefs.switcher = v,
+            Self::MostRecent(v) => prefs.switcher_mru = v,
             Self::Tabs(v) => prefs.hard_tabs = v,
             Self::Numbers(v) => prefs.numbers = v,
             Self::Whitespace(v) => prefs.whitespace = v,
@@ -181,11 +213,20 @@ impl Change {
     }
 }
 
+pub(super) fn tab_size(prefs: &Preferences, lang: &str) -> TabSize {
+    let indent = prefs.indentation(lang);
+    TabSize {
+        tab_size: indent.width.into(),
+        hard_tabs: indent.tabs,
+    }
+}
+
 impl Settings {
-    pub fn tab_size(&self) -> TabSize {
-        TabSize {
-            tab_size: self.prefs.indent.into(),
-            hard_tabs: self.prefs.hard_tabs,
+    pub(super) fn wrap_indent(&self) -> input::WrappingIndent {
+        if self.prefs.align_wrap {
+            input::WrappingIndent::Same
+        } else {
+            input::WrappingIndent::None
         }
     }
 
@@ -256,6 +297,16 @@ impl Pad {
         {
             self.frame.dirty = true;
         }
+        if old.blink_ms != prefs.blink_ms {
+            Theme::update(cx, |theme| {
+                theme.cursor_blink = input::CursorBlink::blinking(std::time::Duration::from_millis(
+                    prefs.blink_ms.into(),
+                ))
+            });
+        }
+        if old.tab_layout != prefs.tab_layout {
+            self.reveal_current_tab();
+        }
         if old.size != prefs.size {
             self.views.sizes = [None; 2];
         }
@@ -290,11 +341,28 @@ impl Pad {
                 });
             }
         }
-        let indent_changed = old.indent != prefs.indent || old.hard_tabs != prefs.hard_tabs;
+        let indent_changed = old.indent != prefs.indent
+            || old.hard_tabs != prefs.hard_tabs
+            || old.language_indents != prefs.language_indents;
+        let display_changed =
+            old.caret_width != prefs.caret_width || old.edge_column != prefs.edge_column;
+        if old.scroll_beyond != prefs.scroll_beyond {
+            for tab in self.tabs.iter().filter(|t| t.monitor.is_none()) {
+                for editor in std::iter::once(&tab.editor)
+                    .chain(self.panes.mirror_for(tab.editor.entity_id()))
+                {
+                    editor.update(cx, |s, cx| {
+                        s.set_scroll_beyond_last_line((!prefs.scroll_beyond).then_some(0), w, cx)
+                    });
+                }
+            }
+        }
         if old.indent_guides != prefs.indent_guides
             || old.smart_indent != prefs.smart_indent
             || old.focused_line != prefs.focused_line
             || indent_changed
+            || display_changed
+            || old.align_wrap != prefs.align_wrap
             || old.numbers != prefs.numbers
             || old.whitespace != prefs.whitespace
             || old.symbols != prefs.symbols
@@ -316,7 +384,13 @@ impl Pad {
                         state.set_active_line_only_when_focused(prefs.focused_line, w, cx);
                     }
                     if indent_changed {
-                        state.set_tab_size(self.settings.tab_size(), cx);
+                        state.set_tab_size(tab_size(&prefs, &state.language_name()), cx);
+                    }
+                    if display_changed {
+                        state.nrr_set_display(prefs.caret_width, prefs.edge_column, cx);
+                    }
+                    if old.align_wrap != prefs.align_wrap {
+                        state.set_wrapping_indent(self.settings.wrap_indent(), w, cx);
                     }
                     if old.numbers != prefs.numbers {
                         state.set_line_number(prefs.numbers, w, cx);
@@ -469,6 +543,13 @@ impl Pad {
         self.begin_dialog(w, cx);
         self.settings.visible = true;
         self.settings.page = page;
+        if page == Page::Indentation {
+            self.settings.indent_language = self
+                .tabs
+                .get(self.active)
+                .map(|t| Language::from_id(&t.editor.read(cx).language_name()))
+                .unwrap_or_default();
+        }
         if page == Page::Completion {
             self.open_pairs(w, cx);
         }
@@ -498,6 +579,56 @@ impl Pad {
             };
             self.open_settings(page, w, cx);
         }
+    }
+
+    fn language_preference(&self, indent: bool, cx: &Context<Self>) -> AnyElement {
+        let tr = i18n::labels(self.settings.prefs.turkish);
+        let selected = if indent {
+            self.settings.indent_language
+        } else {
+            self.settings.prefs.new_language
+        };
+        let label = move |mode: &languages::Mode| match mode.id {
+            languages::AUTO if indent => tr("Default settings"),
+            languages::AUTO => tr("Automatic"),
+            languages::PLAIN => tr("Plain Text"),
+            _ => mode.label,
+        };
+        let pad = cx.weak_entity();
+        let name = languages::mode(selected.id())
+            .map(label)
+            .unwrap_or_default();
+        Button::new(if indent {
+            "indent-language"
+        } else {
+            "new-language"
+        })
+        .small()
+        .label(format!("{name}  ▾"))
+        .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+            languages::MODES.iter().fold(
+                menu.min_w(px(210.)).max_h(px(270.)).scrollable(true),
+                |m, mode| {
+                    let id = Language::from_id(mode.id);
+                    let pad = pad.clone();
+                    m.item(
+                        PopupMenuItem::new(label(mode))
+                            .checked(selected == id)
+                            .on_click(move |_, w, cx| {
+                                let _ = pad.update(cx, |p, cx| {
+                                    if indent {
+                                        p.settings.indent_language = id;
+                                        cx.notify();
+                                    } else {
+                                        p.change_settings(Change::NewLanguage(id), w, cx);
+                                    }
+                                });
+                            }),
+                    )
+                },
+            )
+        })
+        .into_any_element()
     }
 
     pub(super) fn settings_panel(
@@ -683,6 +814,13 @@ impl Pad {
                     .child(radio("Small icons",!prefs.large_icons,Change::Large(false)))
                     .child(radio("Large icons",prefs.large_icons,Change::Large(true)))),
             Page::TabBar => panel.child(check("Hide",prefs.hide_tabs,Change::HideTabs(!prefs.hide_tabs)))
+                .child(group("Tab layout").child(row().children([
+                    ("Single line",TabLayout::Single),("Multi-line",TabLayout::MultiLine),("Vertical",TabLayout::Vertical)
+                ].map(|(name,layout)|option(name,prefs.tab_layout==layout,Change::Layout(layout))))))
+                .child(group("Document Switcher")
+                    .child(check("Show switcher on Control-Tab",prefs.switcher,Change::Switcher(!prefs.switcher)))
+                    .when(prefs.switcher, |s| s.child(check("Most recently used first",prefs.switcher_mru,Change::MostRecent(!prefs.switcher_mru))))
+                    .child(check("Preview documents on hover",prefs.tab_preview,Change::Preview(!prefs.tab_preview))))
                 .child(pair().child(column("Behavior")
                     .child(check("Hide when only one tab is open",prefs.hide_single,Change::HideSingle(!prefs.hide_single)))
                     .child(check("Lock (no drag and drop)",prefs.lock_tabs,Change::LockTabs(!prefs.lock_tabs)))
@@ -695,6 +833,11 @@ impl Pad {
                     .child(check("Only when the editor has focus",prefs.focused_line,Change::FocusedLine(!prefs.focused_line))))
                 .when_some(self.tabs.get(self.active), |s,tab| s.child(column("Line Wrap").child(button(if tab.wrap {"Disable wrap for current tab"} else {"Enable wrap for current tab"})
                     .on_click(cx.listener(|p,_,w,cx|p.toggle_wrap(w,cx)))))))
+                .child(group("Caret Settings")
+                    .child(row().child(tr("Width")).children([("1 px",1),("2 px",2),("3 px",3),("4 px",4)].map(|(label,n)|option(label,prefs.caret_width==n,Change::CaretWidth(n)))))
+                    .child(row().child(tr("Blink interval")).children([("Steady",0),("250 ms",250),("500 ms",500),("750 ms",750),("1 s",1000)].map(|(label,n)|option(label,prefs.blink_ms==n,Change::Blink(n))))))
+                .child(check("Align wrapped lines with indentation",prefs.align_wrap,Change::AlignWrap(!prefs.align_wrap)))
+                .child(check("Enable scrolling beyond last line",prefs.scroll_beyond,Change::ScrollBeyond(!prefs.scroll_beyond)))
                 .child(fonts()).child(size()),
             Page::Editing2=>panel.child(group("Non-Printing Characters")
                 .child(check("Show spaces and tabs",prefs.whitespace,Change::Whitespace(!prefs.whitespace)))
@@ -708,20 +851,41 @@ impl Pad {
             Page::DarkMode => centered().child(themes()),
             Page::Margins => panel.child(pair()
                 .child(column("Indent Guide").child(check("Show indent guides",prefs.indent_guides,Change::Guides(!prefs.indent_guides))))
-                .child(column("Line Number").child(check("Display line numbers",prefs.numbers,Change::Numbers(!prefs.numbers))))),
+                .child(column("Line Number").child(check("Display line numbers",prefs.numbers,Change::Numbers(!prefs.numbers)))))
+                .child(group("Vertical Edge Settings")
+                    .child(row().children([("No edge",0),("72",72),("80",80),("100",100),("120",120)].map(|(label,n)|option(label,prefs.edge_column==n,Change::Edge(n)))))
+                    .when(prefs.edge_column>0,|s|s.child(row().child(tr("Column"))
+                        .child(option("−",false,Change::Edge(prefs.edge_column.saturating_sub(1))))
+                        .child(div().w(px(32.)).text_center().child(prefs.edge_column.to_string()))
+                        .child(option("+",false,Change::Edge((prefs.edge_column+1).min(512))))))),
             Page::NewDocument => panel
+                .child(group("Format (Line ending)").child(row().children([("Unix (LF)",NewEnding::Lf),("Windows (CR LF)",NewEnding::Crlf),("Macintosh (CR)",NewEnding::Cr)].map(|(name,value)|option(name,prefs.new_ending==value,Change::NewEnding(value))))))
+                .when(cfg!(feature="syntax"), |p|p.child(group("Default language").child(row().child(self.language_preference(false,cx)))))
                 .child(group("Line Wrap").child(check("Wrap new documents",prefs.new_wrap,Change::NewWrap(!prefs.new_wrap))))
                 .child(group("Encoding").child(
                     div().id("new-document-encoding").max_h(px(240.)).overflow_y_scroll()
                         .children(NewEncoding::ALL.chunks(2).map(|pair|row().children(pair.iter().map(|&enc|
                             radio(enc.label(),prefs.new_encoding==enc,Change::Encoding(enc)).flex_1())))))),
-            Page::Indentation => panel.child(pair().child(column("Indent Settings")
-                .child(radio("Spaces",!prefs.hard_tabs,Change::Tabs(false)))
-                .child(radio("Tabs",prefs.hard_tabs,Change::Tabs(true)))
-                .child(row().child(tr("Tab size")).children([("2",2),("4",4),("8",8)].map(|(name,n)|option(name,prefs.indent==n,Change::Indent(n))))))
-                .child(column("Auto-indent")
+            Page::Indentation => {
+                let id=self.settings.indent_language;
+                let specific=id!=Language::default();
+                let indent=prefs.indentation(id.id());
+                let inherited=prefs.language_indents.get(id).is_none();
+                let tabs=|tabs| if specific {Change::Override(id,Some(Indentation{tabs,..indent}))} else {Change::Tabs(tabs)};
+                let width=|width| if specific {Change::Override(id,Some(Indentation{width,..indent}))} else {Change::Indent(width)};
+                panel.child(group("Indent Settings")
+                    .child(row().child(self.language_preference(true,cx)))
+                    .when(specific,|s| s.child(check("Use default value",inherited,Change::Override(id,inherited.then_some(indent)))))
+                    .child(row().child(radio("Spaces",!indent.tabs,tabs(false))).child(radio("Tabs",indent.tabs,tabs(true))))
+                    .child(row().child(tr("Tab size"))
+                        .child(option("−",false,width(indent.width.saturating_sub(1).max(1))))
+                        .child(div().w(px(25.)).text_center().child(indent.width.to_string()))
+                        .child(option("+",false,width((indent.width+1).min(16))))
+                        .children([("2",2),("4",4),("8",8)].map(|(name,n)|option(name,indent.width==n,width(n))))))
+                .child(group("Auto-indent")
                     .child(radio("None",!prefs.smart_indent,Change::SmartIndent(false)))
-                    .child(radio("Smart",prefs.smart_indent,Change::SmartIndent(true))))),
+                    .child(radio("Smart",prefs.smart_indent,Change::SmartIndent(true))))
+            }
             Page::Recent => centered().child(group("Recent Files History")
                 .child(row().child(tr("Max. number of entries"))
                     .child(option("−",false,Change::HistoryLimit(prefs.recent_limit.saturating_sub(1))))
@@ -941,6 +1105,34 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{Change, Preferences, Settings, Typeface};
+    #[test]
+    fn language_indent_survives_global_changes_and_can_inherit_again() {
+        let rust = super::Language::from_id("rust");
+        let mut settings = Settings::default();
+        settings.pending.extend([
+            Change::Override(
+                rust,
+                Some(super::Indentation {
+                    width: 3,
+                    tabs: true,
+                }),
+            ),
+            Change::Layout(super::TabLayout::Vertical),
+        ]);
+        let mut prefs = settings.loaded(Preferences::default());
+        Change::Indent(6).apply(&mut prefs);
+        Change::Tabs(false).apply(&mut prefs);
+        let rs = super::tab_size(&prefs, "rust");
+        assert_eq!((rs.tab_size, rs.hard_tabs), (3, true));
+        assert_eq!(super::tab_size(&prefs, "text").tab_size, 6);
+        assert_eq!(prefs.tab_layout, super::TabLayout::Vertical);
+        Change::Override(rust, None).apply(&mut prefs);
+        let rs = super::tab_size(&prefs, "rust");
+        assert_eq!((rs.tab_size, rs.hard_tabs), (6, false));
+        Change::Reset.apply(&mut prefs);
+        assert_eq!(prefs, Preferences::default());
+    }
+
     #[test]
     fn highlighting_and_symbols_merge_with_disk_settings_and_reset() {
         let mut settings = Settings::default();

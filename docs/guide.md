@@ -232,7 +232,7 @@ Double-click a row or press Return on a single selection to activate it. Use ⌘
 
 Choose **Settings → Preferences → General → Interface language → Türkçe** to switch the main menus, toolbar tips, welcome screen, core preferences and search controls to Turkish. Return through **Ayarlar → Tercihler → Genel → Arayüz dili → English**. This changes neither syntax mode nor encoding. Some secondary dialogs, system prompts and status text remain in English.
 
-Open Settings → Preferences… (⌘,) or click the toolbar gear. Select a category on the left. Most changes apply immediately. **New Document** sets the encoding and word wrap for future blank tabs. It leaves open files and restored drafts alone. Click Close or press Escape to return. **General → Reset preferences** restores the defaults, including the recent file limit. Reducing the limit trims the list immediately. Recovery and custom shortcuts are managed separately.
+Open Settings → Preferences… (⌘,) or click the toolbar gear. Select a category on the left. Most changes apply immediately. **New Document** sets the language, line ending, encoding and word wrap for future blank tabs. It leaves open files and restored drafts alone. Click Close or press Escape to return. **General → Reset preferences** restores the defaults, including the recent file limit. Reducing the limit trims the list immediately. Recovery and custom shortcuts are managed separately.
 
 **Settings → Style Configurator…** lets you choose Global Styles or a built-in language, then Default Style or a token such as Comment. Enter six hex digits for each color, or leave a color blank to inherit it. Preview bold, italic and underline. **Apply styles** writes `styles-v1.json` and refreshes the other windows. Closing the dialog discards pending style edits. Theme, font and size changes take effect immediately.
 
@@ -250,22 +250,28 @@ In HTML and XML, move the caret into a tag to see the matching tag. Enable **Hig
 |---|---|---|
 | Theme | System, Light, Dark | System |
 | Toolbar | Hide, small icons or large icons | Small icons |
-| Tab Bar | Hide the strip, hide a single tab, lock dragging, close on double-click, compact height, active tab stripe, close buttons | Standard height with stripe and close buttons |
+| Tab Bar | Single row, multiple rows or vertical tabs on the left. Hide the strip, hide a single tab, lock dragging, close on double-click, compact height, active tab stripe, close buttons | Single row with stripe and close buttons |
+| Tab Bar → Document Switcher | Control-Tab popup, recent or tab order, preview on hover | Popup in recent order and previews enabled |
 | Document List | Show extension and path columns | Extension only alongside the name |
-| New Document | UTF-8, UTF-8 BOM, UTF-16 LE or BE with BOM, Windows-1252 or Windows-1254, word wrap | UTF-8, wrap off |
+| New Document | Default language, LF, CRLF or classic CR, encoding, word wrap | Automatic, LF, UTF-8, wrap off |
 | Recent Files History | 0–30 entries, filename only or full path | 20 entries with paths |
 | Searching | Seed from selection, word at caret or current directory, monospaced fields, keep dialog open after Find All, result limit | Fill from selection, 500 results |
 | Auto-Completion | Language keywords, document words or both, trigger at 1–9 characters | Both after three characters |
 | Status bar | Show or hide | Show |
 | Editor font | Menlo, Monaco, Courier | Menlo |
 | Font size | 10–32 px | 13 px |
-| Indentation | Spaces or tabs, width 2, 4 or 8, smart indentation | 4 spaces with smart indentation |
-| Margins/Border/Edge | Show indent guides and line numbers | Both enabled |
+| Indentation | Spaces or tabs, width 1–16, language overrides, smart indentation | 4 spaces with smart indentation |
+| Editing | Caret width 1–4 px, steady or 250–1000 ms blink, wrap alignment, scroll beyond last line | 1 px, 500 ms, both options on |
+| Margins/Border/Edge | Indent guides, line numbers and a vertical guide at columns 1–512 | Indent guides and line numbers on, vertical guide off |
 | Whitespace marks | Show or hide | Hide |
 
 Use ⌘+ or ⌘= to increase the document font size, ⌘− to decrease it and ⌘0 to return to 13 px. Changing indentation affects future input. Existing text stays intact. Editor preferences are stored separately from recovery in `preferences-v1.json` in the GPUI profile. They remain available with recovery off.
 
-The tab bar scrolls to the selected tab. Hover over a filename for its path and up to nine lines around the caret from the loaded text. Hold Control and press Tab or Shift-Tab to cycle through recently used documents. Release Control to switch or press Escape to cancel. A dot replaces the document icon for unsaved changes. Click the position in the status bar to go to a line, the language to choose a highlighting mode, or the wrap indicator to toggle wrapping for the active tab. The indentation and size indicators open Indentation and Style Configurator. The line ending indicator reports the first break in the loaded text. A dash means no break was found. Narrow windows hide secondary controls. The menu commands stay available.
+In **Indentation**, choose **Default settings** to set the fallback. Select a built-in language to change its width or switch to tabs. Select **Use default value** to remove that override. Changing these settings leaves existing whitespace intact.
+
+**Tab Bar → Multi-line** shows up to three rows before scrolling. **Vertical** puts a strip to the left of each editor group. Disable the Control-Tab popup to switch immediately in tab order. Disable previews to show just the path on hover.
+
+The tab bar scrolls to the selected tab. Hover over a filename for its path and up to nine lines around the caret from the loaded text. Hold Control and press Tab or Shift-Tab to cycle through recently used documents. Release Control to switch or press Escape to cancel. A dot replaces the document icon for unsaved changes. Click the position in the status bar to go to a line, the language to choose a highlighting mode, or the wrap indicator to toggle wrapping for the active tab. The indentation and size indicators open Indentation and Style Configurator. The line ending indicator reports the first break in the loaded text. For a blank tab, CR or CRLF indicates the selected format. A dash means no break was found and Enter uses LF. Narrow windows hide secondary controls. The menu commands stay available.
 
 ### Language tools in 0.9.4
 

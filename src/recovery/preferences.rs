@@ -46,6 +46,9 @@ impl Typeface {
 
 pub use crate::encoding::Encoding as NewEncoding;
 
+mod editor;
+pub use editor::{Indentation, Language, LanguageIndents, NewEnding, TabLayout};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -88,6 +91,18 @@ pub struct Preferences {
     pub smart_indent: bool,
     pub focused_line: bool,
     pub new_encoding: NewEncoding,
+    pub new_language: Language,
+    pub new_ending: NewEnding,
+    pub language_indents: LanguageIndents,
+    pub caret_width: u8,
+    pub blink_ms: u16,
+    pub edge_column: u16,
+    pub scroll_beyond: bool,
+    pub align_wrap: bool,
+    pub tab_layout: TabLayout,
+    pub tab_preview: bool,
+    pub switcher: bool,
+    pub switcher_mru: bool,
     pub new_wrap: bool,
     pub recent_limit: u8,
     pub recent_name_only: bool,
@@ -143,6 +158,18 @@ impl Default for Preferences {
             smart_indent: true,
             focused_line: false,
             new_encoding: NewEncoding::Utf8,
+            new_language: Language::default(),
+            new_ending: NewEnding::Lf,
+            language_indents: LanguageIndents::default(),
+            caret_width: 1,
+            blink_ms: 500,
+            edge_column: 0,
+            scroll_beyond: true,
+            align_wrap: true,
+            tab_layout: TabLayout::Single,
+            tab_preview: true,
+            switcher: true,
+            switcher_mru: true,
             new_wrap: false,
             recent_limit: 20,
             recent_name_only: false,
@@ -170,13 +197,16 @@ impl Preferences {
     }
 
     fn validate(self) -> io::Result<Self> {
-        if self.auto_pairs & !63 != 0
+        if !(1..=4).contains(&self.caret_width)
+            || !matches!(self.blink_ms, 0 | 250 | 500 | 750 | 1000)
+            || self.edge_column > 512
+            || self.auto_pairs & !63 != 0
             || (!self.completion_keywords && !self.completion_words)
             || self.recent_limit > 30
             || !matches!(self.result_limit, 100 | 500 | 1000 | 5000)
             || !(1..=9).contains(&self.completion_min)
             || !(Self::MIN..=Self::MAX).contains(&self.size)
-            || !matches!(self.indent, 2 | 4 | 8)
+            || !(1..=16).contains(&self.indent)
         {
             return Err(io::Error::other("Invalid editor preferences"));
         }
@@ -492,7 +522,10 @@ mod tests {
             r#"{"completion_min":10}"#,
             r#"{"completion_keywords":false,"completion_words":false}"#,
             r#"{"recent_limit":31}"#,
-            r#"{"indent":3}"#,
+            r#"{"caret_width":7}"#,
+            r#"{"blink_ms":1}"#,
+            r#"{"edge_column":513}"#,
+            r#"{"indent":0}"#,
             r#"{"font":"Bad"}"#,
             "broken",
         ] {

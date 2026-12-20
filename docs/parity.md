@@ -1,6 +1,6 @@
 # Notepad++ compatibility checklist
 
-Reference snapshot for NotepadRR 0.9.32, build 52, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.33, build 53, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -13,6 +13,13 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Compatibility checks for 0.9.33
+
+- Set new documents to Rust and CRLF, create a tab and restore the draft. Check Enter between braces and with several carets. Save and inspect line endings. Reopen an existing LF file and confirm it retains LF.
+- Give Rust a three-column hard tab and leave plain text at four spaces. Switch languages, clone the view, change the fallback and restore inheritance. Check the status bar and column editor.
+- Try each tab layout in one and two groups, including more than three rows of tabs. Switch to a distant tab, close the last tab and double-click the empty strip. Check Control-Tab with and without previews and the popup.
+- Change caret width, steady mode, wrap alignment, scrolling and the vertical guide. Scroll horizontally, reopen the app and check both windows.
 
 ### Compatibility checks for 0.9.32
 

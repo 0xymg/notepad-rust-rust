@@ -36,6 +36,23 @@ if not marker.exists() or marker.read_bytes() != signature:
         self.nrr_closer = closer;
     }
 
+    pub fn nrr_set_display(&mut self, width:u8, column:u16, cx:&mut Context<Self>) {
+        self.nrr_caret_width = width.clamp(1,4);
+        self.nrr_edge = column;
+        cx.notify();
+    }
+
+    pub fn nrr_set_crlf(&mut self, value:bool) {
+        self.nrr_crlf = value;
+    }
+
+    pub fn nrr_crlf(&self)->bool {
+        if self.nrr_classic_mac { return false; }
+        if self.text.lines_len() < 2 { return self.nrr_crlf; }
+        let next = self.text.line_start_offset(1);
+        next >= 2 && self.text.byte(next - 2) == b'\\r'
+    }
+
     pub fn nrr_set_symbols(&mut self, mask: u8, classic: bool, cx: &mut Context<Self>) {
         self.nrr_classic_mac = classic;
         self.nrr_set_symbol_mask(mask, cx);
@@ -109,6 +126,20 @@ if not marker.exists() or marker.read_bytes() != signature:
 
 """
     text = text[:start] + methods + text[start:]
+    # Respect the document's first break (or the blank tab's preference).
+    # All three Enter paths still participate in the native undo transaction.
+    a = text.index("    pub(super) fn enter(")
+    b = text.index("        cx.emit(InputEvent::PressEnter", a)
+    enter = text[a:b]
+    for old, new, count in [
+        ("if insert_newline {", 'if insert_newline {\n            let eol = if self.is_code_editor() && self.nrr_crlf() { "\\r\\n" } else { "\\n" };', 1),
+        ('format!("\\n{}", indent)', 'format!("{eol}{indent}")', 2),
+        ('format!("\\n{inner}\\n{indent}")', 'format!("{eol}{inner}{eol}{indent}")', 1),
+        ("off + 1 + inner.len()", "off + eol.len() + inner.len()", 1),
+    ]:
+        assert enter.count(old) == count, old
+        enter = enter.replace(old, new)
+    text = text[:a] + enter + text[b:]
     # Keep the native single-caret / IME / silent-replay guards, undo
     # transaction, and caret placement for generated markup too.
     start = text.index("    fn auto_close_target(")
@@ -131,10 +162,16 @@ if not marker.exists() or marker.read_bytes() != signature:
                 let rules = self.nrr_pairs.as_ref().unwrap_or(&rules);""")
     text = text[:start] + section + text[end:]
     text = text.replace('pub(crate) text_align: TextAlign,', """
+    nrr_crlf: bool,
+    pub(super) nrr_caret_width: u8,
+    pub(super) nrr_edge: u16,
     nrr_pairs: Option<crate::input::LanguageConfig>,
     nrr_closer: Option<fn(&ropey::Rope, usize) -> Option<String>>,
     pub(crate) text_align: TextAlign,""")
     text = text.replace("text_align: TextAlign::Left,", """
+            nrr_crlf: false,
+            nrr_caret_width: 1,
+            nrr_edge: 0,
             nrr_pairs: None,
             nrr_closer: None,
             text_align: TextAlign::Left,""")
@@ -150,6 +187,20 @@ if not marker.exists() or marker.read_bytes() != signature:
     for name in ['paint', 'markers']:
         shutil.copyfile(symbols / f"{name}.rs", element.with_name(f"nrr_{name}.rs"))
     for old, new in [
+        ("size(CURSOR_WIDTH, cursor_height)", "size(px(state.nrr_caret_width as f32), cursor_height)"),
+        ("bounds.right() - CURSOR_WIDTH", "bounds.right() - px(state.nrr_caret_width as f32)"),
+        ("            // Paint indent guides\n", """
+            let edge = self.state.read(cx).nrr_edge;
+            if edge > 0 {
+                let x = origin.x + prepaint.last_layout.text_origin_x + scroll_offset
+                    + prepaint.last_layout.space_width * (edge as f32);
+                window.paint_quad(fill(
+                    Bounds::new(point(x, bounds.top()), size(px(1.), bounds.size.height)),
+                    editor_style.muted_foreground.opacity(0.35),
+                ));
+            }
+            // Paint indent guides
+"""),
         ("text_width - RIGHT_MARGIN)\n    }",
          "text_width - nrr_paint::margin(state.nrr_symbols))\n    }"),
         ("longest_line_width + reserved_width + RIGHT_MARGIN > bounds.size.width",

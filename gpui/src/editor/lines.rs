@@ -655,7 +655,7 @@ impl Pad {
                 self.status = "Finish the current selection mode first".into();
             } else {
                 let selections = if column {
-                    rectangle(state.text(), anchor, end, self.settings.tab_size().tab_size)
+                    rectangle(state.text(), anchor, end, state.indent_tab_size().tab_size)
                 } else {
                     Ok(vec![(anchor.min(end)..anchor.max(end), end < anchor)])
                 };

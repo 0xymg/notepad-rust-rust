@@ -511,13 +511,20 @@ impl Pad {
         let mirror = cx.new(|cx| {
             let mut state = EditorState::new(w, cx)
                 .language(lang.clone())
-                .tab_size(self.settings.tab_size())
+                .tab_size(settings::tab_size(&self.settings.prefs, &lang))
+                .wrapping_indent(self.settings.wrap_indent())
+                .scroll_beyond_last_line((!self.settings.prefs.scroll_beyond).then_some(0))
                 .line_number(self.settings.prefs.numbers)
                 .show_whitespaces(self.settings.prefs.whitespace)
                 .indent_guides(self.settings.prefs.indent_guides)
                 .active_line_only_when_focused(self.settings.prefs.focused_line)
                 .soft_wrap(tab.wrap)
                 .default_value(value);
+            state.nrr_set_display(
+                self.settings.prefs.caret_width,
+                self.settings.prefs.edge_column,
+                cx,
+            );
             state.nrr_set_symbols(self.settings.prefs.symbols, tab.classic_mac, cx);
             #[cfg(feature = "syntax")]
             state.set_highlighter_factory(lexical::for_language(&self.definitions, &lang), cx);
@@ -565,6 +572,7 @@ impl Pad {
             view.mirror.update(cx, |s, cx| {
                 #[cfg(feature = "syntax")]
                 s.set_highlighter_factory(lexical::for_language(&self.definitions, &lang), cx);
+                s.set_tab_size(settings::tab_size(&self.settings.prefs, &lang), cx);
                 s.set_highlighter(lang, cx);
             });
         }
@@ -859,6 +867,7 @@ impl Pad {
                         .min_w_0()
                         .min_h_0()
                         .overflow_hidden()
+                        .when(self.vertical_tabs(), |s| s.flex_row())
                         .child(self.view_strip(side, cx))
                         .child(editor(i, side, cx)),
                 )

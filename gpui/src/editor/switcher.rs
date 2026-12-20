@@ -47,7 +47,7 @@ impl State {
 
 impl Pad {
     pub(super) fn track_switcher(&mut self, w: &Window) {
-        if !w.is_window_active() {
+        if !w.is_window_active() || !self.settings.prefs.switcher {
             self.switcher.cancel();
         }
         let Some(active) = self.tabs.get(self.active) else {
@@ -75,13 +75,17 @@ impl Pad {
         }
         // Clicks in the Window menu and non-Control shortcut overrides keep
         // using the visual order. Shortcut Mapper still controls dispatch.
-        if !w.modifiers().control {
+        if !w.modifiers().control || !self.settings.prefs.switcher {
             self.switcher.cancel();
             self.select((self.active + if reverse { n - 1 } else { 1 }) % n, w, cx);
             return;
         }
         if self.switcher.selected.is_none() {
             self.update_recent_tabs(self.tabs[self.active].editor.entity_id());
+            if !self.settings.prefs.switcher_mru {
+                self.switcher.recent = self.tabs.iter().map(|t| t.editor.entity_id()).collect();
+                self.switcher.recent.rotate_left(self.active);
+            }
             let target = cx.weak_entity();
             let window = self.handle;
             self.switcher.keys = Some(cx.intercept_keystrokes(move |ev, w, cx| {
@@ -309,10 +313,14 @@ fn preview(text: &Rope, caret: usize) -> Vec<(usize, bool, String)> {
         .collect()
 }
 
-pub(super) fn peeker(tab: &Tab, path: String) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
+pub(super) fn peeker(
+    tab: &Tab,
+    path: String,
+    enabled: bool,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
     let source = tab.editor.downgrade();
     move |w, cx| {
-        let Some(editor) = source.upgrade() else {
+        let Some(editor) = source.upgrade().filter(|_| enabled) else {
             return Tooltip::new(path.clone()).build(w, cx);
         };
         let state = editor.read(cx);

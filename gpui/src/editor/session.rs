@@ -438,9 +438,10 @@ impl Pad {
             last.read_only = tab.read_only;
             last.tab_color = tab.tab_color.filter(|color| *color < 5);
             last.output_encoding = tab.output_encoding;
-            if dirty {
+            if dirty || last.file.is_none() {
                 last.classic_mac |= tab.classic_mac;
                 last.editor.update(cx, |state, cx| {
+                    state.nrr_set_crlf(tab.crlf);
                     state.nrr_set_classic_mac(last.classic_mac, cx)
                 });
             }
@@ -566,6 +567,7 @@ impl Pad {
                         file: tab.file.clone(),
                         output_encoding: tab.output_encoding.clone(),
                         classic_mac: tab.classic_mac,
+                        crlf: state.nrr_crlf(),
                         rtl: tab.rtl,
                         manual_language: tab.manual_language.as_deref().map(str::to_owned),
                         title: tab.title.clone(),
