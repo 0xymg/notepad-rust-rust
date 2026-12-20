@@ -86,6 +86,7 @@ actions!(
         CopyBinary,
         CutBinary,
         PasteBinary,
+        PasteBinaryHex,
         CopyHexBinary,
         BeginSelect,
         BeginColumnSelect,
@@ -821,6 +822,7 @@ pub struct Pad {
     shortcuts: shortcuts::Mapper,
     welcome_focus: FocusHandle,
     dialog_focus: FocusHandle,
+    results_focus: FocusHandle,
     settings: settings::Settings,
 }
 
@@ -885,6 +887,7 @@ impl Pad {
             shortcuts: shortcuts::Mapper::default(),
             welcome_focus: cx.focus_handle(),
             dialog_focus: cx.focus_handle(),
+            results_focus: cx.focus_handle(),
             settings,
         };
         pad.show_welcome(window, cx);
@@ -2046,6 +2049,9 @@ impl Render for Pad {
                     .on_action(cx.listener(|p, _: &PasteBinary, w, cx| {
                         p.paste_format(Format::Binary, w, cx)
                     }))
+                    .on_action(cx.listener(|p, _: &PasteBinaryHex, w, cx| {
+                        p.paste_format(Format::Hex, w, cx)
+                    }))
                     .on_action(
                         cx.listener(|p, _: &CopyHexBinary, w, cx| {
                             p.binary_copy(Binary::Hex, w, cx)
@@ -2146,11 +2152,11 @@ impl Render for Pad {
                     p.toggle_focus_mode(cx);
                     cx.stop_propagation();
                 } else if p.results.visible {
-                    p.toggle_results(cx);
+                    p.toggle_results(w, cx);
                     cx.stop_propagation();
                 }
             }))
-            .on_action(cx.listener(|p, _: &ToggleResults, _, cx| p.toggle_results(cx)))
+            .on_action(cx.listener(|p, _: &ToggleResults, w, cx| p.toggle_results(w, cx)))
             .on_action(cx.listener(|p, _: &FindInResults, w, cx| p.find_in_results(w, cx)))
             .on_action(cx.listener(|p, _: &NextResult, w, cx| p.next_result(false, w, cx)))
             .on_action(cx.listener(|p, _: &PreviousResult, w, cx| p.next_result(true, w, cx)))

@@ -61,6 +61,12 @@ if not marker.exists() or marker.read_bytes() != signature:
         self.nrr_closer = closer;
     }
 
+    pub fn nrr_runs(&self, range:std::ops::Range<usize>, theme:&dyn crate::input::HighlightStyleResolver) -> Vec<(std::ops::Range<usize>,gpui::HighlightStyle)> {
+        let Some(cell)=self.mode.highlighter() else{return vec![]};
+        let guard=cell.borrow();
+        guard.as_ref().map(|h|h.styles(&range,theme)).unwrap_or_default()
+    }
+
     pub fn nrr_set_palette(&mut self, read: fn() -> [Option<u32>; 9]) {
         self.nrr_palette = Some(read);
     }

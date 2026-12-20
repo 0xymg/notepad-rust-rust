@@ -117,7 +117,12 @@ impl Results {
         Ok(docs)
     }
 
-    fn push_search(&mut self, mut next: Results) {
+    pub(in crate::editor::find) fn push_search(&mut self, mut next: Results) {
+        if self.summary.is_empty() {
+            *self = next;
+            return;
+        }
+        self.next = None;
         next.previous = Some(Box::new(std::mem::take(self)));
         // Keep at most eight previous result sets, each already limited by
         // Preferences. Preserve fold, cursor and scroll state when going back.
@@ -176,11 +181,8 @@ impl Pad {
 
     pub(super) fn previous_results(&mut self, cx: &mut Context<Self>) {
         self.restore_find_after_refine();
-        if let Some(previous) = self.results.previous.take() {
-            self.results = *previous;
-            self.results.visible = true;
-            cx.notify();
-        }
+        self.results.history(true);
+        cx.notify();
     }
 
     pub(in crate::editor::find) fn refine_results(

@@ -14,6 +14,7 @@ pub enum PrintField {
     Page = 5,
     PageOf = 6,
     Count = 7,
+    Custom = 8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +24,8 @@ pub struct PrintSettings {
     pub landscape: bool,
     pub line_numbers: bool,
     pub font_size: u8,
+    pub font: u8,
+    pub syntax_colors: bool,
     /// Left, right, top and bottom in millimeters.
     pub margins: [u8; 4],
     /// Left, center, right in the header, then the same order in the footer.
@@ -38,6 +41,8 @@ impl Default for PrintSettings {
             landscape: false,
             line_numbers: false,
             font_size: 10,
+            font: 0,
+            syntax_colors: false,
             margins: [15, 15, 17, 17],
             fields,
         }
@@ -45,7 +50,9 @@ impl Default for PrintSettings {
 }
 impl PrintSettings {
     pub(super) fn is_valid(&self) -> bool {
-        (6..=24).contains(&self.font_size) && self.margins.iter().all(|mm| (10..=50).contains(mm))
+        self.font < 4
+            && (6..=24).contains(&self.font_size)
+            && self.margins.iter().all(|mm| (10..=50).contains(mm))
     }
     pub fn render_options(self) -> [u8; 14] {
         let mut out = [0; 14];
@@ -80,6 +87,8 @@ mod tests {
             landscape: true,
             line_numbers: true,
             font_size: 18,
+            font: 2,
+            syntax_colors: true,
             margins: [10, 20, 30, 40],
             fields: [
                 PrintField::Filename,

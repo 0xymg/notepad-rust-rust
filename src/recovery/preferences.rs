@@ -57,6 +57,7 @@ pub use printing::{PrintField, PrintSettings};
 pub struct Preferences {
     pub appearance: Appearance,
     pub turkish: bool,
+    pub custom_ui: bool,
     pub font: Typeface,
     pub size: u8,
     pub indent: u8,
@@ -130,6 +131,7 @@ impl Default for Preferences {
         Self {
             appearance: Appearance::System,
             turkish: false,
+            custom_ui: false,
             font: Typeface::Menlo,
             size: 13,
             indent: 4,
@@ -314,6 +316,12 @@ impl Store {
         self.read_options::<Preferences>(FILE)?.validate()
     }
 
+    pub fn ui_pack(&self) -> io::Result<String> {
+        self.read_bounded("interface-v1.json", 1024 * 1024)
+    }
+    pub fn save_ui_pack(&self, pack: &str) -> io::Result<()> {
+        self.write_bounded("interface-v1.json", &pack, 1024 * 1024)
+    }
     pub fn language_xml(&self) -> io::Result<BTreeMap<String, String>> {
         self.read_bounded("language-xml-v1.json", 16 * 1024 * 1024)
     }

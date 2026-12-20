@@ -34,6 +34,15 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.42
+
+- Relink a Notepad++ session across Windows drives and network shares. Choose a Mac folder for each location or skip an unavailable share.
+- Move back and forward through search results. Copy or remove a hit, a file group or a whole search without editing the source files.
+- Select a print font, enable syntax colors and add custom headers or footers to printed pages and PDFs.
+- Round-trip binary clipboard data as a visible data URL or choose **Paste Binary as Hex**.
+- Drag the **Preferences** title bar to move the panel within the editor window.
+- Import an [interface translation file](docs/examples/de.tsv) in General preferences. Missing translations fall back to English.
+
 ## What's new in 0.9.41
 
 - Import completion APIs and Function List definitions from the **Language** menu. Browse overloads with **⌥⌘↑** and **⌥⌘↓**.
@@ -110,7 +119,7 @@ Open **Settings → Preferences…** (⌘,) to [configure the editor](docs/guide
 
 - **Settings → Style Configurator** lets you change colors and text styles by language or import supported styles from a Notepad++ XML theme.
 - **Settings → Shortcut Mapper** can replace, clear or restore shortcuts, including language and encoding commands.
-- **Search → Find in Search Results** searches the documents from a previous search or just the matching lines. Step back with **Previous results**.
+- **Search → Find in Search Results** searches the documents from a previous search or just the matching lines. Navigate with **Previous results** and **Next results**.
 - **View → Show Symbol** reveals line endings, invisible characters and wrap points without changing your document.
 - Select a word to highlight occurrences in both views. Place the caret in an HTML or XML tag to locate its partner. Adjust both features under **Preferences → Highlighting**.
 

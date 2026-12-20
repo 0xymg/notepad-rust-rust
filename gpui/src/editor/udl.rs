@@ -496,6 +496,7 @@ impl Pad {
             ink,
             muted,
         } = colors;
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let button = |label: &'static str| {
             div()
                 .id(label)
@@ -507,7 +508,7 @@ impl Pad {
                 .px_3()
                 .py_1()
                 .hover(move |s| s.bg(rgb(soft)))
-                .child(label)
+                .child(tr(label))
         };
         let field = |i: usize| {
             div()
@@ -521,11 +522,14 @@ impl Pad {
                         .w(px(108.))
                         .flex_shrink_0()
                         .text_right()
-                        .child(LABELS[i]),
+                        .child(tr(LABELS[i])),
                 )
-                .child(Input::new(&form.fields[i]).aria_label(LABELS[i]).flex_1())
+                .child(
+                    Input::new(&form.fields[i])
+                        .aria_label(tr(LABELS[i]))
+                        .flex_1(),
+                )
         };
-        let tr = i18n::labels(self.settings.prefs.turkish);
         let number_field = |i: usize| {
             let label = tr([
                 "Prefix 1", "Prefix 2", "Extras 1", "Extras 2", "Suffix 1", "Suffix 2", "Range",
@@ -607,6 +611,7 @@ impl Pad {
             .id("language-tabs")
             .role(Role::TabList)
             .flex()
+            .flex_wrap()
             .gap_1()
             .border_b_1()
             .border_color(rgb(line))
@@ -622,7 +627,7 @@ impl Pad {
                     div()
                         .id(name)
                         .role(Role::Tab)
-                        .aria_label(name)
+                        .aria_label(tr(name))
                         .aria_selected(form.page == page)
                         .px_3()
                         .py_2()
@@ -632,7 +637,7 @@ impl Pad {
                             s.bg(rgb(soft)).font_weight(FontWeight::MEDIUM)
                         })
                         .hover(move |s| s.bg(rgb(soft)))
-                        .child(name)
+                        .child(tr(name))
                         .on_click(cx.listener(move |p, _, w, cx| {
                             if let Some(form) = &mut p.designer {
                                 form.page = page;
@@ -672,7 +677,7 @@ impl Pad {
             .when(!self.definitions.is_empty(), |s| s.child(list))
             .child(tabs)
             .when_some(form.advanced.as_ref(), |s, a| {
-                s.child(a.panel(form.page, colors, cx))
+                s.child(a.panel(form.page, colors, tr, cx))
             })
             .when(form.advanced.is_none(), |s| {
                 s.child(
@@ -716,7 +721,7 @@ impl Pad {
                         .child(tr("Decimal separator"))
                         .children(
                             [("Dot", 0), ("Comma", 1), ("Both", 2)].map(|(label, index)| {
-                                button(tr(label))
+                                button(label)
                                     .when(form.decimal_separator == index, |el| {
                                         el.bg(rgb(soft)).font_weight(FontWeight::SEMIBOLD)
                                     })
@@ -738,7 +743,7 @@ impl Pad {
             .when(form.page == 0, |s| {
                 s.when(form.advanced.is_none(), |s| s.child(field(2)))
                     .child(field(6))
-                    .child(div().text_color(rgb(muted)).child(hint))
+                    .child(div().text_color(rgb(muted)).child(tr(hint)))
             });
         let body = div()
             .id("language-form")
@@ -773,7 +778,7 @@ impl Pad {
                     .text_size(px(14.))
                     .border_b_1()
                     .border_color(rgb(line))
-                    .child("User Defined Language"),
+                    .child(tr("User Defined Language")),
             )
             .child(body)
             .when(!form.message.is_empty(), |el| {
@@ -782,7 +787,7 @@ impl Pad {
                         .px_4()
                         .py_2()
                         .bg(rgb(soft))
-                        .child(form.message.clone()),
+                        .child(i18n::message(&form.message, self.settings.prefs.turkish)),
                 )
             })
             .child(actions);

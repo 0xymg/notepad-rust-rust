@@ -13,7 +13,7 @@ static PDFDocument *check(NSString *input) {
     NSData *utf8 = [input dataUsingEncoding:NSUTF8StringEncoding];
     NSMutableData *result = [NSMutableData data];
     const uint8_t opts[] = {0,0,0,10,15,15,17,17,0,0,0,0,5,0};
-    nrr_make_pdf(utf8.bytes, utf8.length, "/private/hidden.txt", opts, (__bridge void *)result, receivePDF);
+    nrr_make_pdf(utf8.bytes, utf8.length, "/private/hidden.txt", opts, 0,NULL,NULL,0, (__bridge void *)result, receivePDF);
     PDFDocument *doc = [[PDFDocument alloc] initWithData:result];
     assert(doc && doc.pageCount > 0);
     return doc;
@@ -34,6 +34,10 @@ static BOOL firstRunIsRTL(CTWritingDirection direction) {
     CFRelease(line);
     CFRelease(style);
     return rtl;
+}
+
+static NSData *renderPDF(NSString *text, NSString *path, const uint8_t *opts) {
+    return renderStyledPDF(text,path,opts,0,NULL,NULL,0);
 }
 
 int main(void) {
@@ -119,6 +123,18 @@ int main(void) {
         assert(wrapped.pageCount > 1 && [wrapped.string containsString:@"ENDMARK"]);
         assert(![rendered containsString:@"hidden.txt"]);
         uint8_t settings[] = {1,1,1,16,12,16,15,18,FileNameField,0,PageOfField,0,0,TotalField};
+        uint8_t styled[]={1,1,1,16,12,16,15,18,CustomField,0,0,0,0,CustomField};
+        const char *templates[]={"Report {file}",NULL,NULL,NULL,NULL,"Sheet {page} of {pages}"};
+        NRRPrintRun runs[]={{0,3,0xCC3300}};
+        for (uint8_t face=0;face<4;face++){
+            PDFDocument *pdf=[[PDFDocument alloc] initWithData:renderStyledPDF(lines,@"X{page}.txt",styled,face,templates,runs,1)];
+            assert(pdf.pageCount>1);
+            NSString *first=[pdf pageAtIndex:0].string;
+            assert([first containsString:@"Report X{page}.txt"]);
+            assert(([first containsString:[NSString stringWithFormat:@"Sheet 1 of %lu",(unsigned long)pdf.pageCount]]));
+        }
+        assert(!renderStyledPDF(@"x",@"x",styled,0,templates,runs,1));
+        NSLog(@"Four PDF fonts, custom fields, syntax runs and pagination passed");
         PDFDocument *custom = [[PDFDocument alloc] initWithData:renderPDF(lines,@"/private/İzmir.md",settings)];
         assert(custom.pageCount > multi.pageCount);
         for (NSUInteger i=0;i<custom.pageCount;i++) {

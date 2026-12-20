@@ -510,6 +510,7 @@ impl Pad {
         } else {
             &self.status
         };
+        let message = i18n::message(message, prefs.turkish);
         // Reserve room for wider cursor labels, the selection and read-only state.
         let selected = state.selected_range();
         let width = w.viewport_size().width

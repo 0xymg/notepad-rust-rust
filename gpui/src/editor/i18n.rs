@@ -19,29 +19,121 @@ fn lookup(key: &str) -> Option<&'static str> {
         .copied()
 }
 
+// Menu labels have a static lifetime in GPUI. Intern only translated values,
+// deduplicate replacements and bound their total lifetime storage.
+#[derive(Default)]
+struct Pack {
+    table: HashMap<String, &'static str>,
+    intern: std::collections::HashSet<&'static str>,
+    bytes: usize,
+    active: bool,
+}
+thread_local! { static PACK:std::cell::RefCell<Pack>=std::cell::RefCell::default(); }
+const LIMIT: usize = 256 * 1024;
+fn parse(raw: &str) -> Result<HashMap<&str, &str>, String> {
+    let mut map = HashMap::new();
+    if raw.len() > LIMIT {
+        return Err("Language file exceeds 256 KiB".into());
+    }
+    for (i, line) in raw.trim_start_matches('\u{feff}').lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let err = || format!("Invalid language row · {}", i + 1);
+        let (source, value) = line.split_once('\t').ok_or_else(err)?;
+        if [source, value]
+            .iter()
+            .any(|s| s.trim().is_empty() || s.len() > 1024 || s.chars().any(char::is_control))
+            || source
+                .split_once("  ")
+                .is_some_and(|(_, key)| !value.ends_with(key))
+            || map.insert(source, value).is_some()
+        {
+            return Err(err());
+        }
+    }
+    if map.is_empty() {
+        return Err("No translations found".into());
+    }
+    Ok(map)
+}
+fn prepare(raw: &str) -> Result<HashMap<String, &'static str>, String> {
+    let map = parse(raw)?;
+    PACK.with_borrow_mut(|p| {
+        let extra = map
+            .values()
+            .filter(|v| !p.intern.contains(**v))
+            .map(|v| v.len())
+            .sum::<usize>();
+        if p.bytes + extra > 2 * 1024 * 1024 {
+            return Err("Restart before importing more languages".into());
+        }
+        Ok(map
+            .into_iter()
+            .map(|(key, value)| {
+                let value = if let Some(&v) = p.intern.get(value) {
+                    v
+                } else {
+                    let v: &'static str = Box::leak(value.to_owned().into_boxed_str());
+                    p.bytes += v.len();
+                    p.intern.insert(v);
+                    v
+                };
+                (key.to_owned(), value)
+            })
+            .collect())
+    })
+}
+pub(super) fn install(raw: &str) -> Result<(), String> {
+    let table = if raw.is_empty() {
+        HashMap::new()
+    } else {
+        prepare(raw)?
+    };
+    PACK.with_borrow_mut(|p| p.table = table);
+    Ok(())
+}
+pub(super) fn activate(on: bool) {
+    PACK.with_borrow_mut(|p| p.active = on)
+}
+pub(super) fn available() -> bool {
+    PACK.with_borrow(|p| !p.table.is_empty())
+}
+fn custom(key: &str) -> Option<&'static str> {
+    PACK.with_borrow(|p| {
+        if p.active {
+            p.table.get(key).copied()
+        } else {
+            None
+        }
+    })
+}
+fn translated(key: &str, turkish: bool) -> Option<&'static str> {
+    if turkish { lookup(key) } else { custom(key) }
+}
 pub(super) fn labels(turkish: bool) -> fn(&'static str) -> &'static str {
     if turkish {
-        |label| lookup(label).unwrap_or(label)
+        |key| lookup(key).unwrap_or(key)
     } else {
-        |label| label
+        |key| custom(key).unwrap_or(key)
     }
 }
 
-fn localize(menu: &mut Menu) {
-    if let Some(title) = lookup(&menu.name) {
-        menu.name = title.into();
+fn localize(menu: &mut Menu, turkish: bool) {
+    if let Some(title) = translated(&menu.name, turkish) {
+        menu.name = title.into()
     }
     for item in &mut menu.items {
         match item {
-            MenuItem::Submenu(sub) => localize(sub),
+            MenuItem::Submenu(sub) => localize(sub, turkish),
             MenuItem::Action { name, action, .. }
                 if !action.as_any().is::<syntax::SetLanguage>()
                     && !action.as_any().is::<tools::SavedCommand>()
                     && !action.as_any().is::<library::RunSaved>()
                     && !action.as_any().is::<windows::Activate>() =>
             {
-                if let Some(title) = lookup(name) {
-                    *name = title.into();
+                if let Some(title) = translated(name, turkish) {
+                    *name = title.into()
                 }
             }
             _ => {}
@@ -50,17 +142,91 @@ fn localize(menu: &mut Menu) {
 }
 
 pub(super) fn menus(mut items: Vec<Menu>, turkish: bool) -> Vec<Menu> {
-    if turkish {
-        items.iter_mut().for_each(localize);
+    if turkish || PACK.with_borrow(|p| p.active) {
+        items.iter_mut().for_each(|m| localize(m, turkish));
     }
     items
 }
-
 pub(super) fn display(label: SharedString, turkish: bool) -> SharedString {
-    if turkish && let Some(text) = lookup(&label) {
-        return text.into();
+    translated(&label, turkish).map_or(label, Into::into)
+}
+pub(super) fn message(label: &str, turkish: bool) -> String {
+    if let Some(v) = translated(label, turkish) {
+        return v.to_owned();
     }
-    label
+    if let Some((prefix, detail)) = label.split_once(" · ")
+        && let Some(v) = translated(prefix, turkish)
+    {
+        return format!("{v} · {detail}");
+    }
+    label.to_string()
+}
+
+impl Pad {
+    pub(super) fn import_ui_pack(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(store) = self.recovery.store.clone() else {
+            return;
+        };
+        let dialog = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(labels(self.settings.prefs.turkish)("Import language TSV…").into()),
+        });
+        cx.spawn_in(w, async move |view, cx| {
+            let Ok(Ok(Some(paths))) = dialog.await else {
+                return;
+            };
+            let Some(path) = paths.first().cloned() else {
+                return;
+            };
+            let result = cx
+                .background_spawn(async move {
+                    use std::io::Read;
+                    use std::os::unix::fs::OpenOptionsExt;
+                    let file = std::fs::File::options()
+                        .read(true)
+                        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+                        .open(path)
+                        .map_err(|e| e.to_string())?;
+                    if !file.metadata().is_ok_and(|m| m.is_file()) {
+                        return Err("Choose a regular file".to_owned());
+                    }
+                    let mut raw = String::new();
+                    file.take(LIMIT as u64 + 1)
+                        .read_to_string(&mut raw)
+                        .map_err(|e| e.to_string())?;
+                    parse(&raw)?;
+                    Ok(raw)
+                })
+                .await;
+            let _ = view.update_in(cx, |p, w, cx| {
+                let result = result.and_then(|raw| {
+                    let table = prepare(&raw)?;
+                    store.save_ui_pack(&raw).map_err(|e| e.to_string())?;
+                    PACK.with_borrow_mut(|p| p.table = table);
+                    Ok(())
+                });
+                match result {
+                    Ok(()) => {
+                        p.frame.dirty = true;
+                        for other in p.peers(cx) {
+                            other.update(cx, |pad, cx| {
+                                pad.frame.dirty = true;
+                                cx.notify()
+                            })
+                        }
+                        p.change_settings(settings::Change::CustomUi, w, cx);
+                        p.settings.feedback = "Language file imported".into();
+                        cx.refresh_windows();
+                    }
+                    Err(e) => p.settings.feedback = e,
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
 }
 
 #[cfg(test)]
@@ -69,6 +235,29 @@ mod tests {
     use crate::editor::{NewTab, ViewChecks, document_menus, languages, syntax};
     use std::collections::HashSet;
 
+    #[test]
+    fn custom_pack_fallback_hotkeys_and_dynamic_names() {
+        let raw = include_str!("../../../docs/examples/de.tsv");
+        super::install(raw).unwrap();
+        super::activate(true);
+        assert_eq!(labels(false)("File"), "Datei");
+        assert_eq!(labels(false)("Unknown"), "Unknown");
+        assert_eq!(labels(false)("Find  ⌘F"), "Suchen  ⌘F");
+        assert!(labels(false)("Search results").len() > 30);
+        assert!(super::install("Find  ⌘F\tSuchen").is_err());
+        assert!(super::install("File\tA\nFile\tB").is_err());
+        let items = menus(
+            vec![Menu::new("File").items([MenuItem::action(
+                "Search",
+                syntax::SetLanguage("Search".into()),
+            )])],
+            false,
+        );
+        assert!(matches!(&items[0].items[0],MenuItem::Action{name,..} if name.as_ref()=="Search"));
+        super::activate(false);
+        super::install("").unwrap();
+        assert_eq!(labels(false)("File"), "File");
+    }
     #[test]
     fn translations_preserve_hotkeys_and_user_text() {
         let mut keys = HashSet::new();

@@ -34,7 +34,7 @@ void nrr_rename_dialog(const char *title, void *context, void (*reply)(void *, c
 // PrintSettings::render_options supplies fourteen bytes. Keep the text
 // layout independent of AppKit windows and printer availability.
 enum { Letter, Landscape, LineNumbers, PointSize, LeftMM, RightMM, TopMM, BottomMM, Header, Footer=11 };
-enum { NoField, FileNameField, PathField, DateField, TimeField, PageField, PageOfField, TotalField };
+enum { NoField, FileNameField, PathField, DateField, TimeField, PageField, PageOfField, TotalField, CustomField };
 
 static void drawLabel(CGContextRef pdf, NSString *value, NSDictionary *attributes,
                       CGFloat x, CGFloat y, CGFloat width, CGFloat alignment) {
@@ -102,7 +102,34 @@ static void drawLineNumbers(CGContextRef pdf, CTFrameRef frame, NSString *text, 
     }
 }
 
-static NSData *renderPDF(NSString *text, NSString *path, const uint8_t *opts) {
+typedef struct { uint32_t start, length, rgb; } NRRPrintRun;
+
+static NSString *expandField(NSString *pattern, NSArray<NSString *> *values) {
+    // Expand once so braces in a filename stay literal.
+    NSDictionary *tokens = @{@"{file}":values[FileNameField], @"{path}":values[PathField],
+        @"{date}":values[DateField], @"{time}":values[TimeField], @"{page}":values[PageField],
+        @"{pages}":values[TotalField]};
+    NSMutableString *result = [NSMutableString string];
+    for (NSUInteger i=0; i<pattern.length;) {
+        NSRange tail=NSMakeRange(i, pattern.length-i);
+        NSRange open=[pattern rangeOfString:@"{" options:0 range:tail];
+        if (open.location==NSNotFound) { [result appendString:[pattern substringFromIndex:i]]; break; }
+        [result appendString:[pattern substringWithRange:NSMakeRange(i,open.location-i)]];
+        i=open.location;
+        NSString *match=nil;
+        for (NSString *key in tokens) {
+            if ([pattern rangeOfString:key options:NSAnchoredSearch range:NSMakeRange(i, pattern.length-i)].location==i) { match=key; break; }
+        }
+        [result appendString:match ? tokens[match] : @"{"];
+        i+=match ? match.length : 1;
+    }
+    return result;
+}
+
+static NSData *renderStyledPDF(NSString *text, NSString *path, const uint8_t *opts,
+    uint8_t face, const char *const *templates, const NRRPrintRun *runs, size_t runCount) {
+    NSArray *fonts=@[@"Menlo-Regular",@"Monaco",@"Courier",@"Helvetica"];
+    if (face>=fonts.count || (runCount && !runs)) return nil;
     if (opts[PointSize]<6 || opts[PointSize]>24) return nil;
     for (int i=LeftMM; i<=BottomMM; i++) if (opts[i]<10 || opts[i]>50) return nil;
     CGFloat width = opts[Letter] ? 612 : 595.28, height = opts[Letter] ? 792 : 841.89;
@@ -113,7 +140,7 @@ static NSData *renderPDF(NSString *text, NSString *path, const uint8_t *opts) {
         paper.size.height - (opts[TopMM]+opts[BottomMM])*mm);
     CGFloat gutter = opts[LineNumbers] ? 54 : 0;
     CGRect body = CGRectMake(area.origin.x+gutter, area.origin.y, area.size.width-gutter, area.size.height);
-    CTFontRef font = CTFontCreateWithName(CFSTR("Menlo-Regular"), opts[PointSize], NULL);
+    CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)fonts[face], opts[PointSize], NULL);
     NSDictionary *attributes = @{(__bridge NSString *)kCTFontAttributeName: (__bridge id)font};
     CFRelease(font);
     CTFontRef small = CTFontCreateWithName(CFSTR("Menlo-Regular"), 8, NULL);
@@ -122,10 +149,17 @@ static NSData *renderPDF(NSString *text, NSString *path, const uint8_t *opts) {
     NSDate *now = NSDate.date;
     NSString *date = [NSDateFormatter localizedStringFromDate:now dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterNoStyle];
     NSString *time = [NSDateFormatter localizedStringFromDate:now dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle];
-    NSAttributedString *input = [[NSAttributedString alloc] initWithString:text attributes:attributes];
+    NSMutableAttributedString *input = [[NSMutableAttributedString alloc] initWithString:text attributes:attributes];
+    for (size_t i=0;i<runCount;i++) {
+        NRRPrintRun r=runs[i];
+        if ((NSUInteger)r.start+r.length>text.length) return nil;
+        CGColorRef color=CGColorCreateGenericRGB(((r.rgb>>16)&255)/255.,((r.rgb>>8)&255)/255.,(r.rgb&255)/255.,1);
+        [input addAttribute:(__bridge NSString *)kCTForegroundColorAttributeName value:(__bridge id)color range:NSMakeRange(r.start,r.length)];
+        CGColorRelease(color);
+    }
     CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)input);
     CGPathRef bounds = CGPathCreateWithRect(body, NULL);
-    BOOL needCount = memchr(opts+Header,PageOfField,6) || memchr(opts+Header,TotalField,6);
+    BOOL needCount = memchr(opts+Header,PageOfField,6) || memchr(opts+Header,TotalField,6) || memchr(opts+Header,CustomField,6);
     NSUInteger total = needCount ? countPages(setter,bounds,input.length) : 0;
     NSMutableData *data = [NSMutableData data];
     CGDataConsumerRef sink = CGDataConsumerCreateWithCFData((__bridge CFMutableDataRef)data);
@@ -148,11 +182,19 @@ static NSData *renderPDF(NSString *text, NSString *path, const uint8_t *opts) {
             page++;
             NSString *counter = [NSString stringWithFormat:@"%lu / %lu", (unsigned long)page, (unsigned long)total];
             NSArray *values = @[@"", path.lastPathComponent, path, date, time, @(page).stringValue, counter, @(total).stringValue];
-            drawFields(pdf, opts+Header, values, labels, area, CGRectGetMaxY(area)+opts[TopMM]*mm/2-3);
+            uint8_t fields[6];
+            memcpy(fields,opts+Header,6);
+            NSMutableArray *expanded=[values mutableCopy];
+            for (int i=0;i<6;i++) if (fields[i]==CustomField) {
+                NSString *pattern=templates && templates[i] ? [NSString stringWithUTF8String:templates[i]] : @"";
+                fields[i]=(uint8_t)expanded.count;
+                [expanded addObject:expandField(pattern,values)];
+            }
+            drawFields(pdf, fields, expanded, labels, area, CGRectGetMaxY(area)+opts[TopMM]*mm/2-3);
             CTFrameDraw(frame, pdf);
             if (gutter) drawLineNumbers(pdf,frame,text,labels,body,gutter,&number);
             CFRelease(frame);
-            drawFields(pdf, opts+Footer, values, labels, area, area.origin.y/2-3);
+            drawFields(pdf, fields+3, expanded, labels, area, area.origin.y/2-3);
             CGPDFContextEndPage(pdf);
             offset += range.length;
         }
@@ -167,10 +209,11 @@ static NSData *renderPDF(NSString *text, NSString *path, const uint8_t *opts) {
 }
 
 void nrr_make_pdf(const uint8_t *bytes, size_t count, const char *path, const uint8_t *opts,
+                  uint8_t face, const char *const *templates, const NRRPrintRun *runs, size_t runCount,
                   void *context, void (*reply)(void *, const uint8_t *, size_t)) {
     @autoreleasepool {
         NSString *text = [[NSString alloc] initWithBytes:bytes length:count encoding:NSUTF8StringEncoding];
-        NSData *data = text ? renderPDF(text, [NSString stringWithUTF8String:path], opts) : nil;
+        NSData *data = text ? renderStyledPDF(text, [NSString stringWithUTF8String:path], opts,face,templates,runs,runCount) : nil;
         reply(context, data.bytes, data.length);
     }
 }

@@ -215,10 +215,33 @@ impl SessionFile {
         if !root.is_dir() {
             return Err("Choose a folder for this session".into());
         }
+        self.open_relinked_roots(&[(base, root)], existing)
+    }
+
+    /// Missing volumes are skipped. Never try the original path as a fallback.
+    pub fn open_relinked_roots(
+        self,
+        mappings: &[(PathBuf, PathBuf)],
+        existing: HashSet<PathBuf>,
+    ) -> Result<Opened, String> {
+        let roots: Vec<_> = mappings
+            .iter()
+            .filter_map(|(old, new)| {
+                let root = new.canonicalize().ok()?;
+                root.is_dir().then_some((old, root))
+            })
+            .collect();
         self.open_mapped(existing, |path| {
-            let suffix = path.strip_prefix(&base).ok()?;
+            let (base, root) = roots.iter().find(|(old, _)| path.starts_with(old))?;
+            let suffix = path.strip_prefix(base).ok()?;
+            if !suffix
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+            {
+                return None;
+            }
             let local = root.join(suffix).canonicalize().ok()?;
-            (local.starts_with(&root) && local.is_file()).then_some(local)
+            (local.starts_with(root) && local.is_file()).then_some(local)
         })
     }
 

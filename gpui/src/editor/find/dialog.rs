@@ -59,6 +59,17 @@ impl Panel {
     }
 }
 
+fn form_spacing(width: Pixels) -> Pixels {
+    px(if width < px(500.) { 6. } else { 12. })
+}
+
+fn action_width(narrow: bool) -> Pixels {
+    px(if narrow { 133. } else { 186. })
+}
+fn label_width(narrow: bool) -> Pixels {
+    px(if narrow { 76. } else { 95. })
+}
+
 fn button(label: &'static str, primary: bool, colors: Colors) -> Stateful<Div> {
     let Colors {
         bg,
@@ -75,6 +86,8 @@ fn button(label: &'static str, primary: bool, colors: Colors) -> Stateful<Div> {
         .justify_center()
         .items_center()
         .text_center()
+        .min_w_0()
+        .max_w_full()
         .min_h(px(27.))
         .px_2()
         .py_1()
@@ -212,7 +225,7 @@ fn field(label: &'static str, input: impl IntoElement, narrow: bool) -> Div {
         .child(
             div()
                 .flex_shrink_0()
-                .w(px(if narrow { 76. } else { 95. }))
+                .w(label_width(narrow))
                 .text_right()
                 .child(label),
         )
@@ -305,7 +318,7 @@ impl Pad {
                         .max_w_full()
                         .truncate()
                         .text_color(rgb(colors.muted))
-                        .child(panel.message.clone()),
+                        .child(i18n::message(&panel.message, self.settings.prefs.turkish)),
                 )
                 .into_any_element(),
             Extra::Characters { set, .. } => {
@@ -384,7 +397,7 @@ impl Pad {
                             .id("character-search-status")
                             .flex_1()
                             .text_color(rgb(colors.muted))
-                            .child(panel.message.clone()),
+                            .child(i18n::message(&panel.message, self.settings.prefs.turkish)),
                     )
                     .child(
                         div()
@@ -636,7 +649,7 @@ impl Pad {
                         .gap_1()
                         .child(
                             div()
-                                .w(px(if narrow { 76. } else { 95. }))
+                                .w(label_width(narrow))
                                 .text_right()
                                 .text_color(rgb(muted))
                                 .child(format!("Panel {}:", i + 1)),
@@ -897,7 +910,7 @@ impl Pad {
         let mut right = div()
             .flex()
             .flex_col()
-            .w(px(if narrow { 133. } else { 186. }))
+            .w(action_width(narrow))
             .flex_shrink_0()
             .gap_1();
         let run = |label, primary, action| {
@@ -1118,7 +1131,7 @@ impl Pad {
         let message = if panel.message.is_empty() {
             tr(hint).to_owned()
         } else {
-            panel.message.clone()
+            i18n::message(&panel.message, self.settings.prefs.turkish)
         };
         let content = div()
             .id("find-form")
@@ -1129,14 +1142,11 @@ impl Pad {
             .child(
                 div()
                     .flex()
-                    .min_w(px(if self.settings.prefs.turkish {
-                        500.
-                    } else {
-                        455.
-                    }))
+                    .w_full()
+                    .min_w_0()
                     .min_h(px(if refining { 250. } else { 311. }))
-                    .p_3()
-                    .gap_3()
+                    .p(form_spacing(bounds.size.width))
+                    .gap(form_spacing(bounds.size.width))
                     .child(left)
                     .child(right),
             );
@@ -1207,5 +1217,23 @@ impl Pad {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::{action_width, form_spacing, label_width, px};
+    #[test]
+    fn find_form_fits_minimum_and_regular_windows() {
+        for (window, narrow) in [(440., true), (900., false)] {
+            let width = px(656.).min(px(window - 16.));
+            // Account for both insets, the column gap and the field's own controls.
+            let input = width
+                - form_spacing(width) * 3.
+                - action_width(narrow)
+                - label_width(narrow)
+                - px(24.);
+            assert!(input >= px(160.));
+        }
     }
 }

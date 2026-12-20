@@ -19,22 +19,56 @@ use std::{
 const VIEW_TAGS: [&str; 2] = ["mainView", "subView"];
 
 pub(super) struct Parsed {
+    volumes: Vec<(PathBuf, String)>,
     file: SessionFile,
     skipped: usize,
     clone: Option<ViewState>,
 }
 
 impl Parsed {
-    pub(super) fn old_folder(&self) -> Result<String, String> {
-        let folder = self.file.common_directory()?.display().to_string();
-        if folder.as_bytes().get(2) == Some(&b':') && folder.starts_with('/') {
-            let mut windows = folder[1..].replace('/', "\\");
-            if windows.len() == 2 {
-                windows.push('\\');
-            }
-            return Ok(windows);
+    pub(super) fn folders(&self) -> Result<Vec<(PathBuf, String)>, String> {
+        if self.volumes.is_empty() {
+            let common = self.file.common_directory()?;
+            return Ok(vec![(common.into(), common.display().to_string())]);
         }
-        Ok(folder)
+        let mut bases: Vec<(PathBuf, String)> = vec![];
+        for (root, label) in &self.volumes {
+            let mut paths = self
+                .file
+                .references()
+                .iter()
+                .filter(|r| r.path.starts_with(root))
+                .filter_map(|r| r.path.parent());
+            let Some(mut base) = paths.next() else {
+                continue;
+            };
+            for path in paths {
+                while !path.starts_with(base) {
+                    base = base.parent().ok_or("Invalid folder")?;
+                }
+            }
+            let suffix = base
+                .strip_prefix(root)
+                .map_err(|_| "Invalid folder")?
+                .to_string_lossy();
+            let title = if label == "/" {
+                format!("/{suffix}")
+            } else {
+                format!(r"{}\{}", label, suffix.replace('/', "\\"))
+            };
+            bases.push((base.into(), title));
+        }
+        Ok(bases)
+    }
+
+    pub(super) fn mapped(
+        self,
+        existing: HashSet<PathBuf>,
+        roots: &[(PathBuf, PathBuf)],
+    ) -> Result<(Opened, Option<ViewState>), String> {
+        let mut opened = self.file.open_relinked_roots(roots, existing)?;
+        opened.skipped += self.skipped;
+        Ok((opened, self.clone))
     }
 
     pub(super) fn open(
@@ -42,6 +76,9 @@ impl Parsed {
         existing: HashSet<PathBuf>,
         root: Option<&Path>,
     ) -> Result<(Opened, Option<ViewState>), String> {
+        if !self.volumes.is_empty() && (root.is_none() || self.volumes.len() != 1) {
+            return Err("Choose mappings for this session".into());
+        }
         let mut opened = match root {
             Some(root) => self.file.open_relinked(root, existing)?,
             None => self.file.open(existing)?,
@@ -60,6 +97,7 @@ pub(super) fn read(path: &Path, relink: bool) -> Result<Parsed, String> {
         .is_none_or(|&byte| byte != b'<')
     {
         return Ok(Parsed {
+            volumes: vec![],
             file: SessionFile::from_json(data)?,
             clone: None,
             skipped: 0,
@@ -159,31 +197,60 @@ fn parse(text: &str, base: &Path) -> Result<Parsed, String> {
     parse_paths(text, |raw| path_from_xml(base, raw))
 }
 
-// A drive prefix is a virtual first component only while deriving relative
-// paths. Never look up the original Windows path on this machine.
+// Namespace each volume before deduplicating clones. No synthetic path
+// ever gets passed to Source::open without a user-selected destination.
 fn parse_relinked(text: &str, base: &Path) -> Result<Parsed, String> {
-    let mut drive = None;
-    let mut mixed = false;
-    let parsed = parse_paths(text, |raw| {
-        let bytes = raw.as_bytes();
-        let (volume, path) = if bytes.len() > 3
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && matches!(bytes[2], b'/' | b'\\')
-        {
-            let volume = bytes[0].to_ascii_uppercase() as char;
-            let suffix = raw[3..].replace('\\', "/");
-            (Some(volume), PathBuf::from(format!("/{volume}:/{suffix}")))
+    let mut volumes: Vec<(PathBuf, String)> = vec![];
+    let mut invalid = false;
+    let mut parsed = parse_paths(text, |raw| {
+        if raw.contains('\0') {
+            return None;
+        }
+        let win = raw.replace('\\', "/");
+        let bytes = win.as_bytes();
+        let (label, suffix) = if let Some(unc) = win.strip_prefix("//") {
+            let (server, rest) = unc.split_once('/')?;
+            let (share, suffix) = rest.split_once('/')?;
+            if [server, share]
+                .iter()
+                .any(|s| matches!(*s, "" | "." | ".." | "?") || s.contains(':'))
+            {
+                return None;
+            }
+            (format!(r"\\{server}\{share}"), suffix.to_owned())
+        } else if bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == b":/" {
+            (win[..2].to_ascii_uppercase(), win[3..].to_string())
         } else {
-            (None, path_from_xml(base, raw)?)
+            let path = path_from_xml(base, raw)?;
+            (
+                "/".into(),
+                path.strip_prefix("/").ok()?.to_str()?.to_owned(),
+            )
         };
-        mixed |= *drive.get_or_insert(volume) != volume;
-        Some(path)
+        if suffix.is_empty()
+            || suffix.ends_with('/')
+            || suffix.starts_with('/')
+            || suffix.split('/').any(|s| matches!(s, ".." | "."))
+        {
+            invalid = true;
+            return None;
+        }
+        let idx = if let Some(i) = volumes
+            .iter()
+            .position(|(_, l)| l.eq_ignore_ascii_case(&label))
+        {
+            i
+        } else {
+            let i = volumes.len();
+            volumes.push((PathBuf::from(format!("/volume-{i}")), label));
+            i
+        };
+        Some(volumes[idx].0.join(suffix))
     })?;
-    if mixed {
-        return Err("Relink files from one drive or project at a time.".into());
+    if invalid {
+        return Err("Session contains an invalid relative path".into());
     }
-    parsed.file.common_directory()?;
+    parsed.volumes = volumes;
     Ok(parsed)
 }
 
@@ -289,6 +356,7 @@ fn parse_paths(
         }
     }
     Ok(Parsed {
+        volumes: vec![],
         file,
         skipped,
         clone,
@@ -437,7 +505,7 @@ mod tests {
         let base = Path::new("/tmp");
         assert!(parse(xml, base).is_err());
         let parsed = parse_relinked(xml, base).unwrap();
-        assert_eq!(parsed.old_folder().unwrap(), r"C:\work\data");
+        assert_eq!(parsed.folders().unwrap()[0].1, r"C:\work\data");
         assert_eq!(parsed.file.references().len(), 2);
         assert_eq!(
             parsed.file.references()[0].view.as_ref().unwrap().selection,
@@ -450,8 +518,64 @@ mod tests {
                 ..
             })
         ));
-        assert!(parse_relinked(&xml.replace(r"C:\work", r"D:\work"), base).is_err());
+        assert!(parse_relinked(&xml.replace(r"C:\work", r"D:\work"), base).is_ok());
         assert!(parse_relinked(&xml.replace("notes.txt", r"..\notes.txt"), base).is_err());
+    }
+
+    #[test]
+    fn multiple_drives_unc_and_partial_relink_preserve_tab_ids() {
+        use std::fs;
+        let xml = r#"<NotepadPlus><Session activeView="1"><mainView activeIndex="2">
+          <File filename="C:\work\same.txt"/><File filename="D:\work\same.txt"/>
+          <File filename="\\nas\Share\src\same.txt" startPos="1" endPos="2"/>
+          </mainView><subView activeIndex="0"><File filename="//NAS/share/src/same.txt" startPos="3" endPos="4"><Mark line="1"/><Fold line="2"/></File></subView></Session></NotepadPlus>"#;
+        let base = std::env::temp_dir().join(format!("nrr-drives-{}", std::process::id()));
+        let parsed = parse_relinked(xml, &base).unwrap();
+        let dirs = parsed.folders().unwrap();
+        assert_eq!(
+            dirs.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>(),
+            [r"C:\work", r"D:\work", r"\\nas\Share\src"]
+        );
+        let roots: Vec<_> = dirs
+            .into_iter()
+            .enumerate()
+            .map(|(i, (old, _))| {
+                let new = base.join(i.to_string());
+                fs::create_dir_all(&new).unwrap();
+                fs::write(new.join("same.txt"), format!("file{i}\nsecond\nthird\n")).unwrap();
+                (old, new)
+            })
+            .collect();
+        let (all, clone) = parsed.mapped(Default::default(), &roots).unwrap();
+        assert_eq!(all.records.len(), 3);
+        assert!(
+            all.records
+                .iter()
+                .enumerate()
+                .all(|(i, r)| r.2.starts_with(&format!("file{i}")))
+        );
+        assert_eq!(clone.unwrap().selection, (1, 2));
+        assert_eq!(all.views[&2].selection, (3, 4));
+        assert_eq!(all.views[&2].folded_lines, [2]);
+        assert_eq!(all.records[2].1.bookmarks, [1]);
+        assert!(matches!(
+            all.layout,
+            Some(Layout::Clone {
+                active_right: true,
+                ..
+            })
+        ));
+        fs::remove_dir_all(&roots[1].1).unwrap();
+        let (partial, _) = parse_relinked(xml, &base)
+            .unwrap()
+            .mapped(Default::default(), &roots[1..])
+            .unwrap();
+        assert_eq!(
+            (partial.active, partial.skipped, partial.records[0].0),
+            (2, 2, 2)
+        );
+        assert!(parse_relinked(&xml.replace("src", ".."), &base).is_err());
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

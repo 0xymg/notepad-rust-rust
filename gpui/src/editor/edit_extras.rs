@@ -32,6 +32,7 @@ pub(super) fn special_menu() -> Menu {
         MenuItem::action("Copy Binary Content", CopyBinary),
         MenuItem::action("Cut Binary Content", CutBinary),
         MenuItem::action("Paste Binary Content", PasteBinary),
+        MenuItem::action("Paste Binary as Hex", PasteBinaryHex),
         MenuItem::action("Copy Hex as Binary", CopyHexBinary),
     ])
 }
@@ -66,6 +67,7 @@ pub(super) enum Format {
     Html,
     Rtf,
     Binary,
+    Hex,
 }
 
 #[repr(i32)]
@@ -115,8 +117,30 @@ fn selection_match(
         .filter(|m| *m != selected))
 }
 
-// The editor cannot save embedded NUL or malformed UTF-8. Preserve every byte
-// in a reversible hex selection instead of inserting replacement characters.
+// Reserve an explicit data URL for bytes that cannot live in a UTF-8
+// buffer. A literal URL on the pasteboard is wrapped once to avoid ambiguity.
+// Undo, recovery and edits use the ordinary text transaction.
+const PREFIX: &str = "data:application/octet-stream;base64,";
+const MAX_FRAME: usize = PREFIX.len() + MAX_BYTES.div_ceil(3) * 4;
+
+fn selected_bytes(content: String, op: Binary) -> Result<Vec<u8>, &'static str> {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    if op == Binary::Hex {
+        return decode_hex(&content);
+    }
+    if let Some(payload) = content.strip_prefix(PREFIX) {
+        return BASE64_STANDARD
+            .decode(payload)
+            .ok()
+            .filter(|b| !b.is_empty() && b.len() <= MAX_BYTES)
+            .ok_or("Select a complete binary data URL");
+    }
+    if content.len() > MAX_BYTES {
+        return Err("Select up to 16 MiB");
+    }
+    Ok(content.into_bytes())
+}
+
 fn paste_value(data: Vec<u8>, format: Format) -> Result<(String, bool), &'static str> {
     if data.is_empty() || data.len() > MAX_BYTES {
         return Err("Clipboard format unavailable or larger than 16 MiB");
@@ -124,7 +148,7 @@ fn paste_value(data: Vec<u8>, format: Format) -> Result<(String, bool), &'static
     let source = match format {
         Format::Html => Some(markup::html(&data)),
         Format::Rtf => Some(markup::rtf(&data)),
-        Format::Binary => None,
+        Format::Binary | Format::Hex => None,
     };
     if let Some(source) = source {
         let source = source.ok_or("Unsupported or malformed clipboard source. Nothing pasted.")?;
@@ -133,8 +157,18 @@ fn paste_value(data: Vec<u8>, format: Format) -> Result<(String, bool), &'static
         }
         return Ok((source, false));
     }
-    if !data.contains(&0) && std::str::from_utf8(&data).is_ok() {
-        return Ok((String::from_utf8(data).unwrap(), false));
+    if format == Format::Binary {
+        use base64::{Engine, prelude::BASE64_STANDARD};
+        if !data.contains(&0)
+            && !data.contains(&b'\r')
+            && !data.starts_with(PREFIX.as_bytes())
+            && std::str::from_utf8(&data).is_ok()
+        {
+            return Ok((String::from_utf8(data).unwrap(), false));
+        }
+        let mut frame = String::from(PREFIX);
+        BASE64_STANDARD.encode_string(data, &mut frame);
+        return Ok((frame, true));
     }
     if data.len() > MAX_BYTES / 2 {
         return Err("Hex output would exceed 16 MiB");
@@ -321,7 +355,7 @@ impl Pad {
                 Err(msg) => self.status = msg.into(),
                 Ok((text, hex)) => {
                     self.insert_utility_text(text, w, cx);
-                    self.status=if hex {"Pasted binary as hex · select it and use Copy Hex as Binary to restore bytes"} else {"Pasted clipboard source"}.into();
+                    self.status=if hex && format==Format::Binary {"Select the entire data URL to copy or cut the original bytes"}else if hex {"Pasted binary as hex · select it and use Copy Hex as Binary to restore bytes"} else {"Pasted clipboard source"}.into();
                 }
             }
         }
@@ -332,7 +366,7 @@ impl Pad {
         let state = self.tabs[self.active].editor.read(cx);
         let range = state.selected_range();
         if range.is_empty()
-            || range.len() > MAX_BYTES
+            || range.len() > MAX_FRAME
             || !state.is_copyable()
             || state.selections().len() != 1
             || (op == Binary::Cut && !self.can_insert_once(cx))
@@ -343,11 +377,7 @@ impl Pad {
             return;
         }
         let content = state.text().slice(range).to_string();
-        let bytes = if op == Binary::Hex {
-            decode_hex(&content)
-        } else {
-            Ok(content.into_bytes())
-        };
+        let bytes = selected_bytes(content, op);
         match bytes {
             Err(msg) => self.status = msg.into(),
             Ok(data) if native::copy(&data) => {
@@ -514,7 +544,7 @@ mod tests {
             ("<b>".into(), false)
         );
         assert_eq!(
-            paste_value(bytes, Format::Binary).unwrap(),
+            paste_value(bytes, Format::Hex).unwrap(),
             ("FFFE3C0062003E00".into(), true)
         );
         assert_eq!(
@@ -527,7 +557,20 @@ mod tests {
     #[test]
     fn binary_round_trip_is_exact_even_for_nul_and_invalid_utf8() {
         let bytes = (0..=255).collect::<Vec<u8>>();
-        let (hex, is_hex) = paste_value(bytes.clone(), Format::Binary).unwrap();
+        for data in [
+            bytes.clone(),
+            vec![0, 255, 1],
+            b"a\r\nb".to_vec(),
+            super::PREFIX.as_bytes().to_vec(),
+            "🦀".as_bytes().to_vec(),
+        ] {
+            let (pasted, _) = paste_value(data.clone(), Format::Binary).unwrap();
+            for op in [super::Binary::Copy, super::Binary::Cut] {
+                assert_eq!(super::selected_bytes(pasted.clone(), op).unwrap(), data)
+            }
+        }
+        assert!(super::selected_bytes(format!("{}!", super::PREFIX), super::Binary::Cut).is_err());
+        let (hex, is_hex) = paste_value(bytes.clone(), Format::Hex).unwrap();
         assert!(is_hex);
         assert_eq!(decode_hex(&hex).unwrap(), bytes);
         assert_eq!(decode_hex("00 fe\nFf").unwrap(), [0, 254, 255]);

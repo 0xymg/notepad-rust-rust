@@ -103,6 +103,7 @@ impl Pad {
         let opts = &self.settings.extra;
         self.settings.feedback.clear();
         let initial = match page {
+            Page::Print => opts.print_templates.to_vec(),
             Page::Delimiter => vec![
                 opts.pair[0].to_string(),
                 opts.pair[1].to_string(),
@@ -200,11 +201,15 @@ impl Pad {
         .detach()
     }
 
-    fn submit_fields(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn submit_fields(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
         let value = |i: usize| self.settings.fields[i].read(cx).value().to_string();
         let tr = i18n::labels(self.settings.prefs.turkish);
         self.settings.feedback.clear();
         match page {
+            Page::Print => {
+                let fields = std::array::from_fn(value);
+                self.change_desktop(cx, |o| o.print_templates = fields);
+            }
             Page::Delimiter => {
                 let (l, r, chars) = (value(0), value(1), value(2));
                 let one = |s: &str| {

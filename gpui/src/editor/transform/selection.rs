@@ -206,6 +206,38 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(feature = "syntax")]
+    fn brace_matching_skips_literals_and_comments() {
+        for (id, source) in [
+            ("rust", r#"fn run(){ let s="🦀}"; /* } */ call(); }"#),
+            (
+                "actionscript",
+                r#"function run(){ var x="}"; /* } */ call(); }"#,
+            ),
+            ("autoit", "{ \"}\" ; }\n}"),
+        ] {
+            let rope = crate::editor::lexical::brace_input(&Rope::from(source), id);
+            let start = source.find('{').unwrap();
+            let end = source.rfind('}').unwrap();
+            assert_eq!(
+                matching(&rope, start, false),
+                Some((end..end, false)),
+                "{id}"
+            );
+            assert_eq!(
+                matching(&rope, end, true),
+                Some((start + 1..end, true)),
+                "{id}"
+            );
+            assert_eq!(
+                matching(&rope, source.find('}').unwrap(), false),
+                None,
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
     fn brace_selection_handles_nested_unicode_and_reverse_direction() {
         let text = Rope::from("x{[🦀()]}");
         assert_eq!(matching(&text, 1, true), Some((2..10, false)));

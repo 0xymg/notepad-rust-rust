@@ -72,6 +72,7 @@ pub struct Options {
     pub pair: [char; 2],
     pub multiline: bool,
     pub word_chars: String,
+    pub print_templates: [String; 6],
     pub links: bool,
     pub cloud: Option<PathBuf>,
     pub backups: Option<PathBuf>,
@@ -91,6 +92,7 @@ impl Default for Options {
             pair: ['(', ')'],
             multiline: false,
             word_chars: String::new(),
+            print_templates: Default::default(),
             links: false,
             cloud: None,
             backups: None,
@@ -167,6 +169,15 @@ impl Options {
     }
     fn validate(&self) -> io::Result<()> {
         self.proxy_parts()?;
+        if self
+            .print_templates
+            .iter()
+            .any(|v| v.len() > 512 || v.chars().any(char::is_control))
+        {
+            return Err(io::Error::other(
+                "Print fields must be single lines up to 512 bytes",
+            ));
+        }
         if self.pair.iter().any(|c| c.is_control())
             || self.word_chars.chars().count() > 64
             || self.word_chars.chars().any(char::is_whitespace)

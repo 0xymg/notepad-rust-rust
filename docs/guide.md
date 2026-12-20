@@ -100,7 +100,7 @@ Rename checks for external edits and refuses linked or protected files and exist
 
 Printing and PDF export capture the current text, including unsaved edits. The selection commands require at least one nonempty selection. They join separate ranges in document order with a line break when needed. Line numbers start at 1 in the output and skip wrapped continuations. Paged files cannot be printed or exported until opened in editable mode.
 
-**Preferences → Print** defaults to A4 portrait, 10-point Menlo, wrapped lines, 15 mm side margins, 17 mm top and bottom margins and a centered page number in the footer. Choose A4 or US Letter, portrait or landscape, 6–24 pt text and 10–50 mm for each margin. The left, center and right fields in each header and footer can show the filename, full path, date, time, page number, page count or current page and total. Leave a field blank to omit it. Long labels are shortened to fit. The full path is opt-in and may reveal private folder names. The system print panel can scale the layout to fit a printer. **Reset print settings** leaves all other editor preferences alone.
+**Preferences → Print** defaults to A4 portrait, 10-point Menlo, wrapped lines, 15 mm side margins, 17 mm top and bottom margins and a centered page number in the footer. Choose A4 or US Letter, portrait or landscape, 6–24 pt text and 10–50 mm for each margin. The left, center and right fields in each header and footer can show the filename, full path, date, time, page number, page count or current page and total. Leave a field blank to omit it. Choose Menlo, Monaco, Courier or Helvetica and turn on **Print syntax colors** for highlighted documents. For a custom field, select **Custom text**, enter a template such as `{file} — {page}/{pages}` and choose **Apply custom text**. The other placeholders are `{path}`, `{date}` and `{time}`. Long labels are shortened to fit. The full path is opt-in and may reveal private folder names. The system print panel can scale the layout to fit a printer. **Reset print settings** leaves all other editor preferences alone.
 
 ## Updates
 
@@ -252,7 +252,9 @@ Double-click a row or press Return on a single selection to activate it. Use ⌘
 
 Choose **Settings → Preferences → General → Interface language → Türkçe** to switch the main menus, toolbar tips, welcome screen, core preferences and search controls to Turkish. Return through **Ayarlar → Tercihler → Genel → Arayüz dili → English**. This changes neither syntax mode nor encoding. Some secondary dialogs, system prompts and status text remain in English.
 
-Open Settings → Preferences… (⌘,) or click the toolbar gear. Select a category on the left or use the category menu at the top in narrow windows. Most changes apply immediately. **New Document** sets the language, line ending, encoding and word wrap for future blank tabs. It leaves open files and restored drafts alone. Click Close or press Escape to return. **General → Reset preferences** restores the defaults, including the recent file limit. Reducing the limit trims the list immediately. Recovery and custom shortcuts are managed separately.
+**Import language TSV…** installs one custom interface language. Start with the [German sample](examples/de.tsv). Each UTF-8 line contains an English label, a tab and its translation. Preserve any shortcut suffix. Each label or translation can occupy up to 1,024 bytes and the complete file up to 256 KiB. Missing keys display in English. Duplicate keys and invalid rows abort the import. Switch back to **Custom** after trying a built-in language. Importing another file replaces the custom language.
+
+Open Settings → Preferences… (⌘,) or click the toolbar gear. Drag the title bar to move Preferences within the editor. Each window remembers the position until it closes. Select a category on the left or use the category menu at the top in narrow windows. Most changes apply immediately. **New Document** sets the language, line ending, encoding and word wrap for future blank tabs. It leaves open files and restored drafts alone. Click Close or press Escape to return. **General → Reset preferences** restores the defaults, including the recent file limit. Reducing the limit trims the list immediately. Recovery and custom shortcuts are managed separately.
 
 **Settings → Style Configurator…** lets you choose Global Styles or a built-in language, then Default Style or a token such as Comment. Enter six hex digits for each color, or leave a color blank to inherit it. Preview bold, italic, underline and strikethrough. Under **Global Styles**, choose the caret, selection, current line, white space, line number margin, saved and modified change markers, vertical edge or smart highlighting to edit its colors. **Apply styles** writes `styles-v1.json` and refreshes the other windows. Closing the dialog discards pending style edits. Theme, font and size changes take effect immediately.
 
@@ -429,11 +431,12 @@ HTML and RTF accept UTF-8 and Unicode byte order marks, including UTF-16 LE and 
 | Command | Result |
 | --- | --- |
 | Paste HTML Content or Paste RTF Content | Insert source text, preserving tags, control words and escapes. Missing, empty or incompatible data leaves the document unchanged. |
-| Copy Binary Content or Cut Binary Content | Copy the selected text as UTF-8 bytes. Cut removes the selection only after the clipboard accepts the bytes. |
-| Paste Binary Content | Insert UTF-8 text directly. For NUL or malformed UTF-8, insert two hexadecimal digits per byte. |
+| Copy Binary Content or Cut Binary Content | Copy selected UTF-8 text or decode a complete binary data URL to its original bytes. Cut removes the selection only after the clipboard accepts the bytes. |
+| Paste Binary Content | Insert UTF-8 text directly. NUL, carriage returns, invalid UTF-8 and input starting with `data:application/octet-stream;base64,` use a visible Base64 data URL. Select the entire URL for binary copy or cut. Saving writes the URL as text. |
+| Paste Binary as Hex | Insert two hexadecimal digits per byte. |
 | Copy Hex as Binary | Convert hexadecimal pairs back to bytes. Spaces, tabs and line breaks may separate pairs. Invalid input leaves the clipboard alone. |
 
-The clipboard input and inserted text are each limited to 16 MiB. This allows up to 8 MiB of bytes when converted to hex. For example, paste the three bytes `00 FF 41` as `00FF41`, select that text and use **Copy Hex as Binary** to recover the original bytes.
+Binary input is limited to 16 MiB. A Base64 URL can be longer. Hex output is limited to 16 MiB, allowing 8 MiB of input. For example, use **Paste Binary as Hex** to paste the three bytes `00 FF 41` as `00FF41`, select that text and use **Copy Hex as Binary** to recover the original bytes.
 
 ### Daily editing in 0.7.0
 
@@ -522,7 +525,9 @@ For example, find `^(\w+)\h+(\w+)$` and replace with `\U\2\E, \1` to turn *Ada L
 
 **Search results.** Find All groups matches by file in the bottom panel. Click the search heading or a file heading to collapse or expand it. Click a line to jump to the match. **F4** moves to the next hit and **⇧F4** to the previous one, reopening folded groups as needed. Both commands wrap around. **Search → Search Results Window** hides or shows the last result set. It stays in memory until another Find All or the end of the session.
 
-**Search → Find in Search Results…** opens a second search on the listed documents. Enable **Search only in found lines** to search the complete lines containing the earlier hits. For example, find `ERROR` across a folder and then look for `timeout` on those lines. Normal, Extended and regular expression modes are available within the existing limits for each file type. A zero-hit search keeps the current results. **Previous results** returns through up to eight earlier sets. If a source changed or the original results were truncated, rerun the original search with the desired limit.
+**Search → Find in Search Results…** opens a second search on the listed documents. Enable **Search only in found lines** to search the complete lines containing the earlier hits. For example, find `ERROR` across a folder and then look for `timeout` on those lines. Normal, Extended and regular expression modes are available within the existing limits for each file type. A zero-hit search keeps the current results. **Previous results** returns through up to eight earlier sets. Use **Next results** to go forward. Starting another search replaces the forward history.
+
+In the results panel, use ↑ and ↓ to select, ← and → to fold or expand, Return to activate and Escape to return to the editor. ⌘C copies a hit, group or search. Delete removes the selected entry from the list only. Right-click for copy, delete and folding commands. If a source changed or the original results were truncated, rerun the original search with the desired limit.
 
 **Preferences → Searching** can fill a new dialog from a single-line selection or the word at the caret, up to 1,024 UTF-8 bytes. The directory option fills an empty directory field from the current file. Opening Find in Files from the folder tree uses the folder you clicked. You can also keep Find open above the results and use a monospaced font for search and replacement text.
 
@@ -642,7 +647,7 @@ Mark All with Bookmark line and Invert Bookmarks allow up to 10,000 resulting bo
 
 **File → Relink Session…** opens a moved NotepadRR or Notepad++ session under a new root. Choose the session, check the old common folder shown in the prompt and choose its local counterpart. For example, if the prompt shows `C:\work\demo`, select the Mac copy of `demo`. A file at `src\main.rs` within that project must still be in `src/main.rs`. With one file, select its enclosing folder. Save another session to keep the new paths. The original session remains unchanged.
 
-Use one Windows drive at a time. UNC paths, missing files and links outside the chosen folder are skipped. Paths containing `..` are rejected. Relinking uses the folder structure, so check that you have the right project before editing.
+For XML sessions, choose a separate folder for each Windows drive or UNC share. **Skip this folder** leaves that location out. Missing files and links outside the chosen folder are skipped. Paths containing `..` are rejected. Relinking uses the folder structure, so check that you have the right project before editing.
 
 Choose **File → Save Session…** and select an unused filename such as `work.nrrsession`. The file records the current window’s absolute file paths, active document, cursor and scroll positions, page numbers, bookmarks, read-only locks, pins, wrapping, language overrides, decoding hints and pane layout. It omits untitled tabs, unsaved text, file contents, project trees and recent history. Save edits separately if you want to open them later. Anyone who reads this file can see the saved paths.
 

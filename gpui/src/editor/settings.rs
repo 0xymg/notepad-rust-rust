@@ -77,13 +77,36 @@ const PAGES: &[(Page, &str)] = &[
     (Page::Shortcuts, "Shortcut Mapper"),
 ];
 
+fn preferences_bounds(
+    viewport: Size<Pixels>,
+    compact: bool,
+    position: Option<Point<Pixels>>,
+) -> Bounds<Pixels> {
+    let dimensions = size(
+        px(874.).min((viewport.width - px(24.)).max(px(0.))),
+        px(if compact { 540. } else { 446. }).min((viewport.height - px(24.)).max(px(0.))),
+    );
+    let right = viewport.width - dimensions.width;
+    let bottom = viewport.height - dimensions.height;
+    let origin = position.unwrap_or(point(right / 2., bottom / 2.));
+    Bounds::new(
+        point(
+            origin.x.clamp(px(0.), right),
+            origin.y.clamp(px(0.), bottom),
+        ),
+        dimensions,
+    )
+}
+
 #[derive(Default)]
 pub(super) struct Settings {
     pub prefs: Preferences,
     pub extra: Options,
     fields: Vec<Entity<InputState>>,
-    feedback: String,
+    pub(super) feedback: String,
     pub visible: bool,
+    position: Option<Point<Pixels>>,
+    grab: Option<Point<Pixels>>,
     pub page: Page,
     finder_enabled: bool,
     indent_language: Language,
@@ -96,6 +119,7 @@ pub(super) struct Settings {
 #[derive(Clone, Copy)]
 pub(super) enum Change {
     Turkish(bool),
+    CustomUi,
     Theme(Appearance),
     Font(Typeface),
     Zoom(i8),
@@ -169,7 +193,14 @@ pub(super) enum Change {
 impl Change {
     fn apply(self, prefs: &mut Preferences) {
         match self {
-            Self::Turkish(v) => prefs.turkish = v,
+            Self::Turkish(v) => {
+                prefs.turkish = v;
+                prefs.custom_ui = false
+            }
+            Self::CustomUi => {
+                prefs.turkish = false;
+                prefs.custom_ui = true
+            }
             Self::Theme(v) => prefs.appearance = v,
             Self::Font(v) => prefs.font = v,
             Self::Zoom(step) => prefs.zoom(step),
@@ -332,7 +363,14 @@ impl Pad {
 
     fn apply_settings(&mut self, prefs: Preferences, w: &mut Window, cx: &mut Context<Self>) {
         let old = std::mem::replace(&mut self.settings.prefs, prefs);
+        i18n::activate(prefs.custom_ui && !prefs.turkish);
+        if (old.turkish != prefs.turkish || old.custom_ui != prefs.custom_ui || prefs.custom_ui)
+            && let Some(panel) = &self.find
+        {
+            panel.translate_inputs(prefs.turkish, w, cx)
+        }
         if old.turkish != prefs.turkish
+            || old.custom_ui != prefs.custom_ui
             || old.whitespace != prefs.whitespace
             || old.symbols != prefs.symbols
             || old.indent_guides != prefs.indent_guides
@@ -560,6 +598,10 @@ impl Pad {
     }
 
     pub(super) fn dialog(&self, card: impl IntoElement, cx: &Context<Self>) -> AnyElement {
+        self.dialog_overlay(cx).child(card).into_any_element()
+    }
+
+    fn dialog_overlay(&self, cx: &Context<Self>) -> Stateful<Div> {
         div()
             .id("editor-dialog")
             .absolute()
@@ -585,12 +627,11 @@ impl Pad {
                     p.manager_key(event, w, cx);
                 }
             }))
-            .child(card)
-            .into_any_element()
     }
 
     pub(super) fn open_settings(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
         self.begin_dialog(w, cx);
+        self.settings.grab = None;
         self.settings.visible = true;
         self.settings.page = page;
         self.desktop_fields(page, w, cx);
@@ -695,6 +736,7 @@ impl Pad {
             (Page, "Page number"),
             (PageOf, "Page / total"),
             (Count, "Total pages"),
+            (Custom, "Custom text"),
         ];
         let pad = cx.weak_entity();
         let position = tr(["Left", "Center", "Right"][index % 3]);
@@ -734,6 +776,11 @@ impl Pad {
                         )
                     }),
             )
+            .when(selected == Custom, |s| {
+                s.when_some(self.settings.fields.get(index), |s, f| {
+                    s.child(Input::new(f).aria_label(position))
+                })
+            })
             .into_any_element()
     }
 
@@ -920,8 +967,10 @@ impl Pad {
         let panel = match page {
             Page::General => centered()
                 .child(group("Interface language").child(row()
-                    .child(option("English",!prefs.turkish,Change::Turkish(false)))
-                    .child(option("Türkçe",prefs.turkish,Change::Turkish(true)))))
+                    .child(option("English",!prefs.turkish && !prefs.custom_ui,Change::Turkish(false)))
+                    .child(option("Türkçe",prefs.turkish,Change::Turkish(true)))
+                    .when(i18n::available(),|s|s.child(option("Custom",prefs.custom_ui,Change::CustomUi)))
+                    .child(button("Import language TSV…").on_click(cx.listener(|p,_,w,cx|p.import_ui_pack(w,cx))))))
                 .child(group("Status Bar").child(check("Show status bar",prefs.status_bar,Change::Status(!prefs.status_bar))))
                 .child(group("Document List")
                     .child(check("Show extension column",prefs.list_ext,Change::ListExt(!prefs.list_ext)))
@@ -1112,6 +1161,8 @@ impl Pad {
                         .child(option("Letter",print.letter,update(PrintPrefs{letter:true,..print})))
                         .child(option("Portrait",!print.landscape,update(PrintPrefs{landscape:false,..print})))
                         .child(option("Landscape",print.landscape,update(PrintPrefs{landscape:true,..print}))))
+                    .child(row().children(["Menlo","Monaco","Courier","Helvetica"].into_iter().enumerate().map(|(i,name)|option(name,print.font==i as u8,update(PrintPrefs{font:i as u8,..print})))))
+                    .child(check("Print syntax colors",print.syntax_colors,update(PrintPrefs{syntax_colors:!print.syntax_colors,..print})))
                     .child(row().child(tr("Font size")).child(option("−",false,font(-1)))
                         .child(div().w(px(42.)).text_center().child(format!("{} pt",print.font_size)))
                         .child(option("+",false,font(1))))
@@ -1123,6 +1174,8 @@ impl Pad {
                             .child(div().w(px(24.)).text_center().child(print.margins[i].to_string()))
                             .child(option("+",false,margin(i,1))))))))
                     .children([("Header",0),("Footer",3)].map(|(name,start)|group(name).child(row().children((start..start+3).map(|i|self.print_field(i,cx))))))
+                    .when(print.fields.contains(&PrintField::Custom),|s|s.child("{file} · {path} · {date} · {time} · {page} · {pages}")
+                        .child(row().child(button("Apply custom text").on_click(cx.listener(|p,_,w,cx|p.submit_fields(Page::Print,w,cx))))))
                     .child(row().child(option("Reset print settings",false,update(PrintPrefs::default()))))
                     .child(tr("These settings also apply to PDF export."))
             }
@@ -1179,11 +1232,13 @@ impl Pad {
                         },
                     )))
             };
+        let bounds = preferences_bounds(w.viewport_size(), compact, self.settings.position);
         let card = div()
-            .w_full()
-            .h_full()
-            .max_w(px(874.))
-            .max_h(px(if compact { 540. } else { 446. }))
+            .absolute()
+            .left(bounds.origin.x)
+            .top(bounds.origin.y)
+            .w(bounds.size.width)
+            .h(bounds.size.height)
             .min_h_0()
             .flex()
             .flex_col()
@@ -1205,7 +1260,24 @@ impl Pad {
                     .border_b_1()
                     .border_color(rgb(line))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(tr("Preferences"))
+                    .child(
+                        div()
+                            .id("preferences-title")
+                            .flex_1()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .cursor_grab()
+                            .child(tr("Preferences"))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |p, ev: &MouseDownEvent, w, cx| {
+                                    w.prevent_default();
+                                    p.settings.grab = Some(ev.position - bounds.origin);
+                                    cx.stop_propagation();
+                                }),
+                            ),
+                    )
                     .child(
                         div()
                             .id("close-preferences")
@@ -1275,6 +1347,7 @@ impl Pad {
                             .child(
                                 div()
                                     .id(("settings-page", page as usize))
+                                    .min_w_0()
                                     .overflow_x_scroll()
                                     .flex_1()
                                     .min_h_0()
@@ -1282,7 +1355,10 @@ impl Pad {
                                     .p_2()
                                     .child(panel)
                                     .when(!self.settings.feedback.is_empty(), |el| {
-                                        el.child(div().py_2().child(self.settings.feedback.clone()))
+                                        el.child(div().py_2().child(i18n::message(
+                                            &self.settings.feedback,
+                                            prefs.turkish,
+                                        )))
                                     }),
                             )
                             .child(
@@ -1295,12 +1371,54 @@ impl Pad {
                             ),
                     ),
             );
-        Some(self.dialog(card, cx))
+        // Track the whole overlay so fast moves outside the title bar keep dragging.
+        Some(
+            self.dialog_overlay(cx)
+                .on_mouse_move(cx.listener(move |p, ev: &MouseMoveEvent, w, cx| {
+                    let Some(delta) = p.settings.grab else { return };
+                    if !ev.dragging() {
+                        p.settings.grab = None;
+                        return;
+                    }
+                    p.settings.position = Some(
+                        preferences_bounds(w.viewport_size(), compact, Some(ev.position - delta))
+                            .origin,
+                    );
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|p, _, _, _| p.settings.grab = None),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|p, _, _, _| p.settings.grab = None),
+                )
+                .child(card)
+                .into_any_element(),
+        )
     }
 }
 #[cfg(test)]
 mod tests {
-    use super::{Change, Preferences, Settings, Typeface};
+    use super::{Change, Preferences, Settings, Typeface, point, preferences_bounds, px, size};
+    #[test]
+    fn preferences_drag_preserves_grab_point_and_stays_inside_resized_window() {
+        let desktop = size(px(1200.), px(800.));
+        let centered = preferences_bounds(desktop, false, None);
+        assert_eq!(centered.origin, point(px(163.), px(177.)));
+        let pointer = point(px(221.), px(191.));
+        let grab = pointer - centered.origin;
+        let moved_to = point(px(140.), px(120.));
+        let moved = preferences_bounds(desktop, false, Some(moved_to - grab));
+        assert_eq!(moved.origin + grab, moved_to);
+        let edge = preferences_bounds(desktop, false, Some(point(px(-40.), px(980.))));
+        assert_eq!(edge.origin, point(px(0.), px(354.)));
+        let small = preferences_bounds(size(px(440.), px(320.)), true, Some(moved.origin));
+        assert_eq!(small.size, size(px(416.), px(296.)));
+        assert_eq!(small.origin, point(px(24.), px(24.)));
+    }
     #[test]
     fn preferences_follow_the_reference_order_and_reset_desktop_flags() {
         let labels = super::PAGES

@@ -30,7 +30,14 @@ fn test_dir() -> std::path::PathBuf {
 }
 
 fn window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(1000.), px(685.)), cx);
+    let width = px(1000.);
+    #[cfg(feature = "diagnostics")]
+    let width = if test_dir().join("narrow-window").is_file() {
+        px(440.)
+    } else {
+        width
+    };
+    let bounds = Bounds::centered(None, size(width, px(685.)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         #[cfg(feature = "editor")]

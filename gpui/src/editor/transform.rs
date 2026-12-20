@@ -575,7 +575,15 @@ impl Pad {
                 .map(|session| session.mode)
                 .unwrap_or_default()
                 .for_action(op);
+            #[cfg(feature = "syntax")]
+            let language = state.language_name();
             let job = cx.background_spawn(async move {
+                #[cfg(feature = "syntax")]
+                let text = if matches!(op, MatchBrace(_)) {
+                    lexical::brace_input(&text, &language)
+                } else {
+                    text
+                };
                 let result = selection::run(&text, selections.clone(), op, mode);
                 (selections, result)
             });

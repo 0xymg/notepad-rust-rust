@@ -243,6 +243,7 @@ impl Pad {
                 extra,
                 caution,
                 definitions::load(&restored.store),
+                restored.store.ui_pack(),
             );
             Ok::<_, String>((restored, primary, windows, settings))
         });
@@ -271,6 +272,14 @@ impl Pad {
                     Ok(db) => definitions::install(db),
                     Err(e) => pad.status = format!("Language definitions unavailable · {e}"),
                 };
+                match settings
+                    .7
+                    .map_err(|e| e.to_string())
+                    .and_then(|s| i18n::install(&s))
+                {
+                    Ok(()) => {}
+                    Err(e) => pad.status = format!("Language file unavailable · {e}"),
+                }
                 pad.settings.extra = settings.4;
                 pad.start_update_check(cx);
                 pad.restore_settings(settings.0, w, cx);
@@ -882,7 +891,7 @@ impl Pad {
                 let result = cx
                     .background_spawn(async move {
                         let session = npp_xml::read(&path, true)?;
-                        let folder = session.old_folder()?;
+                        let folder = session.folders()?;
                         Ok::<_, String>((session, folder))
                     })
                     .await;
@@ -896,36 +905,48 @@ impl Pad {
                         return;
                     }
                 };
-                let Ok(answer) = cx.update(|w, cx| {
-                    w.prompt(
-                        PromptLevel::Info,
-                        tr("Choose a new location for this folder"),
-                        Some(&folder),
-                        &[tr("Cancel"), tr("Choose Folder…")],
-                        cx,
-                    )
-                }) else {
-                    return;
-                };
-                if !matches!(answer.await, Ok(1)) {
-                    return;
+                let mut roots = Vec::new();
+                let count = folder.len();
+                for (i, (old, title)) in folder.into_iter().enumerate() {
+                    let caption = format!("{} / {} · {}", i + 1, count, title);
+                    let Ok(answer) = cx.update(|w, cx| {
+                        w.prompt(
+                            PromptLevel::Info,
+                            tr("Choose a new location for this folder"),
+                            Some(&caption),
+                            &[tr("Cancel"), tr("Choose Folder…"), tr("Skip this folder")],
+                            cx,
+                        )
+                    }) else {
+                        return;
+                    };
+                    match answer.await {
+                        Ok(1) => {}
+                        Ok(2) => continue,
+                        _ => return,
+                    }
+                    let Ok(picker) = cx.update(|_, cx| {
+                        cx.prompt_for_paths(PathPromptOptions {
+                            files: false,
+                            directories: true,
+                            multiple: false,
+                            prompt: Some(tr("Relink Session").into()),
+                        })
+                    }) else {
+                        return;
+                    };
+                    let Ok(Ok(Some(paths))) = picker.await else {
+                        return;
+                    };
+                    let Some(new) = paths.into_iter().next() else {
+                        return;
+                    };
+                    roots.push((old, new));
                 }
-                let Ok(picker) = cx.update(|_, cx| {
-                    cx.prompt_for_paths(PathPromptOptions {
-                        files: false,
-                        directories: true,
-                        multiple: false,
-                        prompt: Some(tr("Relink Session").into()),
-                    })
-                }) else {
-                    return;
-                };
-                if let Ok(Ok(Some(paths))) = picker.await
-                    && let Some(root) = paths.into_iter().next()
-                {
+                if !roots.is_empty() {
                     let _ = view.update_in(cx, |p, w, cx| {
                         p.load_session_source(
-                            move |existing| session.open(existing, Some(&root)),
+                            move |existing| session.mapped(existing, &roots),
                             w,
                             cx,
                         )

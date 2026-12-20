@@ -882,3 +882,96 @@ Enter one character on each side.	Her iki alana birer karakter girin.
 Enter 1 to 2046 MiB.	1 ile 2046 MiB arasında bir değer girin.
 Use an HTTPS search URL with one $(CURRENT_WORD) in the query	Sorgusunda tek bir $(CURRENT_WORD) bulunan HTTPS arama adresi girin
 Update failed. Check Preferences → MISC. → Updater proxy.	Güncelleme kontrolü başarısız. Tercihler → Diğer → Güncelleme için vekil sunucu ayarını kontrol edin.
+Skip this folder	Bu klasörü atla
+Next results	Sonraki sonuçlar
+Copy all results	Tüm sonuçları kopyala
+Delete from results	Sonuçlardan sil
+Collapse all	Tümünü daralt
+Expand all	Tümünü genişlet
+Paste Binary as Hex	İkili Veriyi Onaltılık Olarak Yapıştır
+Print syntax colors	Sözdizimi renklerini yazdır
+Apply custom text	Özel metni uygula
+Custom text	Özel metin
+Custom	Özel
+Import language TSV…	Dil dosyası içe aktar (TSV)…
+Language file imported	Dil dosyası içe aktarıldı
+Invalid language row	Geçersiz dil dosyası satırı
+Language file exceeds 256 KiB	Dil dosyası 256 KiB sınırını aşıyor
+No translations found	Çeviri bulunamadı
+Choose a regular file	Normal bir dosya seçin
+Restart before importing more languages	Başka dil yüklemek için uygulamayı yeniden başlatın
+Select the entire data URL to copy or cut the original bytes	Özgün baytları kopyalamak veya kesmek için veri URL’sinin tamamını seçin
+Select a complete binary data URL	İkili veri URL’sinin tamamını seçin
+Pasted binary as hex · select it and use Copy Hex as Binary to restore bytes	İkili veri onaltılık biçimde yapıştırıldı · Baytları geri almak için metni seçip Onaltılık Veriyi İkili Olarak Kopyala komutunu kullanın
+Clipboard write failed. Text left unchanged.	Panoya yazılamadı. Metin korunuyor.
+Select up to 16 MiB	En fazla 16 MiB seçin
+Select one range up to 16 MiB. Cutting requires an editable document.	En fazla 16 MiB boyutunda tek bir aralık seçin. Kesmek için belge düzenlenebilir olmalı.
+Clipboard format unavailable or larger than 16 MiB	Pano biçimi kullanılamıyor veya veri 16 MiB sınırını aşıyor
+Pasted clipboard source	Pano içeriği yapıştırıldı
+Select only hexadecimal pairs and whitespace	Yalnızca onaltılık rakam çiftlerini ve boşlukları seçin
+Select complete hexadecimal byte pairs	Onaltılık bayt çiftlerini eksiksiz seçin
+Import completion API XML…	Tamamlama API XML dosyasını içe aktar…
+Import Function List XML…	İşlev Listesi XML dosyasını içe aktar…
+Reset language imports…	İçe aktarılan dil tanımlarını sıfırla…
+Language definitions updated	Dil tanımları güncellendi
+Language definitions unchanged	Dil tanımları değişmedi
+Language definitions unavailable	Dil tanımlarına erişilemiyor
+User Defined Language	Kullanıcı Tanımlı Dil
+Language name	Dil adı
+Extensions	Uzantılar
+Keywords	Anahtar sözcükler
+Line comment	Satır yorumu
+Block start	Blok başlangıcı
+Block end	Blok sonu
+Function keyword	İşlev anahtar sözcüğü
+Create new…	Yeni oluştur…
+Save language	Dili kaydet
+Import XML…	XML içe aktar…
+Export XML…	XML dışa aktar…
+Enable advanced rules	Gelişmiş kuralları etkinleştir
+Keywords Lists	Anahtar Sözcük Listeleri
+Comment & Number	Yorum ve Sayı
+Folding	Katlama
+Delimiters	Sınırlayıcılar
+Styles & Nesting	Stiller ve İç İçe Geçme
+Separate words with spaces. Custom extensions override built-in detection.	Sözcükleri boşlukla ayırın. Özel uzantılar yerleşik dil algılamasına göre önceliklidir.
+Use double quotes for multiline phrases and single quotes for one line.	Çok satırlı ifadeler için çift, tek satırlı ifadeler için tek tırnak kullanın.
+Separate alternatives with spaces. Pair matches open and close lists by position. Use EOL for end of line.	Seçenekleri boşlukla ayırın. Eşleştir, açılış ve kapanışları sırasına göre eşler. Satır sonu için EOL kullanın.
+Allow inside this region	Bu bölgede izin ver
+Prefix	Önek
+Operators 1	İşleçler 1
+Operators 2	İşleçler 2
+Line start	Satır başı
+Continuation	Devam
+Line end	Satır sonu
+Fold comments	Yorumları katla
+Compact folds	Sıkı katlama
+Middle	Orta
+Pair	Eşleştir
+Escape	Kaçış
+Inherit font	Yazı tipini devral
+DEFAULT	VARSAYILAN
+COMMENTS	YORUMLAR
+LINE COMMENTS	SATIR YORUMLARI
+NUMBERS	SAYILAR
+OPERATORS	İŞLEÇLER
+FOLDER IN CODE1	KOD KATLAMA 1
+FOLDER IN CODE2	KOD KATLAMA 2
+FOLDER IN COMMENT	YORUM KATLAMA
+KEYWORDS1	ANAHTAR SÖZCÜKLER 1
+DELIMITERS1	SINIRLAYICILAR 1
+KEYWORDS2	ANAHTAR SÖZCÜKLER 2
+DELIMITERS2	SINIRLAYICILAR 2
+KEYWORDS3	ANAHTAR SÖZCÜKLER 3
+DELIMITERS3	SINIRLAYICILAR 3
+KEYWORDS4	ANAHTAR SÖZCÜKLER 4
+DELIMITERS4	SINIRLAYICILAR 4
+KEYWORDS5	ANAHTAR SÖZCÜKLER 5
+DELIMITERS5	SINIRLAYICILAR 5
+KEYWORDS6	ANAHTAR SÖZCÜKLER 6
+DELIMITERS6	SINIRLAYICILAR 6
+KEYWORDS7	ANAHTAR SÖZCÜKLER 7
+DELIMITERS7	SINIRLAYICILAR 7
+KEYWORDS8	ANAHTAR SÖZCÜKLER 8
+DELIMITERS8	SINIRLAYICILAR 8
+Choose a folder	Klasör seçin

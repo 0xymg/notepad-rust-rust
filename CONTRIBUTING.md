@@ -24,7 +24,7 @@ scripts/test-document-actions.sh
 
 Use the corresponding Notepad++ dialog as the layout reference for every new or changed panel. Check the [upstream dialog resources](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/master/PowerEditor/src) for the order of tabs, labels, fields, option groups and actions. Implement the layout in GPUI with the editor’s existing colors and macOS shortcuts. Keep shared controls in the same position when switching tabs. Leave unsupported actions out and document the gap.
 
-Check the panel at the default window size and at the minimum width of 440 points. Verify that long labels fit, keyboard focus reaches the first field, Escape returns to the editor and clicks inside the panel never edit the document behind it.
+Check the panel at the default window size and at the minimum width of 440 points. To start a diagnostics bundle at minimum width, create an empty file named `narrow-window` next to the generated `NotepadRRCheck.app`. Remove the file before collecting normal launch measurements. Verify that long labels fit, keyboard focus reaches the first field, Escape returns to the editor and clicks inside the panel never edit the document behind it.
 
 ## Reporting a problem
 

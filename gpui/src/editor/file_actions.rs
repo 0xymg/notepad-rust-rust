@@ -83,6 +83,54 @@ impl Tab {
     }
 }
 
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
+struct PrintRun {
+    start: u32,
+    length: u32,
+    rgb: u32,
+}
+
+#[cfg(any(feature = "syntax", test))]
+fn print_runs(
+    text: &input::Rope,
+    selection: Option<&[std::ops::Range<usize>]>,
+    mut styles: impl FnMut(std::ops::Range<usize>) -> Vec<(std::ops::Range<usize>, HighlightStyle)>,
+) -> Vec<PrintRun> {
+    use input::RopeExt;
+    let mut out = vec![];
+    let mut pos = 0;
+    let mut newline = false;
+    let all = 0..text.len();
+    for range in selection.unwrap_or(std::slice::from_ref(&all)) {
+        if range.is_empty() {
+            continue;
+        }
+        if newline {
+            pos += 1
+        }
+        let base = text.offset_to_offset_utf16(range.start);
+        for (r, style) in styles(range.clone()) {
+            let Some(color) = style.color else { continue };
+            let start = r.start.max(range.start);
+            let end = r.end.min(range.end);
+            if start >= end || !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+                continue;
+            }
+            let a = text.offset_to_offset_utf16(start);
+            let b = text.offset_to_offset_utf16(end);
+            out.push(PrintRun {
+                start: (pos + a - base) as u32,
+                length: (b - a) as u32,
+                rgb: u32::from(color.to_rgb()) >> 8,
+            });
+        }
+        pos += text.offset_to_offset_utf16(range.end) - base;
+        newline = !matches!(text.byte(range.end - 1), b'\r' | b'\n');
+    }
+    out
+}
+
 #[cfg(target_os = "macos")]
 mod native {
     use std::ffi::{CStr, CString, c_char, c_void};
@@ -97,6 +145,10 @@ mod native {
             len: usize,
             path: *const c_char,
             settings: *const u8,
+            face: u8,
+            templates: *const *const c_char,
+            runs: *const super::PrintRun,
+            run_count: usize,
             context: *mut c_void,
             reply: extern "C" fn(*mut c_void, *const u8, usize),
         );
@@ -138,9 +190,17 @@ mod native {
         text: &str,
         path: &str,
         settings: rspad::recovery::preferences::PrintSettings,
+        templates: &[String; 6],
+        runs: &[super::PrintRun],
     ) -> Result<Vec<u8>, String> {
         let path = CString::new(path).map_err(|_| "Invalid document path")?;
         let options = settings.render_options();
+        let labels = templates
+            .iter()
+            .map(|s| CString::new(s.as_str()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "Invalid print label")?;
+        let labels_ptr: Vec<_> = labels.iter().map(|s| s.as_ptr()).collect();
         extern "C" fn reply(context: *mut c_void, bytes: *const u8, count: usize) {
             if !bytes.is_null() && count > 0 {
                 // SAFETY: synchronous callback with the original vector and live NSData.
@@ -158,6 +218,10 @@ mod native {
                 text.len(),
                 path.as_ptr(),
                 options.as_ptr(),
+                settings.font,
+                labels_ptr.as_ptr(),
+                runs.as_ptr(),
+                runs.len(),
                 std::ptr::from_mut(&mut data).cast(),
                 reply,
             )
@@ -343,6 +407,16 @@ impl Pad {
             .map(|file| file.path().display().to_string())
             .unwrap_or_else(|| title.clone());
         let printing = self.settings.prefs.printing;
+        let templates = self.settings.extra.print_templates.clone();
+        #[allow(unused_mut)]
+        let mut runs = Vec::new();
+        #[cfg(feature = "syntax")]
+        if printing.syntax_colors {
+            let theme = gpui_kit::component::highlighter::HighlightTheme::default_light();
+            runs = print_runs(&snapshot, selections.as_deref(), |r| {
+                state.nrr_runs(r, theme.as_ref())
+            });
+        }
         let dialog = matches!(output, Output::Pdf | Output::PdfSelection).then(|| {
             let name = Path::new(&title).with_extension("pdf");
             cx.prompt_for_new_path(&tab.output_folder(), name.to_str())
@@ -371,7 +445,8 @@ impl Pad {
                 Ok(path) => {
                     cx.background_spawn(async move {
                         let text = output_text(&snapshot, selections);
-                        let bytes = native::pdf(&text, &document_path, printing).map_err(Some)?;
+                        let bytes = native::pdf(&text, &document_path, printing, &templates, &runs)
+                            .map_err(Some)?;
                         if let Some(path) = path {
                             rspad::document::write_new_export(&path, &bytes).map_err(Some)?;
                             Ok(None)
@@ -688,6 +763,26 @@ fn move_to_trash(file: &Source) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn print_selection_offsets_follow_utf16_and_joined_lines() {
+        let text = crate::editor::input::Rope::from("a🦀bcd\nİz");
+        let sel = [1..5, 6..9, 9..11];
+        let runs = super::print_runs(&text, Some(&sel), |r| {
+            vec![(
+                r,
+                crate::editor::HighlightStyle {
+                    color: Some(gpui_kit::rgb(0xff0000).into()),
+                    ..Default::default()
+                },
+            )]
+        });
+        assert_eq!(
+            runs.iter()
+                .map(|r| (r.start, r.length, r.rgb))
+                .collect::<Vec<_>>(),
+            [(0, 2, 0xff0000), (3, 3, 0xff0000), (6, 1, 0xff0000)]
+        );
+    }
     use super::SaveMode;
     #[cfg(target_os = "macos")]
     use super::native;
@@ -753,7 +848,14 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn creates_pdf_from_unsaved_text() {
-        let data = native::pdf("İstanbul 🦀\nnew text", "test.txt", Default::default()).unwrap();
+        let data = native::pdf(
+            "İstanbul 🦀\nnew text",
+            "test.txt",
+            Default::default(),
+            &Default::default(),
+            &[],
+        )
+        .unwrap();
         assert!(data.starts_with(b"%PDF-"));
     }
 }

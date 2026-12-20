@@ -372,3 +372,69 @@ impl InputHighlighter for Lexer {
 
 #[cfg(test)]
 mod tests;
+
+// Keep byte indices stable so a navigation result still points into the
+// unmodified rope. This runs on the transform worker, never on a keystroke.
+pub(super) fn brace_input(text: &Rope, id: &str) -> Rope {
+    use gpui_kit::component::highlighter::{LanguageRegistry, syntect_code};
+    use languages::Engine;
+    let Some(mode) = languages::mode(id) else {
+        return text.clone();
+    };
+    if mode.engine == Engine::Plain {
+        return text.clone();
+    }
+    let source = text.to_string();
+    if mode.engine == Engine::Syntect {
+        return syntect_code(id, &source).map_or_else(|| text.clone(), |s| Rope::from(s.as_str()));
+    }
+    let mut bytes = source.as_bytes().to_vec();
+    let mut mask = |span: Range<usize>| {
+        for b in &mut bytes[span] {
+            if matches!(*b, b'{' | b'}' | b'(' | b')' | b'[' | b']') {
+                *b = b' '
+            }
+        }
+    };
+    if mode.engine == Engine::Lexical {
+        if let Some(rules) = rules::get(mode.id) {
+            let mut lexer = Lexer::new(mode.id, rules);
+            lexer.reset(text, 0);
+            lexer.visit(&(0..text.len()), |r, class| {
+                if matches!(class, "comment" | "string" | "character") {
+                    mask(r)
+                }
+            });
+        }
+    } else if let Some(lang) = LanguageRegistry::singleton()
+        .language(id)
+        .and_then(|l| l.language)
+    {
+        let mut parser = tree_sitter::Parser::new();
+        if parser.set_language(&lang).is_err() {
+            return text.clone();
+        }
+        let Some(tree) = parser.parse(&source, None) else {
+            return text.clone();
+        };
+        let mut cursor = tree.walk();
+        loop {
+            let node = cursor.node();
+            let kind = node.kind();
+            if kind.contains("comment")
+                || kind.contains("string")
+                || matches!(kind, "char_literal" | "character_literal" | "regex")
+            {
+                mask(node.byte_range());
+            } else if cursor.goto_first_child() {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return Rope::from(std::str::from_utf8(&bytes).unwrap());
+                }
+            }
+        }
+    }
+    Rope::from(std::str::from_utf8(&bytes).unwrap())
+}

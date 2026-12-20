@@ -2,7 +2,7 @@
 
 Track open work, acceptance cases and completion evidence in the [release plan](../ROADMAP.md). This document preserves the comparison and regression scenarios for each build.
 
-Reference snapshot for NotepadRR 0.9.41, build 61, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.42, build 62, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -12,9 +12,17 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 
 | Area | How to check | Current difference |
 | --- | --- | --- |
-| Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. |
+| Clipboard | Paste binary data containing NUL bytes. | The text buffer displays a reversible Base64 data URL. Hex remains a separate command. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Workflows and dialog checks in 0.9.42
+
+- Relink XML with identical filenames on two drives and a UNC share. Skip one root and check which tabs load. Verify bookmarks, folds, selections, active pane and clone viewports in Notepad++ after export.
+- Exchange bytes 00 through FF with another app. Test binary paste, copy, cut and undo, then repeat with explicit hex conversion. Check braces in strings and comments.
+- Compare print preview against the exported PDF for Unicode selections, colors, fields, page count and margins. Test the four font choices.
+- Search twice, refine, return to the first result and go forward. Collapse a file, right-click another group, copy or remove it, reopen the panel and check keyboard focus and the editor selection.
+- Compare Find, Replace, Find in Files, Find in Projects, Mark and Preferences at 440 and 1000 points in light and dark. At 440, the dialog gets 424 points. The previous 455 and 500 point form minimums forced horizontal scrolling. Drag Preferences to each edge, switch categories and resize the window. Verify the title and close button remain accessible. Check the smaller insets, button wrapping, tab order, Escape and focus with English, Turkish and the [German sample](examples/de.tsv).
 
 ### Languages and styles in 0.9.41
 
@@ -113,7 +121,7 @@ On a graphical Mac, test a clone at two scroll positions. Edit, save, type while
 - Compare Print and Export as PDF on A4 portrait and Letter landscape. Change margins, text size, line numbers and all six header and footer positions. Check the last page number and total. For multiple selections, verify that intervening text stays out of the PDF.
 - Save two files with the same name in different directories. In Simple mode check the previous bytes, then try an unencodable edit. Verify that the previous backup survives. Switch to Verbose, save twice and inspect both copies.
 - Reveal a saved tab in Finder, open its parent as a workspace and inspect the file-specific backup folder. Check a file with no backups and an untitled tab.
-- The print renderer uses monochrome Menlo and preset fields. Custom header text, arbitrary fonts, syntax colors and custom backup directories remain outside this build.
+- Build 62 adds four print fonts, custom fields and syntax colors. Verify the shared preview and export layout on macOS.
 
 ### Compatibility checks for 0.9.34
 
@@ -228,9 +236,9 @@ The [upstream menus](https://github.com/notepad-plus-plus/notepad-plus-plus/blob
 | [User languages](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/UserDefineDialog.cpp) | Advanced controls edit keyword groups, operator lists, colors, nesting, delimiter pairs and folds. Double-quoted keyword phrases can cross up to 15 line breaks. XML export checks the supported fields by reparsing. Custom fonts and unknown XML attributes are excluded. |
 | [Completion](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/AutoCompletion.cpp) | API XML import adds keywords and overloads to local declarations and built-ins. Argument hints support parenthesized calls with comma separators. Complex declarations and cross-file resolution remain limited. |
 | [Encodings](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/NppCommands.cpp#L3103-L3145) | Added 27 choices with strict single-byte round trips. ISO-8859-9 and DOS-857 are distinct from Windows-1254. Additional character sets can be tested independently. |
-| [Sessions](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Parameters.cpp#L3514-L3655) | Import and export session XML with bookmarks, folds, selections, pane state and colors. Relink Session maps one Windows drive tree at a time. UNC paths are skipped. Verify interoperability with a live Notepad++ installation, especially wrapped and folded documents. |
+| [Sessions](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Parameters.cpp#L3514-L3655) | Import and export session XML with bookmarks, folds, selections, pane state and colors. Relink Session maps drive roots and UNC shares independently. Verify interoperability with a live Notepad++ installation, especially wrapped and folded documents. |
 | [Views and panels](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/NppCommands.cpp) | Added clipboard history, character panel, tab colors, linked scroll and zoom, folding levels and distraction-free mode. Check minimum widths, both themes, focus and live scrolling on macOS. |
-| [Localization](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/installer/nativeLang) | English and Turkish are selectable in General preferences. Check truncation and keyboard navigation on a Mac. Translate remaining secondary dialogs, prompts and status messages. |
+| [Localization](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/installer/nativeLang) | General preferences offer English, Turkish and one imported TSV language with English fallback. Check truncation and keyboard navigation on a Mac. Translate remaining secondary dialogs, prompts and status messages. |
 
 ## High-priority workflows in 0.9.20
 

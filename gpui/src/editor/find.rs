@@ -43,7 +43,7 @@ enum Scope {
     Folder,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum Target {
     Buffer(EntityId, u64, Option<(u64, u64)>),
     Paged(EntityId),
@@ -94,6 +94,17 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub(super) fn translate_inputs(&self, turkish: bool, w: &mut Window, cx: &mut Context<Pad>) {
+        let tr = i18n::labels(turkish);
+        for (field, key) in [
+            (&self.needle, "Find"),
+            (&self.replacement, "Replace with"),
+            (&self.folder, "Choose a folder"),
+        ] {
+            field.update(cx, |field, cx| field.set_placeholder(tr(key), w, cx));
+        }
+    }
+
     pub(super) fn smart_options(&self) -> (bool, bool) {
         (self.case, self.word)
     }
@@ -282,19 +293,20 @@ impl Pad {
             } else {
                 self.selected_find.take().unwrap_or(seed)
             };
+            let tr = i18n::labels(prefs.turkish);
             let needle = cx.new(|cx| {
-                InputState::new(w, cx).placeholder("Find").default_value(
-                    if tab == TabKind::CharacterRange {
+                InputState::new(w, cx)
+                    .placeholder(tr("Find"))
+                    .default_value(if tab == TabKind::CharacterRange {
                         "0".into()
                     } else if tab == TabKind::Results {
                         String::new()
                     } else {
                         seed
-                    },
-                )
+                    })
             });
             let replacement = cx.new(|cx| {
-                let state = InputState::new(w, cx).placeholder("Replace with");
+                let state = InputState::new(w, cx).placeholder(tr("Replace with"));
                 if tab == TabKind::CharacterRange {
                     state.default_value("127")
                 } else {
@@ -302,7 +314,7 @@ impl Pad {
                 }
             });
             let filters = cx.new(|cx| InputState::new(w, cx).placeholder("*.*"));
-            let folder = cx.new(|cx| InputState::new(w, cx).placeholder("Choose a folder"));
+            let folder = cx.new(|cx| InputState::new(w, cx).placeholder(tr("Choose a folder")));
             let mut subscriptions: Vec<_> = [&needle, &filters, &replacement, &folder]
                 .into_iter()
                 .map(|field| {
@@ -931,13 +943,13 @@ impl Pad {
                     }
                     Ok(Output::Results(rows, limited, scan_summary)) => {
                         let count = rows.len();
-                        pad.results = Results::new(
+                        pad.results.push_search(Results::new(
                             rows,
                             panel.needle.read(cx).value().to_string(),
                             limited || count == result_limit,
                             &scan_summary,
                             pad.settings.prefs.one_result_per_line,
-                        );
+                        ));
                         panel.collapsed = count > 0 && !pad.settings.prefs.find_stay_open;
                         if panel.collapsed {
                             pad.tabs[pad.active].editor.focus_handle(cx).focus(w, cx);
