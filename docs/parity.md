@@ -2,7 +2,7 @@
 
 Track open work, acceptance cases and completion evidence in the [release plan](../ROADMAP.md). This document preserves the comparison and regression scenarios for each build.
 
-Reference snapshot for NotepadRR 0.9.44, build 65, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.45, build 66, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -16,11 +16,16 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
 
+### Virtual space and print checks in 0.9.45
+
+- In Editing 1, enable virtual space. Click three spaces past a short line, then use Backspace. Typing should add two spaces and the text. Undo should restore the original line in one step. Repeat with a paste, CRLF, an empty line, a wrapped line and a cloned view. Check the caret and status column while moving vertically. Disable the option and confirm that Right crosses to the next line.
+- In Print, compare the four color modes at normal width and 440 points in both themes and languages. Export a selection with leading, repeated and final form feeds. Confirm the page counts in the macOS print preview. Automated checks cover legacy preferences, text padding, PDF pixels, natural wrapping, CRLF and manual breaks. Live keyboard, mouse and print panel checks remain open.
+
 ### Large documents, search and preferences in 0.9.44
 
 - A05 tests edit across a page seam and in distant ranges in a 129 MiB UTF-16 file and a 1 GiB UTF-8 file. They compare saved bytes, revisit drafts and exercise undo by restoring the original text. Separate tests cover recovery, stale revisions and a simulated out-of-space write. Editing beyond 128 MiB still uses ranges. Desktop selection and undo need an interactive pass.
 - A06 compares streamed offsets and capture substitutions against whole-buffer search on long UTF-8 and UTF-16 lines. Tests cover a wide multiline match across a page, cancellation and the scan budget. Unbounded multiline regex and backreferences still require whole-file search.
-- A07 adds individual large-file switches, a recovery interval and optional first-line titles. Virtual space, additional print colors and form feed handling remain open.
+- A07 adds individual large-file switches, a recovery interval and optional first-line titles. Build 66 adds virtual space, print colors and form feed handling.
 
 ### Search and macro checks in 0.9.43
 
@@ -54,7 +59,7 @@ The first 24 categories follow the [Notepad++ 8.9.9.1 preference list](https://g
 | General | Interface language, status bar and document list. Dialog fonts follow the app. |
 | Toolbar | Show or hide the toolbar and select icon size. Icons use the app theme. |
 | Tab Bar | Layout, size, close behavior and tab preview. The switcher and preview settings also appear in MISC. |
-| Editing 1 | Caret, indicator, wrapping and scrolling. GPUI handles rendering. |
+| Editing 1 | Caret, single-caret virtual space, indicator, wrapping and scrolling. GPUI handles rendering. |
 | Editing 2 | Whitespace and non-printing characters use the editor symbol layer. |
 | Dark Mode | System, Light or Dark appearance. Native sheets follow macOS. |
 | Margins/Border/Edge | Indentation guides, line numbers and edge column. Window borders follow macOS. |
@@ -65,7 +70,7 @@ The first 24 categories follow the [Notepad++ 8.9.9.1 preference list](https://g
 | Language | Current document language from the editor registry. Language visibility lists differ. |
 | Indentation | Global and per-language widths, tabs and smart indentation. |
 | Highlighting | Smart selection, cross-view matching, tags and attributes. |
-| Print | Paper, margins, line numbers, header and footer through the PDF path. |
+| Print | Paper, margins, four color modes, form feed page breaks, line numbers, header and footer through the PDF path. |
 | Searching | Seed preferences, result limits, grouping and dialog behavior. |
 | Backup | Local draft recovery with a configurable interval and separate simple or verbose backups. A custom root retains private per-source directories. |
 | Auto-Completion | Local providers, pairs and markup closing. |

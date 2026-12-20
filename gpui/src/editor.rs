@@ -23,6 +23,8 @@ mod tags;
 mod toolbar;
 mod tools;
 mod updates;
+#[cfg(test)]
+mod virtual_space;
 mod welcome;
 mod windows;
 pub(super) use toolbar::EditorAssets;
@@ -1013,6 +1015,7 @@ impl Pad {
             state.nrr_set_display(
                 self.settings.prefs.caret_width,
                 self.settings.prefs.edge_column,
+                self.settings.prefs.virtual_space,
                 cx,
             );
             state.nrr_set_symbols(self.settings.prefs.symbols, classic_mac, cx);

@@ -128,6 +128,7 @@ pub(super) enum Change {
     Override(Language, Option<Indentation>),
     NewLanguage(Language),
     NewEnding(NewEnding),
+    VirtualSpace(bool),
     CaretWidth(u8),
     Blink(u16),
     Edge(u16),
@@ -217,6 +218,7 @@ impl Change {
             Self::Override(id, v) => prefs.language_indents.set(id, v),
             Self::NewLanguage(id) => prefs.new_language = id,
             Self::NewEnding(e) => prefs.new_ending = e,
+            Self::VirtualSpace(v) => prefs.virtual_space = v,
             Self::CaretWidth(v) => prefs.caret_width = v,
             Self::Blink(v) => prefs.blink_ms = v,
             Self::Edge(v) => prefs.edge_column = v,
@@ -451,8 +453,9 @@ impl Pad {
         let indent_changed = old.indent != prefs.indent
             || old.hard_tabs != prefs.hard_tabs
             || old.language_indents != prefs.language_indents;
-        let display_changed =
-            old.caret_width != prefs.caret_width || old.edge_column != prefs.edge_column;
+        let display_changed = old.caret_width != prefs.caret_width
+            || old.edge_column != prefs.edge_column
+            || old.virtual_space != prefs.virtual_space;
         if old.scroll_beyond != prefs.scroll_beyond {
             for tab in self.tabs.iter().filter(|t| t.monitor.is_none()) {
                 for editor in std::iter::once(&tab.editor)
@@ -494,7 +497,12 @@ impl Pad {
                         state.set_tab_size(tab_size(&prefs, &state.language_name()), cx);
                     }
                     if display_changed {
-                        state.nrr_set_display(prefs.caret_width, prefs.edge_column, cx);
+                        state.nrr_set_display(
+                            prefs.caret_width,
+                            prefs.edge_column,
+                            prefs.virtual_space,
+                            cx,
+                        );
                     }
                     if old.align_wrap != prefs.align_wrap {
                         state.set_wrapping_indent(self.settings.wrap_indent(), w, cx);
@@ -1025,6 +1033,7 @@ impl Pad {
                 .child(group("Caret Settings")
                     .child(row().child(tr("Width")).children([("1 px",1),("2 px",2),("3 px",3),("4 px",4)].map(|(label,n)|option(label,prefs.caret_width==n,Change::CaretWidth(n)))))
                     .child(row().child(tr("Blink interval")).children([("Steady",0),("250 ms",250),("500 ms",500),("750 ms",750),("1 s",1000)].map(|(label,n)|option(label,prefs.blink_ms==n,Change::Blink(n))))))
+                .child(check("Enable virtual space",prefs.virtual_space,Change::VirtualSpace(!prefs.virtual_space)))
                 .child(check("Align wrapped lines with indentation",prefs.align_wrap,Change::AlignWrap(!prefs.align_wrap)))
                 .child(check("Enable scrolling beyond last line",prefs.scroll_beyond,Change::ScrollBeyond(!prefs.scroll_beyond)))
                 .child(fonts()).child(size()),
@@ -1184,16 +1193,23 @@ impl Pad {
                     next.margins[i]=next.margins[i].saturating_add_signed(step).clamp(10,50);
                     update(next)
                 };
-                panel.child(group("Page layout")
+                use rspad::recovery::preferences::PrintColor;
+                panel.child(group("Color Options").children([
+                    ("WYSIWYG", PrintColor::Wysiwyg),
+                    ("Invert", PrintColor::Invert),
+                    ("Black on white", PrintColor::BlackOnWhite),
+                    ("No background color", PrintColor::NoBackground),
+                ].map(|(name,color)|radio(name,print.color==color,update(PrintPrefs{color,..print})))))
+                .child(group("Page layout")
                     .child(row().child(option("A4",!print.letter,update(PrintPrefs{letter:false,..print})))
                         .child(option("Letter",print.letter,update(PrintPrefs{letter:true,..print})))
                         .child(option("Portrait",!print.landscape,update(PrintPrefs{landscape:false,..print})))
                         .child(option("Landscape",print.landscape,update(PrintPrefs{landscape:true,..print}))))
                     .child(row().children(["Menlo","Monaco","Courier","Helvetica"].into_iter().enumerate().map(|(i,name)|option(name,print.font==i as u8,update(PrintPrefs{font:i as u8,..print})))))
-                    .child(check("Print syntax colors",print.syntax_colors,update(PrintPrefs{syntax_colors:!print.syntax_colors,..print})))
                     .child(row().child(tr("Font size")).child(option("−",false,font(-1)))
                         .child(div().w(px(42.)).text_center().child(format!("{} pt",print.font_size)))
                         .child(option("+",false,font(1))))
+                    .child(check("Print formfeed as page break",print.form_feed,update(PrintPrefs{form_feed:!print.form_feed,..print})))
                     .child(check("Print line numbers",print.line_numbers,update(PrintPrefs{line_numbers:!print.line_numbers,..print}))))
                     .child(group("Margins (mm)").children([[0,1],[2,3]].map(|pair|
                         row().children(pair.map(|i|row().id(("print-margin",i)).flex_1().min_w(px(180.))

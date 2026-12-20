@@ -190,11 +190,12 @@ mod native {
         text: &str,
         path: &str,
         settings: rspad::recovery::preferences::PrintSettings,
+        palette: (u32, u32),
         templates: &[String; 6],
         runs: &[super::PrintRun],
     ) -> Result<Vec<u8>, String> {
         let path = CString::new(path).map_err(|_| "Invalid document path")?;
-        let options = settings.render_options();
+        let options = settings.render_options(palette.0, palette.1);
         let labels = templates
             .iter()
             .map(|s| CString::new(s.as_str()))
@@ -407,15 +408,28 @@ impl Pad {
             .map(|file| file.path().display().to_string())
             .unwrap_or_else(|| title.clone());
         let printing = self.settings.prefs.printing;
+        let theme = gpui_kit::component::Theme::global(cx);
+        let palette = (
+            u32::from(theme.foreground.to_rgb()) >> 8,
+            u32::from(theme.background.to_rgb()) >> 8,
+        );
         let templates = self.settings.extra.print_templates.clone();
         #[allow(unused_mut)]
         let mut runs = Vec::new();
         #[cfg(feature = "syntax")]
-        if printing.syntax_colors {
-            let theme = gpui_kit::component::highlighter::HighlightTheme::default_light();
+        if printing.color != rspad::recovery::preferences::PrintColor::BlackOnWhite {
+            use rspad::recovery::preferences::PrintColor;
+            let theme = if printing.color == PrintColor::NoBackground {
+                gpui_kit::component::highlighter::HighlightTheme::default_light()
+            } else {
+                theme.highlight_theme.clone()
+            };
             runs = print_runs(&snapshot, selections.as_deref(), |r| {
                 state.nrr_runs(r, theme.as_ref())
             });
+            for run in &mut runs {
+                run.rgb = printing.color.foreground(run.rgb);
+            }
         }
         let dialog = matches!(output, Output::Pdf | Output::PdfSelection).then(|| {
             let name = Path::new(&title).with_extension("pdf");
@@ -445,8 +459,15 @@ impl Pad {
                 Ok(path) => {
                     cx.background_spawn(async move {
                         let text = output_text(&snapshot, selections);
-                        let bytes = native::pdf(&text, &document_path, printing, &templates, &runs)
-                            .map_err(Some)?;
+                        let bytes = native::pdf(
+                            &text,
+                            &document_path,
+                            printing,
+                            palette,
+                            &templates,
+                            &runs,
+                        )
+                        .map_err(Some)?;
                         if let Some(path) = path {
                             rspad::document::write_new_export(&path, &bytes).map_err(Some)?;
                             Ok(None)
@@ -852,6 +873,7 @@ mod tests {
             "İstanbul 🦀\nnew text",
             "test.txt",
             Default::default(),
+            (0, 0xffffff),
             &Default::default(),
             &[],
         )

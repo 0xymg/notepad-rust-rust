@@ -100,7 +100,11 @@ Rename checks for external edits and refuses linked or protected files and exist
 
 Printing and PDF export capture the current text, including unsaved edits. The selection commands require at least one nonempty selection. They join separate ranges in document order with a line break when needed. Line numbers start at 1 in the output and skip wrapped continuations. Paged files cannot be printed or exported until opened in editable mode.
 
-**Preferences → Print** defaults to A4 portrait, 10-point Menlo, wrapped lines, 15 mm side margins, 17 mm top and bottom margins and a centered page number in the footer. Choose A4 or US Letter, portrait or landscape, 6–24 pt text and 10–50 mm for each margin. The left, center and right fields in each header and footer can show the filename, full path, date, time, page number, page count or current page and total. Leave a field blank to omit it. Choose Menlo, Monaco, Courier or Helvetica and turn on **Print syntax colors** for highlighted documents. For a custom field, select **Custom text**, enter a template such as `{file} — {page}/{pages}` and choose **Apply custom text**. The other placeholders are `{path}`, `{date}` and `{time}`. Long labels are shortened to fit. The full path is opt-in and may reveal private folder names. The system print panel can scale the layout to fit a printer. **Reset print settings** leaves all other editor preferences alone.
+**Preferences → Print** defaults to A4 portrait, 10-point Menlo, wrapped lines, 15 mm side margins, 17 mm top and bottom margins and a centered page number in the footer. Choose A4 or US Letter, portrait or landscape, 6–24 pt text and 10–50 mm for each margin. The left, center and right fields in each header and footer can show the filename, full path, date, time, page number, page count or current page and total. Leave a field blank to omit it. Choose Menlo, Monaco, Courier or Helvetica. For a custom field, select **Custom text**, enter a template such as `{file} — {page}/{pages}` and choose **Apply custom text**. The other placeholders are `{path}`, `{date}` and `{time}`. Long labels are shortened to fit. The full path is opt-in and may reveal private folder names. The system print panel can scale the layout to fit a printer. **Reset print settings** leaves all other editor preferences alone.
+
+Under **Color Options**, **Black on white** is the default. **No background color** uses syntax colors from the light theme on white paper. Existing profiles with syntax printing enabled use this mode. **WYSIWYG** uses the editor theme’s text, syntax and background colors in the document body. **Invert** reverses those RGB colors. Margins, line numbers, headers and footers stay on white paper. Print, Print Now, selection output and exported PDFs share these settings.
+
+Enable **Print formfeed as page break** to treat U+000C as a page boundary. An immediately following CR, LF or CRLF belongs to that boundary. Consecutive form feeds leave a blank page between sections. A final form feed ends the current page without adding an empty last page. Page totals include manual breaks and automatic wrapping. These options leave the file unchanged.
 
 ## Updates
 
@@ -313,7 +317,7 @@ In HTML and XML, move the caret into a tag to see the matching tag. Enable **Hig
 | Editor font | Menlo, Monaco, Courier | Menlo |
 | Font size | 10–32 px | 13 px |
 | Indentation | Spaces or tabs, width 1–16, language overrides, smart indentation | 4 spaces with smart indentation |
-| Editing | Caret width 1–4 px, steady or 250–1000 ms blink, wrap alignment, scroll beyond last line | 1 px, 500 ms, both options on |
+| Editing 1 | Caret width 1–4 px, steady or 250–1000 ms blink, wrap alignment, scroll beyond last line, virtual space | 1 px, 500 ms, alignment and scrolling on, virtual space off |
 | Margins/Border/Edge | Indent guides, line numbers and a vertical guide at columns 1–512 | Indent guides and line numbers on, vertical guide off |
 | Whitespace marks | Show or hide | Hide |
 
@@ -398,6 +402,8 @@ Fully loaded documents with only CR line breaks use LF in the editor for line nu
 Choose **Help → About NotepadRR** for the app version and license. **Help → Debug Info…** shows build and system details, available editor features and bundled extensions. It omits document text and paths. Review the report before clicking Copy. The dialog does not submit a report.
 
 ### Selection and window controls in 0.9.26
+
+**Preferences → Editing 1 → Enable virtual space** lets you click beyond a line or press Right at its end. With one caret in an editable document, you can move up to 4,096 spaces past the last character. The status bar includes that distance in the column number. Left and Backspace move back without deleting text. Typing or pasting inserts the padding and text together. Undo removes both. Moving away or pressing Enter leaves no trailing spaces. Rectangular selections and multiple cursors keep their own behavior.
 
 **Edit → Begin/End Select** stores the cursor position in the current tab. Navigate to the other end and repeat the same command. The checkmark indicates which mode is waiting for its second endpoint. Editing or reloading the document clears the start position.
 

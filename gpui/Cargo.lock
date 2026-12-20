@@ -5745,7 +5745,7 @@ dependencies = [
 
 [[package]]
 name = "rspad-gpui"
-version = "0.9.44"
+version = "0.9.45"
 dependencies = [
  "anyhow",
  "async-channel",

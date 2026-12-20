@@ -34,6 +34,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.45
+
+- Enable **Preferences → Editing 1 → Enable virtual space** to place a caret past the end of a line. Click or press Right, then type or paste. The editor adds the spaces and your text in one edit.
+- Choose **WYSIWYG**, **Invert**, **Black on white** or **No background color** in **Preferences → Print**. Print and PDF export share the same colors and page breaks.
+- Turn on **Print formfeed as page break** to start a new page at each form feed in a report.
+
 ## What's new in 0.9.44
 
 - Edit several parts of a large UTF-8 or UTF-16 file before saving. Use **Edit range**, jump to another page and press **⌘S** once to write all pending changes. [See the limits and recovery steps](docs/guide.md#monitoring-and-large-files).

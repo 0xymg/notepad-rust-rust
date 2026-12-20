@@ -889,7 +889,13 @@ Delete from results	Sonuçlardan sil
 Collapse all	Tümünü daralt
 Expand all	Tümünü genişlet
 Paste Binary as Hex	İkili Veriyi Onaltılık Olarak Yapıştır
-Print syntax colors	Sözdizimi renklerini yazdır
+Color Options	Renk Seçenekleri
+WYSIWYG	Ekranda göründüğü gibi
+Invert	Renkleri ters çevir
+Black on white	Beyaz üzerine siyah
+No background color	Arka plan rengi yok
+Print formfeed as page break	Form besleme karakterinde yeni sayfaya geç
+Enable virtual space	Sanal boşluğu etkinleştir
 Apply custom text	Özel metni uygula
 Custom text	Özel metin
 Custom	Özel

@@ -31,9 +31,9 @@ void nrr_rename_dialog(const char *title, void *context, void (*reply)(void *, c
     field.currentEditor.selectedRange = NSMakeRange(0, field.stringValue.stringByDeletingPathExtension.length);
 }
 
-// PrintSettings::render_options supplies fourteen bytes. Keep the text
+// PrintSettings::render_options supplies 21 bytes. Keep the text
 // layout independent of AppKit windows and printer availability.
-enum { Letter, Landscape, LineNumbers, PointSize, LeftMM, RightMM, TopMM, BottomMM, Header, Footer=11 };
+enum { Letter, Landscape, LineNumbers, PointSize, LeftMM, RightMM, TopMM, BottomMM, Header, Footer=11, FormFeed=14, Ink=15, PaperColor=18 };
 enum { NoField, FileNameField, PathField, DateField, TimeField, PageField, PageOfField, TotalField, CustomField };
 
 static void drawLabel(CGContextRef pdf, NSString *value, NSDictionary *attributes,
@@ -68,17 +68,50 @@ static void drawFields(CGContextRef pdf, const uint8_t *fields, NSArray<NSString
     }
 }
 
-static NSUInteger countPages(CTFramesetterRef setter, CGPathRef bounds, CFIndex length) {
-    CFIndex offset = 0;
+// The count and drawing passes must walk identical UTF-16 ranges. Keep
+// the next break across natural page wraps to avoid rescanning long sections.
+typedef struct { NSUInteger offset, end; BOOL located; } PageCursor;
+static BOOL advancePage(CTFramesetterRef setter, CGPathRef bounds, NSString *text,
+                        BOOL breaks, PageCursor *cursor, CTFrameRef *outFrame) {
+    *outFrame = NULL;
+    if (!cursor->located) {
+        NSUInteger end = text.length;
+        if (breaks) {
+            NSRange ff = [text rangeOfString:@"\f" options:NSLiteralSearch
+                                       range:NSMakeRange(cursor->offset, end-cursor->offset)];
+            if (ff.location != NSNotFound) end = ff.location;
+        }
+        cursor->end = end;
+        cursor->located = YES;
+    }
+    // A zero length Core Text range would include the entire remaining text.
+    if (cursor->offset < cursor->end) {
+        CTFrameRef frame = CTFramesetterCreateFrame(setter,
+            CFRangeMake(cursor->offset, cursor->end-cursor->offset), bounds, NULL);
+        if (!frame) return NO;
+        CFRange visible = CTFrameGetVisibleStringRange(frame);
+        if (visible.length <= 0) { CFRelease(frame); return NO; }
+        cursor->offset += MIN((NSUInteger)visible.length, cursor->end-cursor->offset);
+        *outFrame = frame;
+    }
+    if (cursor->offset == cursor->end && cursor->end < text.length) {
+        cursor->offset++;
+        if (cursor->offset < text.length && [text characterAtIndex:cursor->offset]=='\r') cursor->offset++;
+        if (cursor->offset < text.length && [text characterAtIndex:cursor->offset]=='\n') cursor->offset++;
+        cursor->located = NO;
+    }
+    return YES;
+}
+
+static NSUInteger countPages(CTFramesetterRef setter, CGPathRef bounds, NSString *text, BOOL breaks) {
+    PageCursor cursor = {0};
     NSUInteger pages = 0;
     do {
-        CTFrameRef frame = CTFramesetterCreateFrame(setter, CFRangeMake(offset, 0), bounds, NULL);
-        CFRange range = CTFrameGetVisibleStringRange(frame);
-        CFRelease(frame);
-        if (!range.length && length) return 0;
-        offset += range.length;
+        CTFrameRef frame;
+        if (!advancePage(setter, bounds, text, breaks, &cursor, &frame)) return 0;
+        if (frame) CFRelease(frame);
         pages++;
-    } while (offset < length);
+    } while (cursor.offset < text.length);
     return pages;
 }
 
@@ -92,7 +125,7 @@ static void drawLineNumbers(CGContextRef pdf, CTFrameRef frame, NSString *text, 
         if (start < 0 || start > (CFIndex)text.length) continue;
         if (start > 0) {
             unichar prev = [text characterAtIndex:start-1];
-            if (prev != '\n' && prev != '\r') continue; // continuation of a wrapped line
+            if (prev != '\n' && prev != '\r' && prev != '\f') continue; // continuation of a wrapped line
             if (prev == '\r' && start < (CFIndex)text.length && [text characterAtIndex:start]=='\n') continue;
         }
         CGPoint origin;
@@ -141,7 +174,10 @@ static NSData *renderStyledPDF(NSString *text, NSString *path, const uint8_t *op
     CGFloat gutter = opts[LineNumbers] ? 54 : 0;
     CGRect body = CGRectMake(area.origin.x+gutter, area.origin.y, area.size.width-gutter, area.size.height);
     CTFontRef font = CTFontCreateWithName((__bridge CFStringRef)fonts[face], opts[PointSize], NULL);
-    NSDictionary *attributes = @{(__bridge NSString *)kCTFontAttributeName: (__bridge id)font};
+    CGColorRef ink = CGColorCreateGenericRGB(opts[Ink]/255.,opts[Ink+1]/255.,opts[Ink+2]/255.,1);
+    NSDictionary *attributes = @{(__bridge NSString *)kCTFontAttributeName: (__bridge id)font,
+        (__bridge NSString *)kCTForegroundColorAttributeName: (__bridge id)ink};
+    CGColorRelease(ink);
     CFRelease(font);
     CTFontRef small = CTFontCreateWithName(CFSTR("Menlo-Regular"), 8, NULL);
     NSDictionary *labels = @{(__bridge NSString *)kCTFontAttributeName: (__bridge id)small};
@@ -160,20 +196,18 @@ static NSData *renderStyledPDF(NSString *text, NSString *path, const uint8_t *op
     CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)input);
     CGPathRef bounds = CGPathCreateWithRect(body, NULL);
     BOOL needCount = memchr(opts+Header,PageOfField,6) || memchr(opts+Header,TotalField,6) || memchr(opts+Header,CustomField,6);
-    NSUInteger total = needCount ? countPages(setter,bounds,input.length) : 0;
+    NSUInteger total = needCount ? countPages(setter,bounds,text,opts[FormFeed]) : 0;
     NSMutableData *data = [NSMutableData data];
     CGDataConsumerRef sink = CGDataConsumerCreateWithCFData((__bridge CFMutableDataRef)data);
     CGContextRef pdf = CGPDFContextCreate(sink, &paper, NULL);
     CGDataConsumerRelease(sink);
     BOOL ok = pdf != NULL && (!needCount || total);
-    CFIndex offset = 0;
+    PageCursor cursor = {0};
     NSUInteger page = 0, number = 1;
-    while (ok && (page == 0 || offset < (CFIndex)input.length)) {
+    while (ok && (page == 0 || cursor.offset < input.length)) {
         @autoreleasepool {
-            CTFrameRef frame = CTFramesetterCreateFrame(setter, CFRangeMake(offset, 0), bounds, NULL);
-            CFRange range = CTFrameGetVisibleStringRange(frame);
-            if (!range.length && input.length) {
-                CFRelease(frame);
+            CTFrameRef frame;
+            if (!advancePage(setter,bounds,text,opts[FormFeed],&cursor,&frame)) {
                 ok = NO;
                 break;
             }
@@ -191,12 +225,19 @@ static NSData *renderStyledPDF(NSString *text, NSString *path, const uint8_t *op
                 [expanded addObject:expandField(pattern,values)];
             }
             drawFields(pdf, fields, expanded, labels, area, CGRectGetMaxY(area)+opts[TopMM]*mm/2-3);
-            CTFrameDraw(frame, pdf);
-            if (gutter) drawLineNumbers(pdf,frame,text,labels,body,gutter,&number);
-            CFRelease(frame);
+            if (frame) {
+                if (opts[PaperColor] != 255 || opts[PaperColor+1] != 255 || opts[PaperColor+2] != 255) {
+                    CGContextSaveGState(pdf);
+                    CGContextSetRGBFillColor(pdf,opts[PaperColor]/255.,opts[PaperColor+1]/255.,opts[PaperColor+2]/255.,1);
+                    CGContextFillRect(pdf,body);
+                    CGContextRestoreGState(pdf);
+                }
+                CTFrameDraw(frame, pdf);
+                if (gutter) drawLineNumbers(pdf,frame,text,labels,body,gutter,&number);
+                CFRelease(frame);
+            }
             drawFields(pdf, fields+3, expanded, labels, area, area.origin.y/2-3);
             CGPDFContextEndPage(pdf);
-            offset += range.length;
         }
     }
     if (pdf) {

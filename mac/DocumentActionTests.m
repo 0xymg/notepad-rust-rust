@@ -12,11 +12,38 @@ static void receivePDF(void *context, const uint8_t *bytes, size_t count) {
 static PDFDocument *check(NSString *input) {
     NSData *utf8 = [input dataUsingEncoding:NSUTF8StringEncoding];
     NSMutableData *result = [NSMutableData data];
-    const uint8_t opts[] = {0,0,0,10,15,15,17,17,0,0,0,0,5,0};
+    const uint8_t opts[] = {0,0,0,10,15,15,17,17,0,0,0,0,5,0,0,0,0,0,255,255,255};
     nrr_make_pdf(utf8.bytes, utf8.length, "/private/hidden.txt", opts, 0,NULL,NULL,0, (__bridge void *)result, receivePDF);
     PDFDocument *doc = [[PDFDocument alloc] initWithData:result];
     assert(doc && doc.pageCount > 0);
     return doc;
+}
+
+// Check the actual PDF pixels, including a white margin outside the text area.
+static void checkPrintColors(PDFDocument *doc) {
+    CGPDFPageRef page = [doc pageAtIndex:0].pageRef;
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL,600,850,8,600*4,space,
+        kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    assert(ctx);
+    CGContextSetRGBFillColor(ctx,1,1,1,1);
+    CGContextFillRect(ctx,CGRectMake(0,0,600,850));
+    CGContextDrawPDFPage(ctx,page);
+    const uint8_t *pixels=CGBitmapContextGetData(ctx);
+    assert(pixels[0]==255 && pixels[1]==255 && pixels[2]==255);
+    const uint8_t *middle=pixels+(425*600+300)*4;
+    assert(middle[0]<65 && middle[1]<65 && middle[2]<65);
+    BOOL ink=NO, syntax=NO;
+    for (int y=70;y<785;y++) {
+        for (int x=110;x<520;x++) {
+            const uint8_t *p=pixels+(y*600+x)*4;
+            ink |= p[0]>175 && p[1]>175 && p[2]>175;
+            syntax |= p[0]>160 && p[1]<80 && p[2]<80;
+        }
+    }
+    assert(ink && syntax);
+    CGContextRelease(ctx);
 }
 
 static BOOL firstRunIsRTL(CTWritingDirection direction) {
@@ -122,8 +149,8 @@ int main(void) {
         PDFDocument *wrapped = check([longLine stringByAppendingString:@"\nENDMARK"]);
         assert(wrapped.pageCount > 1 && [wrapped.string containsString:@"ENDMARK"]);
         assert(![rendered containsString:@"hidden.txt"]);
-        uint8_t settings[] = {1,1,1,16,12,16,15,18,FileNameField,0,PageOfField,0,0,TotalField};
-        uint8_t styled[]={1,1,1,16,12,16,15,18,CustomField,0,0,0,0,CustomField};
+        uint8_t settings[] = {1,1,1,16,12,16,15,18,FileNameField,0,PageOfField,0,0,TotalField,0,0,0,0,255,255,255};
+        uint8_t styled[]={1,1,1,16,12,16,15,18,CustomField,0,0,0,0,CustomField,0,0,0,0,255,255,255};
         const char *templates[]={"Report {file}",NULL,NULL,NULL,NULL,"Sheet {page} of {pages}"};
         NRRPrintRun runs[]={{0,3,0xCC3300}};
         for (uint8_t face=0;face<4;face++){
@@ -135,6 +162,27 @@ int main(void) {
         }
         assert(!renderStyledPDF(@"x",@"x",styled,0,templates,runs,1));
         NSLog(@"Four PDF fonts, custom fields, syntax runs and pagination passed");
+        uint8_t breaks[] = {0,0,1,10,15,15,17,17,0,0,0,0,PageOfField,0,1,240,240,240,16,24,32};
+        NSString *ff = @"Alpha🦀\f\r\nBeta\f\fDelta\f";
+        PDFDocument *pages = [[PDFDocument alloc] initWithData:renderPDF(ff,@"ff.txt",breaks)];
+        assert(pages.pageCount == 4);
+        assert([[pages pageAtIndex:0].string containsString:@"Alpha"]);
+        assert(![[pages pageAtIndex:0].string containsString:@"Beta"]);
+        assert([[pages pageAtIndex:1].string containsString:@"Beta"]);
+        assert([[pages pageAtIndex:2].string containsString:@"3 / 4"]);
+        assert([[pages pageAtIndex:3].string containsString:@"Delta"]);
+        PDFDocument *leading = [[PDFDocument alloc] initWithData:renderPDF(@"\fFirst",@"ff.txt",breaks)];
+        assert(leading.pageCount == 2 && [[leading pageAtIndex:1].string containsString:@"First"]);
+        PDFDocument *flow = [[PDFDocument alloc] initWithData:renderPDF([longLine stringByAppendingString:@"\fAfter"],@"ff.txt",breaks)];
+        assert(flow.pageCount == wrapped.pageCount+1);
+        assert([[flow pageAtIndex:flow.pageCount-1].string containsString:@"After"]);
+        breaks[3]=22;
+        NRRPrintRun red[]={{0,3,0xff0000}};
+        checkPrintColors([[PDFDocument alloc] initWithData:renderStyledPDF(@"Red White",@"colors.txt",breaks,0,NULL,red,1)]);
+        NSLog(@"PDF paper, syntax, foreground and margin colors passed");
+        breaks[14]=0;
+        assert([[[PDFDocument alloc] initWithData:renderPDF(ff,@"ff.txt",breaks)] pageCount]==1);
+        NSLog(@"Manual page breaks, wrapping, consecutive FF, CRLF and page totals passed");
         PDFDocument *custom = [[PDFDocument alloc] initWithData:renderPDF(lines,@"/private/İzmir.md",settings)];
         assert(custom.pageCount > multi.pageCount);
         for (NSUInteger i=0;i<custom.pageCount;i++) {

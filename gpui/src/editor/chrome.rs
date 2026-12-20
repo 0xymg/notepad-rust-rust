@@ -536,7 +536,10 @@ impl Pad {
         let tab = &self.tabs[self.active];
         let state = tab.editor.read(cx);
         let text = state.text();
-        let pos = state.cursor_position();
+        let mut pos = state.cursor_position();
+        pos.character = pos
+            .character
+            .saturating_add(state.nrr_virtual_columns() as u32);
         let paged = tab.file.as_ref().and_then(Source::page).is_some();
         let prefs = self.settings.prefs;
         let tr = i18n::labels(prefs.turkish);

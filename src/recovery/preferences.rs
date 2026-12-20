@@ -50,7 +50,7 @@ pub mod desktop;
 mod editor;
 mod printing;
 pub use editor::{Indentation, Language, LanguageIndents, NewEnding, TabLayout};
-pub use printing::{PrintField, PrintSettings};
+pub use printing::{PrintColor, PrintField, PrintSettings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -108,6 +108,7 @@ pub struct Preferences {
     pub new_language: Language,
     pub new_ending: NewEnding,
     pub language_indents: LanguageIndents,
+    pub virtual_space: bool,
     pub caret_width: u8,
     pub blink_ms: u16,
     pub edge_column: u16,
@@ -190,6 +191,7 @@ impl Default for Preferences {
             new_language: Language::default(),
             new_ending: NewEnding::Lf,
             language_indents: LanguageIndents::default(),
+            virtual_space: false,
             caret_width: 1,
             blink_ms: 500,
             edge_column: 0,
