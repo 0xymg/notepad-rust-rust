@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** [0.9.36 (56)](https://github.com/0xymg/notepadrr/commit/7d6447ded38ab28f154810ce49de8090cb818ed4) · **Next task** S01 · **Public test** 1.0.0-rc.1
+**Current build** [0.9.37 (57)](https://github.com/0xymg/notepadrr/commit/4b61ced2d290addf921476950bb5c0fd32262aad) · **Next task** H01 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -15,7 +15,7 @@ Use synthetic files and disposable profiles throughout. Preserve existing macOS 
 
 ## 0.9.37 — Search and replacement
 
-Start with S01 because a valid Notepad++ replacement currently writes unexpected text without an error. S02 and S03 can be developed independently. S04 needs the match and offset rules from S03. S06 verifies all five together.
+S01–S06 cover the engine and editor behavior verified in build 57. Track the live macOS dialog, keyboard and pasteboard checks separately under V05, Q02 and Q03.
 
 ### Reproduction cases
 
@@ -29,12 +29,12 @@ These are observed results from the 0.9.36 Rust core. The disk cases use separat
 | S04 | Find `abc` in bytes `61 62 63 20 FD 0A` | Search and replacement each skip one unsupported file | With Windows-1254 selected, find one hit and preserve byte `FD` when replacing `abc` |
 | S06 | Regex on `user=ymg`, find `(?<=user=)\w+`, replace with `OK` | `user=OK` | Keep this result |
 
-- [ ] **S01** Implement numbered and named [conditional replacements](https://github.com/notepad-plus-plus/npp-usermanual/blob/master/content/docs/searching.md) in [the replacement parser](src/search/syntax.rs). Test both branches, escaped punctuation, unmatched groups, nesting and invalid expressions. Report invalid or unsupported control syntax before changing any tab or file. Preserve literal mode, capture expansion and case conversion.
-- [ ] **S02** Replace chained substitutions in [Extended mode](src/search.rs) with one decoder for Find and Replace. Cover escaped backslashes, control characters, binary, octal, decimal, hex and Unicode. Test incomplete escapes, CRLF and literal backslash followed by n. Check results against Notepad++.
-- [ ] **S03** Preserve each match in [disk searches](src/search/batch.rs), [paged searches](src/search/paged.rs) and [the results panel](gpui/src/editor/find/results.rs). Add the one-entry-per-line preference. Check grouped and expanded views, F4 in both directions, zero-length matches, page boundaries, counts and truncation. Show actual replacements and skipped files before saving.
-- [ ] **S04** Add an explicit fallback encoding to Find in Files and Find in Projects. Exercise Windows-1254 and Windows-1252, BOM precedence, mixed folders and unmappable output. Preserve untouched bytes, BOM and line endings. Skip ambiguous files with a reason when no fallback is chosen. Keep open and protected files excluded from disk writes.
-- [ ] **S05** Add Select and Find Next/Previous to [Search](gpui/src/editor.rs) and Shortcut Mapper. With a selection or only a caret, update the active search, respect direction and wrap, and leave the existing Volatile commands independent.
-- [ ] **S06** Run S01–S05 through the applicable document, selection, open-tab, folder, project and macro paths. Compare single Replace with Replace All. Verify undo per edited tab, cancellation, stale-file refusal, read-only tabs and no writes on validation failure. Save regression cases in the repository.
+- [x] **S01** Implement numbered and named [conditional replacements](https://github.com/notepad-plus-plus/npp-usermanual/blob/master/content/docs/searching.md) in [the replacement parser](src/search/syntax.rs). Test both branches, escaped punctuation, unmatched groups, nesting and invalid expressions. Report invalid or unsupported control syntax before changing any tab or file. Preserve literal mode, capture expansion and case conversion.
+- [x] **S02** Replace chained substitutions in [Extended mode](src/search.rs) with one decoder for Find and Replace. Cover escaped backslashes, control characters, binary, octal, decimal, hex and Unicode. Test incomplete escapes, CRLF and literal backslash followed by n. Check results against Notepad++.
+- [x] **S03** Preserve each match in [disk searches](src/search/batch.rs), [paged searches](src/search/paged.rs) and [the results panel](gpui/src/editor/find/results.rs). Add the one-entry-per-line preference. Check grouped and expanded views, F4 in both directions, zero-length matches, page boundaries, counts and truncation. Show actual replacements and skipped files before saving.
+- [x] **S04** Add an explicit fallback encoding to Find in Files and Find in Projects. Exercise Windows-1254 and Windows-1252, BOM precedence, mixed folders and unmappable output. Preserve untouched bytes, BOM and line endings. Skip ambiguous files with a reason when no fallback is chosen. Keep open and protected files excluded from disk writes.
+- [x] **S05** Add Select and Find Next/Previous to [Search](gpui/src/editor.rs) and Shortcut Mapper. With a selection or only a caret, update the active search, respect direction and wrap, and leave the existing Volatile commands independent.
+- [x] **S06** Run S01–S05 through the applicable document, selection, open-tab, folder, project and macro paths. Compare single Replace with Replace All. Verify undo per edited tab, cancellation, stale-file refusal, read-only tabs and no writes on validation failure. Save regression cases in the repository.
 
 ## 0.9.38 — Change history, macros and shortcuts
 
@@ -91,8 +91,17 @@ These are observed results from the 0.9.36 Rust core. The disk cases use separat
 
 ## Verification log
 
-No implementation tasks have been closed by this planning review. The reproduction cases above establish the starting behavior. Append a row for each completed task or blocked verification.
+The reproduction cases above establish the starting behavior. Append a row for each completed task or blocked verification.
 
 | Task | Build and change link | Test or manual steps | Observed result and outstanding checks |
 | --- | --- | --- | --- |
 | S01–S04, S06 baseline | [0.9.36](https://github.com/0xymg/notepadrr/commit/7d6447ded38ab28f154810ce49de8090cb818ed4) | Rust core, synthetic inputs in [reproduction cases](#reproduction-cases) | Four gaps reproduced, lookbehind passed. No fixes verified yet. |
+| S01 | [57][build57] | `conditional_replacements`, `conditional_disk_plan_validates_before_any_write` | Both branches, empty captures, named and nested conditions, single and bulk replacement passed. Invalid branches stopped the plan before writes. |
+| S02 | [57][build57] | `extended_decoder_preserves_literals_and_decodes_once` | Numeric forms matched A. Unicode, CRLF, escaped backslashes and incomplete sequences passed against cases derived from [the reference decoder](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/FindReplaceDlg.cpp#L132-L221). |
+| S03 | [57][build57] | `repeated_matches_and_zero_width_offsets_survive_disk_search`, `grouped_hits_preserve_forward_reverse_and_wrap`, `folder_search_preserves_repeated_hits_and_reopens_a_cross_page_hit` | Three offsets and three planned changes, both directions, wrapping, limits, page boundaries and both row layouts passed in the search and results models. |
+| S04 | [57][build57] | `fallback_preserves_legacy_mixed_folders_and_refuses_lossy_output`, `open_aliases_binary_and_linked_files_are_excluded` | Verified both code pages, UTF-8 and BOM precedence, unchanged bytes and refusal of unencodable output. Fallback is limited to non-paged files. See L02 for large-file work. |
+| S05 | [57][build57] | `select_find_skips_current_word_and_respects_direction_case_and_wrap`, `volatile_search_wraps_both_directions_with_literal_case_insensitive_selection`, `nested_and_parameterized_menu_entries_have_distinct_identifiers` | Both directions, whole-word, case, wrap, Volatile behavior and distinct Shortcut Mapper actions passed. Physical keyboard dispatch remains in V05. |
+| S06 | [57][build57] | `open_tab_plans_keep_independent_revisions_and_reject_invalid_edits`, `conditional_and_extended_macros_respect_selection_and_abort_bad_replacements`, `preview_cancel_and_external_change_leave_all_files_alone`, `overlapping_projects_and_multiline_results` | Open-tab eligibility, selection, macro, cancellation, project and stale-file tests passed. A separate headless check sent conditional replacement outputs to two GPUI undo managers and restored both original texts independently. Window-level interaction still needs a Mac session. |
+| V05, Q02, Q03 open | [57][build57] | Graphical launch probe, Finder cross-board test | HIServices connection failed and LaunchServices returned -10827. No pasteboard server was available. Recheck the [interactive search scenarios](docs/parity.md#compatibility-checks-for-0937) and cross-board test on a graphical Mac. |
+
+[build57]: https://github.com/0xymg/notepadrr/commit/4b61ced2d290addf921476950bb5c0fd32262aad
