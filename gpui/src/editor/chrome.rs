@@ -493,10 +493,12 @@ impl Pad {
         let text = state.text();
         let pos = state.cursor_position();
         let paged = tab.file.as_ref().and_then(Source::page).is_some();
+        let prefs = self.settings.prefs;
+        let tr = i18n::labels(prefs.turkish);
         let message = if tab.reading {
-            "Reading file…"
+            tr("Reading file…")
         } else if tab.saving {
-            "Saving…"
+            tr("Saving…")
         } else if let Some(warning) = &self.recovery.warning {
             warning
         } else if self.status.is_empty() {
@@ -504,39 +506,65 @@ impl Pad {
         } else {
             &self.status
         };
-        let language = syntax::label(&state.language_name());
-        let prefs = self.settings.prefs;
-        let width = w.viewport_size().width;
-        let stats = if let Some(page) = tab.file.as_ref().and_then(Source::page) {
-            format!(
-                "Byte {} / {}",
-                page.start
-                    + if matches!(tab.encoding(), "UTF-16 LE" | "UTF-16 BE") {
-                        text.byte_to_utf16_idx(state.cursor()) as u64 * 2
-                    } else {
-                        state.cursor() as u64
-                    },
-                page.size
-            )
-        } else {
-            format!("Length {}    Lines {}", text.len_chars(), text.lines_len())
-        };
+        // Reserve room for wider cursor labels, the selection and read-only state.
         let selected = state.selected_range();
+        let width = w.viewport_size().width
+            - px(if tab.read_only { 80. } else { 0. })
+            - px(if selected.is_empty() { 0. } else { 84. })
+            - px(if prefs.turkish { 70. } else { 0. })
+            - px(if paged { 52. } else { 0. });
+        let stats = || {
+            if let Some(page) = tab.file.as_ref().and_then(Source::page) {
+                format!(
+                    "{} {} / {}",
+                    tr("Byte"),
+                    page.start
+                        + if matches!(tab.encoding(), "UTF-16 LE" | "UTF-16 BE") {
+                            text.byte_to_utf16_idx(state.cursor()) as u64 * 2
+                        } else {
+                            state.cursor() as u64
+                        },
+                    page.size
+                )
+            } else {
+                format!(
+                    "{} {}    {} {}",
+                    tr("Length"),
+                    text.len_chars(),
+                    tr("Lines"),
+                    text.lines_len()
+                )
+            }
+        };
         let mut cursor = if paged {
             match self.page_status.first {
                 Some(first) => format!(
-                    "Ln {}   Page Col {}",
+                    "{} {}   {} {}",
+                    tr("Ln"),
                     first + u64::from(pos.line),
+                    tr("Page Col"),
                     pos.character + 1
                 ),
-                None => format!("Page Ln {}   Col {}", pos.line + 1, pos.character + 1),
+                None => format!(
+                    "{} {}   {} {}",
+                    tr("Page Ln"),
+                    pos.line + 1,
+                    tr("Col"),
+                    pos.character + 1
+                ),
             }
         } else {
-            format!("Ln {}   Col {}", pos.line + 1, pos.character + 1)
+            format!(
+                "{} {}   {} {}",
+                tr("Ln"),
+                pos.line + 1,
+                tr("Col"),
+                pos.character + 1
+            )
         };
         if !selected.is_empty() {
             let count = text.byte_to_char_idx(selected.end) - text.byte_to_char_idx(selected.start);
-            cursor.push_str(&format!("   Sel {count}"));
+            cursor.push_str(&format!("   {} {count}", tr("Sel")));
         }
         let cell = || {
             div()
@@ -552,7 +580,7 @@ impl Pad {
             cell()
                 .id(name)
                 .role(Role::Button)
-                .aria_label(name)
+                .aria_label(tr(name))
                 .cursor_pointer()
                 .hover(move |s| s.bg(rgb(line)).text_color(rgb(ink)))
         };
@@ -566,11 +594,12 @@ impl Pad {
             .items_center()
             .text_size(px(11.))
             .text_color(rgb(muted))
-            .when(!self.panes.comparing(), |bar| {
+            .overflow_hidden()
+            .when(!self.panes.comparing() && width >= px(325.), |bar| {
                 bar.child(syntax::language_button(
                     tab,
-                    language,
-                    &self.definitions,
+                    syntax::label(&state.language_name()),
+                    width < px(760.),
                     cx,
                 ))
             })
@@ -590,8 +619,14 @@ impl Pad {
             .when(tab.read_only, |bar| {
                 bar.child(
                     item("Read only")
-                        .child("Read only")
-                        .tooltip(|w, cx| Tooltip::new("Allow editing this document").build(w, cx))
+                        .child(if width < px(420.) {
+                            "RO"
+                        } else {
+                            tr("Read only")
+                        })
+                        .tooltip(move |w, cx| {
+                            Tooltip::new(tr("Allow editing this document")).build(w, cx)
+                        })
                         .on_click(cx.listener(|p, _, _, cx| p.toggle_read_only(cx))),
                 )
             })
@@ -599,15 +634,17 @@ impl Pad {
                 bar.when(width >= px(780.), |s| {
                     s.child(
                         item("Summary")
-                            .child(stats)
-                            .tooltip(|w, cx| Tooltip::new("Summary").build(w, cx))
+                            .child(stats())
+                            .tooltip(move |w, cx| Tooltip::new(tr("Summary")).build(w, cx))
                             .on_click(cx.listener(|p, _, w, cx| p.summary(w, cx))),
                     )
                 })
                 .child(
                     item("Go to line")
-                        .child(cursor)
-                        .tooltip(|w, cx| Tooltip::new("Go to line  ⌘G").build(w, cx))
+                        .min_w_0()
+                        .flex_shrink(1.)
+                        .child(div().truncate().child(cursor))
+                        .tooltip(move |w, cx| Tooltip::new(tr("Go to line  ⌘G")).build(w, cx))
                         .on_click(cx.listener(|p, _, w, cx| p.go_line(w, cx))),
                 )
                 .when(width >= px(960.), |s| {
@@ -616,9 +653,9 @@ impl Pad {
                             .child(format!(
                                 "{} {}",
                                 if state.indent_tab_size().hard_tabs {
-                                    "Tabs"
+                                    tr("Tabs")
                                 } else {
-                                    "Spaces"
+                                    tr("Spaces")
                                 },
                                 state.indent_tab_size().tab_size
                             ))
@@ -628,7 +665,11 @@ impl Pad {
                     )
                     .child(
                         item("Word wrap")
-                            .child(if tab.wrap { "Wrap on" } else { "Wrap off" })
+                            .child(if tab.wrap {
+                                tr("Wrap on")
+                            } else {
+                                tr("Wrap off")
+                            })
                             .on_click(cx.listener(|p, _, w, cx| p.toggle_wrap(w, cx))),
                     )
                 })
@@ -638,22 +679,22 @@ impl Pad {
                             .id("eol")
                             .child(if tab.classic_mac {
                                 "CR"
+                            } else if text.lines_len() < 2 && state.nrr_crlf() {
+                                "CRLF"
                             } else {
-                                if state.nrr_crlf() {
-                                    "CRLF"
-                                } else {
-                                    first_ending(text)
-                                }
+                                first_ending(text)
                             })
-                            .tooltip(|w, cx| {
-                                Tooltip::new(
+                            .tooltip(move |w, cx| {
+                                Tooltip::new(tr(
                                     "Classic Mac output or first line ending in the loaded text",
-                                )
+                                ))
                                 .build(w, cx)
                             }),
                     )
                 })
-                .child(cell().child(tab.encoding().to_owned()))
+                .when(width >= px(445.), |s| {
+                    s.child(cell().child(tab.encoding().to_owned()))
+                })
                 .when(width >= px(860.), |s| {
                     s.child(
                         item("Font size")
@@ -686,7 +727,73 @@ fn first_ending(text: &input::Rope) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{first_ending, input::Rope};
+    use super::{
+        first_ending,
+        input::{Rope, RopeExt},
+    };
+
+    fn scanned_position(text: &Rope, offset: usize) -> (u32, u32) {
+        let point = text.offset_to_point(offset);
+        let line = text.slice_line(point.row);
+        let offset = line.utf16_to_byte_idx(line.byte_to_utf16_idx(point.column));
+        (
+            point.row as u32,
+            line.slice(..offset).chars().count() as u32,
+        )
+    }
+
+    #[test]
+    fn indexed_positions_preserve_unicode_crlf_and_partial_byte_offsets() {
+        for value in ["", "a\r\nİğ🦀\n\n", "e\u{301}\t中\rtest\n👩‍💻"] {
+            let text = Rope::from(value);
+            for offset in 0..=value.len() + 2 {
+                let pos = text.offset_to_position(offset);
+                assert_eq!((pos.line, pos.character), scanned_position(&text, offset));
+                assert_eq!(
+                    text.position_to_offset(&pos),
+                    value.floor_char_boundary(offset.min(value.len()))
+                );
+            }
+        }
+        let value = "İ🦀a".repeat(300_000);
+        let text = Rope::from(value.as_str());
+        for pos in [1024, 65_539, value.len() - 3, value.len()] {
+            assert_eq!(
+                text.offset_to_position(pos).character,
+                scanned_position(&text, pos).1
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "diagnostic microbenchmark"]
+    fn benchmark_long_line_positions() {
+        use std::{hint::black_box, time::Instant};
+        let value = "İ🦀a".repeat(600_000);
+        let text = Rope::from(value.as_str());
+        let offsets: Vec<_> = (0..100).map(|i| value.len() - i * 7).collect();
+        let start = Instant::now();
+        let baseline: Vec<_> = offsets
+            .iter()
+            .map(|&i| scanned_position(black_box(&text), i))
+            .collect();
+        let scan = start.elapsed();
+        let start = Instant::now();
+        let indexed: Vec<_> = offsets
+            .iter()
+            .map(|&i| {
+                let p = black_box(&text).offset_to_position(i);
+                (p.line, p.character)
+            })
+            .collect();
+        let elapsed = start.elapsed();
+        assert_eq!(baseline, indexed);
+        eprintln!(
+            "{} position lookups on {} bytes: scan {scan:?}, indexed {elapsed:?}",
+            offsets.len(),
+            value.len()
+        );
+    }
     #[test]
     fn line_endings_follow_first_break() {
         for (text, expected) in [

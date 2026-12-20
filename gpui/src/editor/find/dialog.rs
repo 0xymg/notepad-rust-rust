@@ -42,15 +42,15 @@ impl Panel {
                 size(width, height),
             );
         }
-        let width = px(656.).min(viewport.width - px(16.));
+        let width = px(656.).min((viewport.width - px(16.)).max(px(0.)));
         let height = px(match self.tab {
             Projects => 466.,
             TabKind::Results => 326.,
             _ => 438.,
         })
-        .min(viewport.height - px(16.));
-        let max_x = viewport.width - width - px(8.);
-        let max_y = viewport.height - height - px(8.);
+        .min((viewport.height - px(16.)).max(px(0.)));
+        let max_x = (viewport.width - width - px(8.)).max(px(8.));
+        let max_y = (viewport.height - height - px(8.)).max(px(8.));
         let origin = self.position.unwrap_or(point(max_x - px(12.), px(114.)));
         Bounds::new(
             point(origin.x.clamp(px(8.), max_x), origin.y.clamp(px(8.), max_y)),
@@ -487,6 +487,7 @@ impl Pad {
             .id("find-tabs")
             .role(Role::TabList)
             .flex()
+            .flex_wrap()
             .items_end()
             .px_3()
             .pt_2()
@@ -500,6 +501,7 @@ impl Pad {
                         div()
                             .id(kind.title())
                             .role(Role::Tab)
+                            .flex_shrink_0()
                             .aria_label(tr(kind.title()))
                             .aria_selected(active)
                             .px(px(if narrow { 6. } else { 12. }))
@@ -1095,12 +1097,18 @@ impl Pad {
         };
         let content = div()
             .id("find-form")
+            .overflow_x_scroll()
             .overflow_y_scroll()
             .min_h_0()
             .flex_1()
             .child(
                 div()
                     .flex()
+                    .min_w(px(if self.settings.prefs.turkish {
+                        500.
+                    } else {
+                        455.
+                    }))
                     .min_h(px(if refining { 250. } else { 311. }))
                     .p_3()
                     .gap_3()

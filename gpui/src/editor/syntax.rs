@@ -46,7 +46,7 @@ pub(super) fn language_menu(selected: &str, defs: &[UserLanguage]) -> Menu {
 fn list(
     mut menu: PopupMenu,
     selected: SharedString,
-    defs: &[(String, SharedString)],
+    owner: &WeakEntity<Pad>,
     focus: FocusHandle,
     w: &mut Window,
     cx: &mut Context<PopupMenu>,
@@ -83,8 +83,16 @@ fn list(
     menu = menu
         .separator()
         .menu("Define your language…", Box::new(DefineLanguage));
-    if !defs.is_empty() {
-        let defs = defs.to_owned();
+    // Snapshot user-defined languages when the menu opens, not on every frame.
+    if let Some(pad) = owner.upgrade()
+        && !pad.read(cx).definitions.is_empty()
+    {
+        let defs: Vec<_> = pad
+            .read(cx)
+            .definitions
+            .iter()
+            .map(|d| (d.name.clone(), udl::id(d)))
+            .collect();
         menu = menu.submenu("User Defined", w, cx, move |sub, _, _| {
             defs.iter().fold(
                 sub.action_context(focus.clone()).scrollable(true),
@@ -101,31 +109,40 @@ fn list(
     menu
 }
 
+fn language_title(language: &str, compact: bool, manual: bool) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let limit = if compact { 10 } else { 22 };
+    let mut title = match language.grapheme_indices(true).nth(limit) {
+        Some((end, _)) => format!("{}…", &language[..end]),
+        None => language.to_owned(),
+    };
+    if manual {
+        title.push_str(" •");
+    }
+    title
+}
+
 pub(super) fn language_button(
     tab: &Tab,
     language: SharedString,
-    defs: &[UserLanguage],
-    cx: &App,
+    compact: bool,
+    cx: &Context<Pad>,
 ) -> AnyElement {
+    let title = language_title(&language, compact, tab.manual_language.is_some());
     if !cfg!(feature = "syntax") || tab.file.as_ref().and_then(Source::page).is_some() {
-        return div().px_3().child(language).into_any_element();
+        return div().px_3().child(title).into_any_element();
     }
     let focus = tab.editor.focus_handle(cx);
     let secondary = focus.clone();
     let selected = tab.manual_language.clone().unwrap_or_else(|| AUTO.into());
-    let defs = defs
-        .iter()
-        .map(|d| (d.name.clone(), udl::id(d)))
-        .collect::<Vec<_>>();
-    let secondary_defs = defs.clone();
+    let owner = cx.weak_entity();
+    let secondary_owner = owner.clone();
     let secondary_id = selected.clone();
-    let title = if tab.manual_language.is_some() {
-        format!("{language} •")
-    } else {
-        language.to_string()
-    };
     div()
         .id("status-language")
+        .tooltip(move |w, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(language.clone()).build(w, cx)
+        })
         .px_1()
         .flex_shrink_0()
         .child(
@@ -135,14 +152,14 @@ pub(super) fn language_button(
                 .compact()
                 .label(title)
                 .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, w, cx| {
-                    list(menu, selected.clone(), &defs, focus.clone(), w, cx)
+                    list(menu, selected.clone(), &owner, focus.clone(), w, cx)
                 }),
         )
         .context_menu(move |menu, w, cx| {
             list(
                 menu,
                 secondary_id.clone(),
-                &secondary_defs,
+                &secondary_owner,
                 secondary.clone(),
                 w,
                 cx,
@@ -372,6 +389,18 @@ pub(super) fn label(name: &str) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::{MenuItem, SetLanguage, language_menu, languages};
+    #[test]
+    fn compact_language_title_keeps_grapheme_clusters() {
+        assert_eq!(
+            super::language_title("123456789👩‍💻X", true, true),
+            "123456789👩‍💻… •"
+        );
+        assert_eq!(
+            super::language_title("123456789👩‍💻", true, false),
+            "123456789👩‍💻"
+        );
+        assert_eq!(super::language_title("Rust", false, true), "Rust •");
+    }
     #[test]
     fn dropdown_tracks_the_selected_mode_and_offers_every_grammar() {
         for selected in languages::MODES {

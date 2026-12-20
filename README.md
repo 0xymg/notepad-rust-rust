@@ -33,6 +33,13 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.36
+
+- Moving through long lines now uses the text index to calculate the cursor column. [See the benchmark](PERFORMANCE.md).
+- Change History finds the next or previous edit from the cursor and keeps a separate index for retiring old entries when the history fills up.
+- Canceling **Control-Tab** in tab order preserves the order of your recent documents.
+- In narrow windows, Preferences uses a category menu, search tabs wrap and the status bar prioritizes the cursor position. More status labels are available in Turkish.
+
 ## What's new in 0.9.35
 
 - Use **File → Print Settings…** for paper size, orientation, margins, line numbers and three fields each in the header and footer. Printing and PDF export share the layout. Both can output just your selection.

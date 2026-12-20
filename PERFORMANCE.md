@@ -4,6 +4,17 @@ Local MacBook Pro, Apple M3 Pro, 18 GB RAM, arm64, macOS 27.3 (26C62), SDK 26.1,
 
 80d2b40d302e3c377e64b32e5a2c12a57a419d1a2dd28c91bf9dbcf7876539da  dist/rustpad.app/Contents/MacOS/rustpad
 
+## GPUI 0.9.36 cursor position benchmark, 2026-12-20
+
+In a release build, the benchmark looks up 100 positions near the end of one 4,200,000-byte line of repeated `İ🦀a`. It times the previous prefix scan and the indexed byte-to-character conversion against the same rope, then checks every result for equality.
+
+| Method | First run, 100 lookups | Verification run, 100 lookups |
+| --- | ---: | ---: |
+| Count characters from the start of the line | 941.72 ms | 948.20 ms |
+| Use the rope index | 24.63 µs | 29.71 µs |
+
+The timings exclude document construction, text layout and rendering. They measure only position conversion. Run `scripts/gpui.sh test --locked benchmark_long_line_positions -- --ignored --nocapture` to repeat the comparison.
+
 ## GPUI 0.6.0 desktop comparison, 2026-12-18
 
 The [synchronous build](benchmarks/gpui-0.6-sync.json) and [parallel build](benchmarks/gpui-0.6-parallel.json) each ran 30 times on the same Mac. Each pair launched one of each build. The first pair started with synchronous setup and the order reversed each pair. The first run used a new private profile per build, followed by 29 restores of one empty tab. All 60 launches reported window focus at both checkpoints. Times are cumulative milliseconds from Rust main. The nearest-rank p95 includes the first launch.

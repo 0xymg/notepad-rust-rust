@@ -1,6 +1,6 @@
 # Notepad++ compatibility checklist
 
-Reference snapshot for NotepadRR 0.9.35, build 55, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.36, build 56, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -13,6 +13,13 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Compatibility checks for 0.9.36
+
+- Check line and column values near the end of a multi-megabyte line. Include accented letters, combining marks, emoji, empty lines and CRLF.
+- Make edits on more than 8,192 lines, revisit an older line, then insert and delete rows. Check both directions of saved and unsaved change navigation across the end of the document.
+- Visit tabs in a different order from their display order. Preview a tab with Control-Tab in tab order, cancel with Escape, then restore recent order and verify the previously visited tab.
+- Try Preferences, Find and Replace in a narrow window in English and Turkish. Check the category selector, search actions and cursor position, then widen the window to restore the full layout.
 
 ### Compatibility checks for 0.9.35
 

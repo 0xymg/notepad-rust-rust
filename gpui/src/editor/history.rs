@@ -1,12 +1,17 @@
 //! Per-tab change locations. No text is copied into the navigation index.
 use super::*;
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Bound::{Excluded, Unbounded},
+};
 
 const MAX_LINES: usize = 8192;
 
 #[derive(Default)]
 pub(super) struct History {
     rows: BTreeMap<usize, u64>,
+    // Build the eviction index only for tabs that reach the limit.
+    oldest: Option<BTreeSet<(u64, usize)>>,
     generation: u64,
     saved: u64,
 }
@@ -32,8 +37,22 @@ impl History {
     pub fn edit(&mut self, start: usize, old_end: usize, new_end: usize) {
         self.generation += 1;
         if old_end == new_end && start == old_end {
-            self.rows.insert(start, self.generation);
+            let previous = self.rows.insert(start, self.generation);
+            if let Some(index) = &mut self.oldest {
+                if let Some(rev) = previous {
+                    index.remove(&(rev, start));
+                }
+                index.insert((self.generation, start));
+            } else if self.rows.len() > MAX_LINES {
+                self.oldest = Some(self.rows.iter().map(|(&row, &rev)| (rev, row)).collect());
+            }
+            if self.rows.len() > MAX_LINES {
+                let (_, row) = self.oldest.as_mut().unwrap().pop_first().unwrap();
+                self.rows.remove(&row);
+            }
+            return;
         } else {
+            self.oldest = None;
             // Inline edits keep all other line numbers. Structural edits move
             // the unaffected suffix and retire rows replaced by the edit.
             let tail = self.rows.split_off(&(old_end + 1));
@@ -65,21 +84,19 @@ impl History {
     }
 
     fn destination(&self, here: usize, jump: Jump) -> Option<usize> {
-        let mut candidates = self
-            .rows
-            .iter()
-            .filter(|&(_, &rev)| (rev <= self.saved) == jump.saved)
-            .map(|(&row, _)| row);
+        let matching =
+            |(&row, &rev): (&usize, &u64)| ((rev <= self.saved) == jump.saved).then_some(row);
         if jump.backward {
-            candidates
-                .clone()
-                .rfind(|&r| r < here)
-                .or_else(|| candidates.next_back())
+            self.rows
+                .range(..here)
+                .rev()
+                .chain(self.rows.range(here..).rev())
+                .find_map(matching)
         } else {
-            candidates
-                .clone()
-                .find(|&r| r > here)
-                .or_else(|| candidates.next())
+            self.rows
+                .range((Excluded(here), Unbounded))
+                .chain(self.rows.range(..=here))
+                .find_map(matching)
         }
     }
 }
@@ -141,6 +158,40 @@ mod tests {
         assert_eq!(h.destination(0, saved), Some(6));
         h.edit(6, 6, 6);
         assert_eq!(h.destination(0, saved), None);
+    }
+    #[test]
+    fn eviction_preserves_retouched_rows_and_tracks_renumbering() {
+        let mut h = History::default();
+        h.edit(0, 0, MAX_LINES - 1);
+        h.saved_through(h.generation());
+        for row in [MAX_LINES, 1, MAX_LINES + 1] {
+            h.edit(row, row, row);
+        }
+        assert!(!h.rows.contains_key(&0));
+        assert!(!h.rows.contains_key(&2));
+        assert!(h.rows.contains_key(&1));
+        h.edit(0, 0, 2);
+        h.edit(MAX_LINES + 4, MAX_LINES + 4, MAX_LINES + 4);
+        assert_eq!(h.rows.len(), MAX_LINES);
+        let saved = Jump {
+            saved: true,
+            backward: false,
+        };
+        assert_eq!(h.destination(usize::MAX, saved), Some(9));
+        assert_eq!(
+            h.destination(
+                0,
+                Jump {
+                    backward: true,
+                    ..saved
+                }
+            ),
+            Some(MAX_LINES + 1)
+        );
+        assert_eq!(
+            h.oldest.unwrap(),
+            h.rows.iter().map(|(&row, &rev)| (rev, row)).collect()
+        );
     }
     #[test]
     fn huge_pastes_are_bounded_and_new_edits_remain_reachable() {

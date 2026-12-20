@@ -8,12 +8,14 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub(super) struct State {
     recent: Vec<EntityId>,
+    visual: Option<Vec<EntityId>>,
     selected: Option<usize>,
     keys: Option<Subscription>,
 }
 
 impl State {
     fn cancel(&mut self) {
+        self.visual = None;
         self.selected = None;
         self.keys = None;
     }
@@ -30,8 +32,17 @@ impl State {
         }
     }
 
+    fn use_visual_order(&mut self, mut ids: Vec<EntityId>, active: usize) {
+        ids.rotate_left(active);
+        self.visual = Some(ids);
+    }
+
+    fn order(&self) -> &[EntityId] {
+        self.visual.as_deref().unwrap_or(&self.recent)
+    }
+
     fn cycle(&mut self, reverse: bool) {
-        let n = self.recent.len();
+        let n = self.order().len();
         if n < 2 {
             self.cancel();
             return;
@@ -41,7 +52,7 @@ impl State {
     }
 
     fn choice(&self) -> Option<EntityId> {
-        self.recent.get(self.selected?).copied()
+        self.order().get(self.selected?).copied()
     }
 }
 
@@ -83,8 +94,10 @@ impl Pad {
         if self.switcher.selected.is_none() {
             self.update_recent_tabs(self.tabs[self.active].editor.entity_id());
             if !self.settings.prefs.switcher_mru {
-                self.switcher.recent = self.tabs.iter().map(|t| t.editor.entity_id()).collect();
-                self.switcher.recent.rotate_left(self.active);
+                self.switcher.use_visual_order(
+                    self.tabs.iter().map(|t| t.editor.entity_id()).collect(),
+                    self.active,
+                );
             }
             let target = cx.weak_entity();
             let window = self.handle;
@@ -154,12 +167,13 @@ impl Pad {
             line,
         } = colors;
         let size = w.viewport_size();
-        let n = self.switcher.recent.len();
+        let order = self.switcher.order();
+        let n = order.len();
         let capacity = (((f32::from(size.height) - 128.) / 34.) as usize)
             .clamp(1, 11)
             .min(n);
         let start = choice.saturating_sub(capacity / 2).min(n - capacity);
-        let rows = self.switcher.recent[start..start + capacity]
+        let rows = order[start..start + capacity]
             .iter()
             .enumerate()
             .filter_map(|(offset, &id)| {
@@ -404,6 +418,24 @@ mod tests {
         s.track(c, [c].into_iter());
         s.cycle(true);
         assert_eq!(s.choice(), None);
+    }
+    #[test]
+    fn cancelling_visual_switch_preserves_real_visit_order() {
+        let [a, b, c] = [1u64, 2, 3].map(EntityId::from);
+        let mut s = State::default();
+        s.track(b, [a, b, c].into_iter());
+        s.use_visual_order(vec![a, b, c], 1);
+        s.cycle(false);
+        assert_eq!(s.choice(), Some(c));
+        s.cancel();
+        s.cycle(false);
+        assert_eq!(s.choice(), Some(a));
+        s.cancel();
+        s.use_visual_order(vec![a, b, c], 1);
+        s.cycle(true);
+        assert_eq!(s.choice(), Some(a));
+        s.track(a, [a, b, c].into_iter());
+        assert_eq!(s.order(), [a, b, c]);
     }
     #[test]
     fn peek_is_caret_relative_and_bounded_for_long_utf8_lines() {

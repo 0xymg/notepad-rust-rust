@@ -17,6 +17,14 @@ signature = (Path(__file__).read_bytes() + (symbols / "markers.rs").read_bytes()
 if not marker.exists() or marker.read_bytes() != signature:
     marker.unlink(missing_ok=True)
     shutil.copytree(source, dest, dirs_exist_ok=True)
+    # offset_to_point already clips partial UTF-8 bytes. The column is a
+    # byte offset into this line, so query the rope's scalar index directly.
+    rope = dest / "src/input/base/rope_ext.rs"
+    text = rope.read_text()
+    old = """        let offset = line.utf16_to_byte_idx(line.byte_to_utf16_idx(point.column));
+        let character = line.slice(..offset).chars().count();"""
+    assert text.count(old) == 1, "unexpected GPUI position conversion"
+    rope.write_text(text.replace(old, "        let character = line.byte_to_char_idx(point.column);"))
     path = dest / "src/input/base/state.rs"
     text = path.read_text()
     start = text.index("    /// Build the engine.")

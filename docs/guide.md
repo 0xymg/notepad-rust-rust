@@ -63,6 +63,10 @@ Close the last tab with **⌘W** or its close button to return to the welcome sc
 
 Double-click the empty part of the tab bar, including on the welcome screen, to create a plain text tab. **New File**, **⌘N** and **+** do the same thing. The suggested name is `Untitled 1.txt`, then `Untitled 2.txt` and so on. Choose a location and name when you save. The double-click preference for closing a document applies only to the tab itself.
 
+With the Document Switcher enabled, hold **Control** and press **Tab** to preview a different document. Release Control to switch or press **Esc** to cancel. Switching the list to tab order and canceling a preview preserves the order of your recent documents.
+
+As you narrow the window, the status bar hides secondary fields to keep the cursor position visible. Use the **Language** menu if the language button is hidden. In Find and Replace, tabs wrap onto another row and you can scroll sideways to reach the action buttons.
+
 ## Saving, renaming and printing
 
 | File menu command | What happens |
@@ -240,7 +244,7 @@ Double-click a row or press Return on a single selection to activate it. Use ⌘
 
 Choose **Settings → Preferences → General → Interface language → Türkçe** to switch the main menus, toolbar tips, welcome screen, core preferences and search controls to Turkish. Return through **Ayarlar → Tercihler → Genel → Arayüz dili → English**. This changes neither syntax mode nor encoding. Some secondary dialogs, system prompts and status text remain in English.
 
-Open Settings → Preferences… (⌘,) or click the toolbar gear. Select a category on the left. Most changes apply immediately. **New Document** sets the language, line ending, encoding and word wrap for future blank tabs. It leaves open files and restored drafts alone. Click Close or press Escape to return. **General → Reset preferences** restores the defaults, including the recent file limit. Reducing the limit trims the list immediately. Recovery and custom shortcuts are managed separately.
+Open Settings → Preferences… (⌘,) or click the toolbar gear. Select a category on the left or use the category menu at the top in narrow windows. Most changes apply immediately. **New Document** sets the language, line ending, encoding and word wrap for future blank tabs. It leaves open files and restored drafts alone. Click Close or press Escape to return. **General → Reset preferences** restores the defaults, including the recent file limit. Reducing the limit trims the list immediately. Recovery and custom shortcuts are managed separately.
 
 **Settings → Style Configurator…** lets you choose Global Styles or a built-in language, then Default Style or a token such as Comment. Enter six hex digits for each color, or leave a color blank to inherit it. Preview bold, italic and underline. **Apply styles** writes `styles-v1.json` and refreshes the other windows. Closing the dialog discards pending style edits. Theme, font and size changes take effect immediately.
 

@@ -1674,7 +1674,7 @@ impl Render for Pad {
                 .capture_action(cx.listener(|p, _: &input::Escape, w, cx| p.close_tools(w, cx)))
                 .child(self.welcome(colors, w, cx))
                 .children(self.workspace_panel(soft, line, ink, cx))
-                .children(self.settings_panel(colors, cx))
+                .children(self.settings_panel(colors, w, cx))
                 .children(self.tools_panel(colors, cx))
                 .into_any_element();
         }
@@ -2196,7 +2196,7 @@ impl Render for Pad {
             .children(self.find_panel(colors, w, cx))
             .children(self.workspace_panel(soft, line, ink, cx))
             .children(self.library_panel(soft, line, ink, cx))
-            .children(self.settings_panel(colors, cx))
+            .children(self.settings_panel(colors, w, cx))
             .children(self.windows_panel(colors, cx))
             .children(self.designer_panel(colors, cx))
             .children(self.column_dialog(w, cx))

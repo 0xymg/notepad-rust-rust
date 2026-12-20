@@ -694,9 +694,20 @@ impl Pad {
             .into_any_element()
     }
 
+    fn choose_page(&mut self, id: Page, w: &mut Window, cx: &mut Context<Self>) {
+        self.settings.page = id;
+        if id == Page::Completion {
+            self.open_pairs(w, cx);
+        }
+        self.refresh_finder_status(cx);
+        self.shortcuts.cancel();
+        cx.notify();
+    }
+
     pub(super) fn settings_panel(
         &self,
         colors: chrome::Colors,
+        w: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.settings.visible {
@@ -986,7 +997,7 @@ impl Pad {
                 let t = &self.tabs[self.active];
                 let label = syntax::label(&t.editor.read(cx).language_name());
                 centered().child(group("Language Menu").child(tr("Current document"))
-                    .child(row().child(syntax::language_button(t,label,&self.definitions,cx)))
+                    .child(row().child(syntax::language_button(t,label,w.viewport_size().width < px(760.),cx)))
                     .when(cfg!(feature="syntax"), |p|p.child(row().child(button("Define your language…").on_click(cx.listener(|p,_,w,cx|p.design_language(w,cx)))))))
             }
             Page::Highlighting => panel
@@ -1077,21 +1088,25 @@ impl Pad {
             );
             return Some(self.tool_card(title, 780., body, cx));
         }
-        let sidebar = div()
-            .id("preferences-sections")
-            .w(px(if prefs.turkish { 194. } else { 168. }))
-            .flex_shrink_0()
-            .overflow_y_scroll()
-            .bg(rgb(bg))
-            .border_1()
-            .rounded_sm()
-            .border_color(rgb(line))
-            .child(
-                div().flex().flex_col().p_1().children(
-                    PAGES
-                        .iter()
-                        .filter(|(id, _)| !matches!(id, Page::Style | Page::Shortcuts))
-                        .map(|&(id, label)| {
+        let compact = w.viewport_size().width < px(if prefs.turkish { 740. } else { 690. });
+        let sections = || {
+            PAGES
+                .iter()
+                .filter(|(id, _)| !matches!(id, Page::Style | Page::Shortcuts))
+        };
+        let sidebar =
+            || {
+                div()
+                    .id("preferences-sections")
+                    .w(px(if prefs.turkish { 194. } else { 168. }))
+                    .flex_shrink_0()
+                    .overflow_y_scroll()
+                    .bg(rgb(bg))
+                    .border_1()
+                    .rounded_sm()
+                    .border_color(rgb(line))
+                    .child(div().flex().flex_col().p_1().children(sections().map(
+                        |&(id, label)| {
                             div()
                                 .id(label)
                                 .role(Role::Button)
@@ -1107,22 +1122,16 @@ impl Pad {
                                 .when(page != id, |s| s.hover(move |s| s.bg(rgb(line))))
                                 .child(tr(label))
                                 .on_click(cx.listener(move |p, _, w, cx| {
-                                    p.settings.page = id;
-                                    if id == Page::Completion {
-                                        p.open_pairs(w, cx);
-                                    }
-                                    p.refresh_finder_status(cx);
-                                    p.shortcuts.cancel();
-                                    cx.notify();
+                                    p.choose_page(id, w, cx);
                                 }))
-                        }),
-                ),
-            );
+                        },
+                    )))
+            };
         let card = div()
             .w_full()
             .h_full()
             .max_w(px(874.))
-            .max_h(px(446.))
+            .max_h(px(if compact { 540. } else { 446. }))
             .min_h_0()
             .flex()
             .flex_col()
@@ -1164,9 +1173,9 @@ impl Pad {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .p_3()
+                    .p(px(if compact { 6. } else { 12. }))
                     .gap_3()
-                    .child(sidebar)
+                    .when(!compact, |s| s.child(sidebar()))
                     .child(
                         div()
                             .flex()
@@ -1174,9 +1183,47 @@ impl Pad {
                             .flex_1()
                             .min_w_0()
                             .gap_2()
+                            .when(compact, |s| {
+                                let pad = cx.weak_entity();
+                                s.child(
+                                    div().flex().flex_shrink_0().child(
+                                        Button::new("preferences-page-picker")
+                                            .small()
+                                            .label(format!("{}  ▾", tr(title)))
+                                            .dropdown_menu_with_anchor(
+                                                Anchor::TopLeft,
+                                                move |menu, _, _| {
+                                                    sections().fold(
+                                                        menu.min_w(px(210.))
+                                                            .max_h(px(270.))
+                                                            .scrollable(true),
+                                                        |m, &(id, label)| {
+                                                            let pad = pad.clone();
+                                                            m.item(
+                                                                PopupMenuItem::new(tr(label))
+                                                                    .checked(page == id)
+                                                                    .on_click(move |_, w, cx| {
+                                                                        let _ = pad.update(
+                                                                            cx,
+                                                                            |p, cx| {
+                                                                                p.choose_page(
+                                                                                    id, w, cx,
+                                                                                )
+                                                                            },
+                                                                        );
+                                                                    }),
+                                                            )
+                                                        },
+                                                    )
+                                                },
+                                            ),
+                                    ),
+                                )
+                            })
                             .child(
                                 div()
                                     .id(("settings-page", page as usize))
+                                    .overflow_x_scroll()
                                     .flex_1()
                                     .min_h_0()
                                     .overflow_y_scroll()
