@@ -9,6 +9,13 @@ const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TERM: usize = 1024;
 const MAX_HITS: usize = 10_000;
 
+fn occurrence_color() -> u32 {
+    settings::styles::applied()
+        .get("", "@smart")
+        .background
+        .map_or(0x56c77c55, |v| v << 8 | 0x75)
+}
+
 pub(super) struct Layers {
     painted: Cell<bool>,
     words: RangeDecorationCollection,
@@ -41,13 +48,14 @@ impl Layers {
     ) {
         // Preserve the native selection color. Its counterpart in a clone
         // is independently selectable, so the clone includes this match.
+        let color = occurrence_color();
         let occurrences: Vec<_> = words
             .iter()
             .filter(|range| Some(*range) != omit)
             .map(|range| {
                 RangeDecoration::new(range.clone())
                     .with_style(RangeDecorationStyle::Fill)
-                    .with_color(rgba(0x56c77c55).into())
+                    .with_color(rgba(color).into())
             })
             .collect();
 
@@ -106,6 +114,7 @@ struct TagRequest {
 
 #[derive(Clone, PartialEq, Eq)]
 struct Key {
+    color: u32,
     active: Buffer,
     split: Option<Buffer>,
     mirror: Option<EntityId>,
@@ -218,6 +227,7 @@ impl Pad {
             None
         };
         Some(Key {
+            color: occurrence_color(),
             active,
             split: self.smart_peer().map(|t| Buffer::read(t, cx)),
             mirror: self.panes.mirror().map(|m| m.entity_id()),
@@ -353,6 +363,7 @@ mod tests {
             reading: false,
         };
         let key = Key {
+            color: super::occurrence_color(),
             active: buffer(1, text.len()),
             split: Some(buffer(2, peer.len())),
             mirror: None,

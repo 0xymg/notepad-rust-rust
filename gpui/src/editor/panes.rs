@@ -520,6 +520,7 @@ impl Pad {
                 .active_line_only_when_focused(self.settings.prefs.focused_line)
                 .soft_wrap(tab.wrap)
                 .default_value(value);
+            state.nrr_set_palette(settings::styles::widget_colors);
             state.nrr_set_display(
                 self.settings.prefs.caret_width,
                 self.settings.prefs.edge_column,

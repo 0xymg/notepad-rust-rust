@@ -29,6 +29,11 @@ pub(super) fn language_menu(selected: &str, defs: &[UserLanguage]) -> Menu {
     }
     entries.push(MenuItem::Separator);
     entries.push(MenuItem::action("Define your language…", DefineLanguage));
+    entries.extend([
+        MenuItem::action("Import completion API XML…", definitions::Import::Api),
+        MenuItem::action("Import Function List XML…", definitions::Import::Functions),
+        MenuItem::action("Reset language imports…", definitions::Import::Reset),
+    ]);
     if !defs.is_empty() {
         entries.push(MenuItem::submenu(Menu::new("User Defined").items(
             defs.iter().map(|d| {
@@ -82,7 +87,19 @@ fn list(
     }
     menu = menu
         .separator()
-        .menu("Define your language…", Box::new(DefineLanguage));
+        .menu("Define your language…", Box::new(DefineLanguage))
+        .menu(
+            "Import completion API XML…",
+            Box::new(definitions::Import::Api),
+        )
+        .menu(
+            "Import Function List XML…",
+            Box::new(definitions::Import::Functions),
+        )
+        .menu(
+            "Reset language imports…",
+            Box::new(definitions::Import::Reset),
+        );
     // Snapshot user-defined languages when the menu opens, not on every frame.
     if let Some(pad) = owner.upgrade()
         && !pad.read(cx).definitions.is_empty()

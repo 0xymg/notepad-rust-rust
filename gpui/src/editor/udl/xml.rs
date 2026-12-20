@@ -37,6 +37,7 @@ pub(super) fn parse(xml: &str) -> Result<UserLanguage, String> {
     }
     let mut def = UserLanguage {
         name: root.attribute("name").unwrap_or_default().into(),
+        function_word: root.attribute("nrrFunction").unwrap_or_default().into(),
         extensions: root.attribute("ext").unwrap_or_default().into(),
         ..Default::default()
     };
@@ -185,7 +186,7 @@ fn keyword_group(name: &str) -> Option<usize> {
     (1..=8).contains(&value).then(|| value - 1)
 }
 
-fn words(mut value: &str, phrases: bool) -> Vec<String> {
+pub(super) fn words(mut value: &str, phrases: bool) -> Vec<String> {
     let mut out = Vec::new();
     while !value.trim_start().is_empty() {
         value = value.trim_start();
@@ -195,7 +196,11 @@ fn words(mut value: &str, phrases: bool) -> Vec<String> {
             && (rest.is_empty() || rest.starts_with(char::is_whitespace))
         {
             if !word.trim().is_empty() {
-                out.push(word.split_whitespace().collect::<Vec<_>>().join(" "));
+                out.push(
+                    word.split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(if quote == '"' { " " } else { "\t" }),
+                );
             }
             value = rest;
             continue;
@@ -243,4 +248,160 @@ fn numbered<const N: usize>(mut value: &str, fields: &mut [Vec<String>; N]) -> [
         value = rest;
     }
     alternatives
+}
+
+pub(super) fn expand(d: &UserLanguage) -> UserLanguageGrammar {
+    if let Some(g) = &d.grammar {
+        return g.clone();
+    }
+    let mut g = UserLanguageGrammar {
+        decimal_separator: d.decimal_separator(),
+        ..Default::default()
+    };
+    g.keywords[0] = words(&d.keywords, true);
+    for (i, s) in [(0, &d.line_comment), (3, &d.block_start), (4, &d.block_end)] {
+        if !s.is_empty() {
+            g.comments[i].push(s.clone())
+        }
+    }
+    for (i, q) in ["\"", "'"].into_iter().enumerate() {
+        g.delimiters[i] = [vec![q.into()], vec!["\\".into()], vec![q.into()]];
+    }
+    g
+}
+
+pub(super) fn list(v: &[String]) -> String {
+    v.iter()
+        .map(|s| {
+            if s == "\n" {
+                "EOL".into()
+            } else if s.contains('\t') {
+                format!("'{}'", s.replace('\t', " "))
+            } else if s.contains(' ') {
+                format!("\"{s}\"")
+            } else {
+                s.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn markers<'a>(
+    fields: impl Iterator<Item = &'a Vec<String>>,
+    paired: impl Fn(usize) -> bool,
+) -> String {
+    let mut parts = vec![];
+    for (i, v) in fields.enumerate() {
+        if v.len() > 1 && paired(i) {
+            parts.extend(
+                v.iter()
+                    .map(|s| format!("{i:02}{}", list(std::slice::from_ref(s)))),
+            );
+        } else if v.len() > 1 || v.iter().any(|s| s == "\n") {
+            parts.push(format!("{i:02}(({}))", list(v)));
+        } else {
+            parts.push(format!("{i:02}{}", list(v)))
+        }
+    }
+    parts.join(" ")
+}
+
+pub(super) fn export(d: &UserLanguage) -> Result<String, String> {
+    use std::fmt::Write;
+    let esc = |v: &str| {
+        v.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    let yes = |v| if v { "yes" } else { "no" };
+    let g = expand(d);
+    let mut xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<NotepadPlus><UserLang name="{}" ext="{}" udlVersion="2.1" nrrFunction="{}">
+<Settings><Global caseIgnored="{}" allowFoldOfComments="{}" foldCompact="{}" forcePureLC="{}" decimalSeparator="{}"/>
+<Prefix"#,
+        esc(&d.name),
+        esc(&d.extensions),
+        esc(&d.function_word),
+        yes(d.ignore_case),
+        yes(g.fold_comments),
+        yes(g.fold_compact),
+        g.pure_line_comment,
+        g.decimal_separator
+    );
+    for (i, v) in g.prefix.iter().enumerate() {
+        write!(xml, " Keywords{}=\"{}\"", i + 1, yes(*v)).unwrap()
+    }
+    xml.push_str("/></Settings>\n<KeywordLists>\n");
+    let mut add = |name: &str, value: String| {
+        writeln!(xml, "<Keywords name=\"{name}\">{}</Keywords>", esc(&value)).unwrap()
+    };
+    add("Comments", markers(g.comments.iter(), |_| true));
+    if let Some(numbers) = &d.numbers {
+        for (k, v) in [
+            "prefix1", "prefix2", "extras1", "extras2", "suffix1", "suffix2", "range",
+        ]
+        .iter()
+        .zip(&numbers.lists)
+        {
+            add(&format!("Numbers, {k}"), list(v));
+        }
+    }
+    for (i, v) in g.operators.iter().enumerate() {
+        add(&format!("Operators{}", i + 1), list(v))
+    }
+    for (section, fields) in ["code1", "code2", "comment"].iter().zip(&g.folders) {
+        for (role, v) in ["open", "middle", "close"].iter().zip(fields) {
+            add(&format!("Folders in {section}, {role}"), list(v))
+        }
+    }
+    for (i, v) in g.keywords.iter().enumerate() {
+        add(&format!("Keywords{}", i + 1), list(v))
+    }
+    add(
+        "Delimiters",
+        markers(g.delimiters.iter().flatten(), |i| {
+            g.paired_delimiters[i / 3]
+        }),
+    );
+    xml.push_str("</KeywordLists>\n<Styles>\n");
+    for (name, s) in &g.styles {
+        let mask = u8::from(s.foreground.is_some()) + 2 * u8::from(s.background.is_some());
+        write!(
+            xml,
+            "<WordsStyle name=\"{}\" colorStyle=\"{mask}\" nesting=\"{}\"",
+            esc(name),
+            s.nesting
+        )
+        .unwrap();
+        for (attr, color) in [("fgColor", s.foreground), ("bgColor", s.background)] {
+            if let Some(v) = color {
+                write!(xml, " {attr}=\"{v:06X}\"").unwrap()
+            }
+        }
+        if let Some(v) = s.font {
+            write!(xml, " fontStyle=\"{v}\"").unwrap()
+        }
+        xml.push_str("/>\n");
+    }
+    xml.push_str("</Styles></UserLang></NotepadPlus>\n");
+    let check = parse(&xml)?;
+    if check.grammar.as_ref() != Some(&g)
+        || d.numbers != check.numbers
+        || check.name != d.name
+        || check.extensions != d.extensions
+        || check.function_word != d.function_word
+        || check.ignore_case != d.ignore_case
+    {
+        return Err("Cannot export these tokens without changing their meaning.".into());
+    }
+    Ok(xml)
+}
+
+#[test]
+fn round_trip_preserves_phrases_pairs_folds_and_styles() {
+    let def=parse(r#"<UserLang name="A &amp; B" ext="ab" nrrFunction="def"><Global foldCompact="yes" allowFoldOfComments="yes"/><Prefix Keywords5="yes"/><Keywords name="Keywords5">'one two' "three four"</Keywords><Keywords name="Delimiters">00[ 00{ 02] 02} 03((z x)) 05((a b))</Keywords><Keywords name="Comments">00// 02((EOL))</Keywords><Keywords name="Numbers, suffix1">L</Keywords><Keywords name="Folders in code2, open">BEGIN</Keywords><WordsStyle name="DELIMITERS1" fgColor="CC4400" nesting="1024" fontStyle="3"/></UserLang>"#).unwrap();
+    assert_eq!(parse(&export(&def).unwrap()).unwrap(), def);
 }

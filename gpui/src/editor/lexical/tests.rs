@@ -438,3 +438,82 @@ fn literal_user_keywords_and_block_comments() {
         "udl:Demo"
     );
 }
+
+#[test]
+fn reference_menu_maps_to_distinct_working_modes() {
+    let create = factory();
+    let mut ids = std::collections::HashSet::new();
+    let mut labels = std::collections::HashSet::new();
+    assert_eq!(languages::MODES.len() - 2, 171);
+    for line in include_str!("../../../../docs/language-coverage.md")
+        .lines()
+        .skip_while(|l| !l.starts_with("| Reference |"))
+        .skip(2)
+        .take_while(|l| l.starts_with("| "))
+    {
+        let parts: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
+        let [label, id, engine] = parts[..] else {
+            panic!("{line}")
+        };
+        assert!(ids.insert(id) && labels.insert(label), "{line}");
+        let mode = languages::MODES
+            .iter()
+            .find(|m| m.id == id)
+            .unwrap_or_else(|| panic!("Missing mode for {line}"));
+        assert_eq!(format!("{:?}", mode.engine), engine, "{label}");
+        assert_eq!(create(id).unwrap().language().as_ref(), id);
+    }
+    assert_eq!(ids.len(), 93);
+}
+
+#[test]
+fn multiline_comment_colors_and_real_fold_boundaries() {
+    use gpui_kit::component::highlighter::{
+        SyntaxHighlighter, extract_fold_ranges, syntect_code, syntect_folds, syntect_styles,
+    };
+    let rust = "fn show() {\n /* note\n } hidden\n */\n display();\n}\n";
+    let action = "function show() {\n /* note\n } hidden\n */\n display();\n}\n";
+    let auto = "Func show()\n #cs\n EndFunc hidden\n #ce\n display()\nEndFunc\n";
+    let mut tree = SyntaxHighlighter::new("rust");
+    let rope = Rope::from(rust);
+    assert!(tree.update(None, &rope, None));
+    let local = Rope::from(auto);
+    let mut lexer = Lexer::new("autoit", rules::get("autoit").unwrap());
+    lexer.reset(&local, 0);
+    let code = syntect_code("actionscript", action).unwrap();
+    assert!(!code.contains("hidden"));
+    for (id, folds) in [
+        ("rust", extract_fold_ranges(tree.tree().unwrap(), &rope)),
+        ("actionscript", syntect_folds(&code)),
+        ("autoit", lexer.fold_ranges(&local)),
+    ] {
+        assert!(
+            folds.iter().any(|f| f.start_line == 0 && f.end_line == 5),
+            "{id} {folds:?}"
+        );
+        assert!(
+            !folds.iter().any(|f| f.start_line == 0 && f.end_line == 2),
+            "{id}"
+        );
+    }
+    for theme in [
+        HighlightTheme::default_dark(),
+        HighlightTheme::default_light(),
+    ] {
+        for (src, runs) in [
+            (rust, tree.styles(&(0..rust.len()), theme.as_ref())),
+            (
+                action,
+                syntect_styles("actionscript", action, theme.as_ref()),
+            ),
+            (auto, lexer.styles(&(0..auto.len()), theme.as_ref())),
+        ] {
+            let i = src.find("hidden").unwrap();
+            assert!(
+                runs.iter()
+                    .any(|(r, s)| r.contains(&i) && s.color.is_some()),
+                "{src}"
+            );
+        }
+    }
+}

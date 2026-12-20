@@ -10,7 +10,7 @@ use std::{io::Read, path::Path};
 const INVALID: &str = "Invalid or unsupported style theme.";
 const TOO_BIG: &str = "Choose a theme XML file up to 2 MiB.";
 
-pub(super) fn read(path: &Path) -> Result<Palette, &'static str> {
+pub(super) fn read(path: &Path) -> Result<(Palette, Vec<String>), &'static str> {
     use std::os::unix::fs::OpenOptionsExt;
     const MAX: u64 = 2 * 1024 * 1024;
     let file = std::fs::File::options()
@@ -47,7 +47,7 @@ pub(super) fn read(path: &Path) -> Result<Palette, &'static str> {
     } else {
         String::from_utf8(bytes).map_err(|_| INVALID)?
     };
-    parse(&xml)
+    report(&xml)
 }
 
 fn language(raw: &str) -> Option<&'static str> {
@@ -142,12 +142,17 @@ fn value(node: Node<'_, '_>) -> Result<TokenStyle, &'static str> {
         foreground: color("fgColor", 1)?,
         background: color("bgColor", 2)?,
         // The bundled Monokai theme uses 10 on some styles. Keep the
-        // supported bold, italic and underline bits and ignore other flags.
-        font: flags("fontStyle", u8::MAX)?.map(|bits| bits & 7),
+        // bold, italic, underline and strike bits and ignore other flags.
+        font: flags("fontStyle", u8::MAX)?.map(|bits| bits & 15),
     })
 }
 
+#[cfg(test)]
 fn parse(xml: &str) -> Result<Palette, &'static str> {
+    report(xml).map(|p| p.0)
+}
+fn report(xml: &str) -> Result<(Palette, Vec<String>), &'static str> {
+    let mut skipped = std::collections::BTreeSet::new();
     let doc = roxmltree::Document::parse_with_options(
         xml.trim_start_matches('\u{feff}'),
         roxmltree::ParsingOptions {
@@ -171,6 +176,12 @@ fn parse(xml: &str) -> Result<Palette, &'static str> {
         let (lang, class) =
             if node.has_tag_name("WidgetStyle") && name.eq_ignore_ascii_case("Default Style") {
                 ("", "")
+            } else if node.has_tag_name("WidgetStyle") {
+                let Some(key) = super::styles::widget(name) else {
+                    skipped.insert(format!("Widget · {name}"));
+                    continue;
+                };
+                ("", key)
             } else if node.has_tag_name("WordsStyle") {
                 let Some(parent) = node
                     .parent_element()
@@ -179,30 +190,74 @@ fn parse(xml: &str) -> Result<Palette, &'static str> {
                     continue;
                 };
                 if standalone_js && parent.attribute("name") == Some("javascript") {
+                    skipped.insert("Embedded JavaScript".into());
                     continue;
                 }
                 let Some(id) = parent.attribute("name").and_then(language) else {
+                    skipped.insert(format!(
+                        "Lexer · {}",
+                        parent.attribute("name").unwrap_or("?")
+                    ));
                     continue;
                 };
-                let Some(class) = token(name) else { continue };
+                let Some(class) = token(name) else {
+                    skipped.insert(format!("{id} · {name}"));
+                    continue;
+                };
                 (id, class)
             } else {
                 continue;
             };
+        for attr in ["fontName", "fontSize"] {
+            if node
+                .attribute(attr)
+                .is_some_and(|v| !matches!(v, "" | "0" | "-1"))
+            {
+                skipped.insert(format!("{lang} {name} · {attr}"));
+            }
+        }
         if out.get(lang, class) == TokenStyle::default() {
-            out.set(lang, class, value(node)?);
+            let mut style = value(node)?;
+            if class.starts_with('@') {
+                let mask = super::styles::channels(class);
+                if mask & 1 == 0 && style.foreground.take().is_some() {
+                    skipped.insert(format!("{name} · fgColor"));
+                }
+                if mask & 2 == 0 && style.background.take().is_some() {
+                    skipped.insert(format!("{name} · bgColor"));
+                }
+                if style.font.take().is_some_and(|v| v != 0) {
+                    skipped.insert(format!("{name} · fontStyle"));
+                }
+            }
+            out.set(lang, class, style);
+        } else {
+            skipped.insert(format!("{lang} · {name} (merged)"));
         }
     }
     if out.is_empty() {
         Err(INVALID)
     } else {
-        Ok(out)
+        Ok((out, skipped.into_iter().collect()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn widget_import_reports_unsupported_entries() {
+        let (p,miss)=report(r#"<NotepadPlus><WidgetStyle name="Caret colour" fgColor="AA2200"/><WidgetStyle name="Unknown"/><WidgetStyle name="Line number margin" bgColor="00ABCD" fontSize="12"/></NotepadPlus>"#).unwrap();
+        assert_eq!(p.get("", "@caret").foreground, Some(0xaa2200));
+        assert_eq!(p.get("", "@margin").background, Some(0xabcd));
+        assert_eq!(miss.len(), 2);
+        if let Ok(dir) = std::env::var("NRR_REFERENCE") {
+            let (p, miss) = read(&Path::new(&dir).join("stylers.xml")).unwrap();
+            assert!(p.get("", "@caret").foreground.is_some());
+            eprintln!("unmapped theme entries {}", miss.len());
+        }
+    }
+
     #[test]
     fn uses_standalone_javascript_and_resolves_lexer_aliases() {
         let xml = r#"<NotepadPlus><LexerStyles><LexerType name="javascript"><WordsStyle name="WORD" fgColor="FFFFFF"/></LexerType><LexerType name="javascript.js"><WordsStyle name="INSTRUCTION WORD" fgColor="0000FF"/></LexerType></LexerStyles></NotepadPlus>"#;
@@ -243,7 +298,7 @@ mod tests {
         assert!(parse(&xml.replace("0055CC", "red")).is_err());
         let monokai = xml.replace("fontStyle=\"7\"", "fontStyle=\"10\"");
         let style = parse(&monokai).unwrap().get("javascript", "keyword");
-        assert_eq!(style.font, Some(2));
+        assert_eq!(style.font, Some(10));
         assert_eq!(style.foreground, Some(0x55cc));
         assert!(parse(&xml.replace("fontStyle=\"7\"", "fontStyle=\"bad\"")).is_err());
         assert!(parse("<NotepadPlus/>").is_err());

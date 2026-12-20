@@ -1,4 +1,5 @@
 mod column;
+mod definitions;
 mod edit_extras;
 mod endings;
 mod external;
@@ -1002,6 +1003,7 @@ impl Pad {
                 .active_line_only_when_focused(self.settings.prefs.focused_line)
                 .soft_wrap(false)
                 .default_value(value);
+            state.nrr_set_palette(settings::styles::widget_colors);
             state.nrr_set_display(
                 self.settings.prefs.caret_width,
                 self.settings.prefs.edge_column,
@@ -1776,6 +1778,9 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &views::FocusMode, _, cx| p.toggle_focus_mode(cx)))
             .on_action(cx.listener(|p, op: &views::Sync, _, cx| p.toggle_sync(*op, cx)))
             .on_action(cx.listener(|p, op: &views::Level, _, cx| p.fold_level(*op, cx)))
+            .on_action(
+                cx.listener(|p, a: &definitions::Import, w, cx| p.import_definition(*a, w, cx)),
+            )
             .on_action(cx.listener(|p, _: &DefineLanguage, w, cx| p.design_language(w, cx)))
             .on_action(cx.listener(|p, _: &ToggleToolbar, w, cx| {
                 p.change_settings(Change::Toolbar(!p.settings.prefs.toolbar), w, cx)

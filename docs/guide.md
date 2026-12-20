@@ -254,9 +254,9 @@ Choose **Settings → Preferences → General → Interface language → Türkç
 
 Open Settings → Preferences… (⌘,) or click the toolbar gear. Select a category on the left or use the category menu at the top in narrow windows. Most changes apply immediately. **New Document** sets the language, line ending, encoding and word wrap for future blank tabs. It leaves open files and restored drafts alone. Click Close or press Escape to return. **General → Reset preferences** restores the defaults, including the recent file limit. Reducing the limit trims the list immediately. Recovery and custom shortcuts are managed separately.
 
-**Settings → Style Configurator…** lets you choose Global Styles or a built-in language, then Default Style or a token such as Comment. Enter six hex digits for each color, or leave a color blank to inherit it. Preview bold, italic and underline. **Apply styles** writes `styles-v1.json` and refreshes the other windows. Closing the dialog discards pending style edits. Theme, font and size changes take effect immediately.
+**Settings → Style Configurator…** lets you choose Global Styles or a built-in language, then Default Style or a token such as Comment. Enter six hex digits for each color, or leave a color blank to inherit it. Preview bold, italic, underline and strikethrough. Under **Global Styles**, choose the caret, selection, current line, white space, line number margin, saved and modified change markers, vertical edge or smart highlighting to edit its colors. **Apply styles** writes `styles-v1.json` and refreshes the other windows. Closing the dialog discards pending style edits. Theme, font and size changes take effect immediately.
 
-**Import theme XML…** reads Notepad++ XML themes up to 2 MiB in UTF-8 or UTF-16 with a byte order mark. It maps the default style and recognized lexer styles into the available token categories. Several source styles can map to one category. Fonts and other interface colors are skipped. Check the preview before applying, as applying an import replaces your saved styles.
+**Import theme XML…** reads Notepad++ XML themes up to 2 MiB in UTF-8 or UTF-16 with a byte order mark. It maps the default style and recognized lexer styles into the available token categories. Several source styles can map to one category. Review **Unmapped or merged** for skipped widgets, font families, sizes and styles that share a token category. The first matching style wins. Font family and size remain editor-wide. Check the preview before applying, as applying an import replaces your saved styles.
 
 **Settings → Shortcut Mapper…** filters commands by name or key. Click a command to replace its bindings or choose **Add** to keep the defaults and assign an alternate. Use a Command or Control combination or a function key from F1 through F24. Escape cancels capture. Clear a conflicting assignment before reusing a shortcut. **Clear** removes the bindings and **Reset** restores the defaults. Mappings persist in `shortcuts-v1.json`. Saved macros use their own shortcut controls. **Window → Activate Tab 1** through **Activate Tab 9** refer to positions in the window receiving the shortcut. A missing position does nothing. Next Tab and Previous Tab are also available. Under Run, assigning a key to a named command opens the command for review. Rename keeps the key and deleting the command removes it from all open windows.
 
@@ -331,7 +331,11 @@ Import one Notepad++ UserLang definition per XML file, up to 1 MiB. The reader a
 
 On **Comment & Number**, enter space-separated tokens. For hexadecimal values, put `0x` in **Prefix 2** and `A B C D E F` in **Extras 1**. Enable **Ignore case** to include lowercase letters. For trailing hexadecimal notation use **Suffix 1** with **Extras 2**. **Prefix 1** and **Suffix 2** apply to decimal values. Try `ms` in **Suffix 2** and `..` in **Range** to highlight `5ms..10ms`. Select dot, comma or both for the decimal separator.
 
-Reimport older XML definitions to pick up numeric lists and paired delimiters. Repeated open and close markers with equal counts pair by position. Parenthesized alternatives share their closing markers. Multiword tokens are limited to one line. Custom font families are unsupported. To edit nesting, operators and fold rules, change the XML and import it again. To share definitions between installations, copy `languages-v1.json` in the GPUI profile with both editors closed.
+Reimport older XML definitions to pick up numeric lists and paired delimiters. Repeated open and close markers with equal counts pair by position. Parenthesized alternatives share their closing markers. Click **Enable advanced rules** to expand a simple language into eight keyword groups, two operator lists and eight delimiter sets. XML imports already use this editor. Put a keyword phrase in double quotes to allow line breaks or single quotes to keep it on one line. Multiline matching looks up to 15 rows either side of the visible range, within a 2 MiB scan window.
+
+Use **Folding** to set open, middle and close markers for two code groups and comments. On **Delimiters**, enter alternatives separated by spaces and select **Pair** to match by position. In **Styles & Nesting**, select a comment or delimiter and choose the token groups allowed inside it. Colors accept six hex digits. Leave blank to use the theme.
+
+**Export XML…** writes a new UTF-8 UserLang 2.1 file. NotepadRR parses it again before writing and refuses a lossy conversion of the supported rules. A simple definition expands into advanced rules on export. The optional `nrrFunction` attribute carries the function keyword between NotepadRR installations. Unknown XML fields, comments, custom fonts and formatting are not preserved.
 
 Manual selection overrides file detection. A custom extension overrides a built-in association. Choose **Automatic** to follow the filename again. Custom names appear under **User Defined** in both Language menus and in **Search Languages**. The language file is independent of draft recovery. It accepts up to 512 KiB total and 2,048 keywords per language.
 
@@ -346,6 +350,14 @@ Completion matches prefixes against up to 32,768 characters on each side of the 
 For file completion, type a relative path such as `./src/` in a saved document and press **Control-Space**. Quoted paths, absolute paths and `~/` are also supported. The provider scans at most 8,192 directory entries and returns up to 48 suggestions. It resolves relative paths from the document folder.
 
 **Edit → Function Parameters** (⌥⌘I) shows a local declaration or a known built-in signature and emphasizes the current argument. Use **⌥⌘↑** or **⌥⌘↓** to cycle through up to 32 nearby distinct declarations at the same caret. Hints also appear while typing with auto-completion enabled. Coverage includes Rust, Python, JavaScript, TypeScript, TSX, Go, Swift, Kotlin, Java, C, C++ and C#. The provider uses nearby text and can miss declarations in other files or complex expressions.
+
+#### Import language definitions
+
+Select the intended language on an editable document. Choose **Language → Import completion API XML…** for a Notepad++ AutoComplete file. Keep keyword completion enabled. Call tips support comma-separated arguments in parentheses, overloads, return values and case-insensitive lookup. Use **⌥⌘↑** and **⌥⌘↓** to cycle variants.
+
+Use **Language → Import Function List XML…** for a single parser. Rules can mask comments, delimit classes, filter names in stages and group nested members. Click a result to jump to its name. Built-in detection remains available when the parser returns no results or fails. The regular expression engine supports a subset of Boost syntax.
+
+Use UTF-8 or BOM-marked UTF-16, up to 4 MiB per XML file. The local profile stores up to 16 MiB of serialized definitions. **Language → Reset language imports…** removes both imports for the current language only after confirmation.
 
 #### Function List
 

@@ -242,6 +242,7 @@ impl Pad {
                 restored.store.commands(),
                 extra,
                 caution,
+                definitions::load(&restored.store),
             );
             Ok::<_, String>((restored, primary, windows, settings))
         });
@@ -266,6 +267,10 @@ impl Pad {
                 pad.shortcuts.set_commands(&pad.commands);
                 pad.shortcuts.restore(settings.1, cx);
                 pad.load_macro_library(cx);
+                match settings.6 {
+                    Ok(db) => definitions::install(db),
+                    Err(e) => pad.status = format!("Language definitions unavailable · {e}"),
+                };
                 pad.settings.extra = settings.4;
                 pad.start_update_check(cx);
                 pad.restore_settings(settings.0, w, cx);

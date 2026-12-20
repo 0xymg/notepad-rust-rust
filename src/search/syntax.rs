@@ -58,7 +58,7 @@ pub(super) fn backtracking_pattern(mut input: &str) -> Option<String> {
     while let Some(c) = input.chars().next() {
         if c == '\\' {
             let mut end = input[1..].chars().next().map_or(1, |next| {
-                if classes == 0 && matches!(next, '1'..='9' | 'k') {
+                if classes == 0 && matches!(next, '1'..='9' | 'k' | 'K') {
                     advanced = true;
                 }
                 1 + next.len_utf8()

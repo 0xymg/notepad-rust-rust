@@ -37,7 +37,46 @@ const CLASSES: &[(&str, &str, &str)] = &[
     ("preproc", "Preprocessor", "#include"),
     ("regex", "Regular expression", "[a-z]+"),
     ("title", "Heading", "# Title"),
+    ("@caret", "Caret colour", "┃"),
+    ("@selection", "Selected text colour", "Selected text"),
+    ("@line", "Current line background colour", "Current line"),
+    ("@invisible", "White space symbol", "· →"),
+    ("@margin", "Line number margin", "123"),
+    ("@saved", "Change History saved", "▌"),
+    ("@modified", "Change History modified", "▌"),
+    ("@edge", "Edge colour", "│"),
+    ("@smart", "Smart Highlighting", "occurrence"),
 ];
+
+pub(super) fn channels(key: &str) -> u8 {
+    match key {
+        "@selection" | "@line" | "@smart" => 2,
+        "@caret" | "@saved" | "@modified" | "@edge" | "@invisible" => 1,
+        _ => 3,
+    }
+}
+
+pub(super) fn widget(name: &str) -> Option<&'static str> {
+    CLASSES
+        .iter()
+        .find(|(k, label, _)| k.starts_with('@') && label.eq_ignore_ascii_case(name))
+        .map(|t| t.0)
+}
+pub(in crate::editor) fn widget_colors() -> [Option<u32>; 9] {
+    let p = applied();
+    let get = |key| p.get("", key);
+    [
+        get("@caret").foreground,
+        get("@selection").background,
+        get("@line").background,
+        get("@invisible").foreground,
+        get("@margin").foreground,
+        get("@margin").background,
+        get("@saved").foreground,
+        get("@modified").foreground,
+        get("@edge").foreground,
+    ]
+}
 
 fn decorate<T: Styled + FluentBuilder>(item: T, style: TokenStyle) -> T {
     let flags = style.font.unwrap_or(0);
@@ -46,6 +85,7 @@ fn decorate<T: Styled + FluentBuilder>(item: T, style: TokenStyle) -> T {
         .when(flags & 1 != 0, |s| s.font_weight(FontWeight::BOLD))
         .when(flags & 2 != 0, |s| s.italic())
         .when(flags & 4 != 0, |s| s.underline())
+        .when(flags & 8 != 0, |s| s.line_through())
 }
 
 impl Settings {
@@ -54,7 +94,7 @@ impl Settings {
     }
 }
 
-pub(super) fn parse_color(value: &str) -> Result<Option<u32>, ()> {
+pub(in crate::editor) fn parse_color(value: &str) -> Result<Option<u32>, ()> {
     let value = value.trim();
     if value.is_empty() {
         return Ok(None);
@@ -67,6 +107,8 @@ pub(super) fn parse_color(value: &str) -> Result<Option<u32>, ()> {
 }
 
 pub(super) struct Designer {
+    skipped: Vec<String>,
+    report_page: usize,
     original: Rc<Palette>,
     draft: Palette,
     language: &'static str,
@@ -156,6 +198,8 @@ impl Pad {
             .collect();
         let original = applied();
         let mut designer = Designer {
+            skipped: vec![],
+            report_page: 0,
             draft: (*original).clone(),
             original,
             language: "",
@@ -228,7 +272,9 @@ impl Pad {
                     return;
                 };
                 match result {
-                    Ok(theme) => {
+                    Ok((theme, skipped)) => {
+                        form.skipped = skipped;
+                        form.report_page = 0;
                         form.draft = theme;
                         form.refresh(w, cx);
                         form.message = "Theme imported. Apply to replace saved styles.";
@@ -304,7 +350,16 @@ impl Pad {
                 item(("theme-language", i), form.language == id, label).on_click(cx.listener(
                     move |p, _, w, cx| {
                         if let Some(s) = p.settings.designer.as_mut() {
-                            s.select(id, if id == languages::PLAIN { 0 } else { s.token }, w, cx);
+                            s.select(
+                                id,
+                                if id == languages::PLAIN || s.key().starts_with('@') {
+                                    0
+                                } else {
+                                    s.token
+                                },
+                                w,
+                                cx,
+                            );
                         }
                         cx.notify();
                     },
@@ -315,6 +370,7 @@ impl Pad {
             scroll("style-classes").children(
                 CLASSES
                     .iter()
+                    .take_while(|t| form.language.is_empty() || !t.0.starts_with('@'))
                     .enumerate()
                     .take(if form.language == languages::PLAIN {
                         1
@@ -337,58 +393,77 @@ impl Pad {
         let preview = form.preview(cx);
         let flags = preview.font.unwrap_or_default();
         let right = div()
+            .id("style-details")
+            .max_h(px(280.))
+            .overflow_y_scroll()
             .flex()
             .flex_1()
             .min_w(px(280.))
             .flex_col()
             .gap_2()
             .child(
-                row().children(["Foreground", "Background"].into_iter().enumerate().map(
-                    |(i, label)| {
-                        let color = if i == 0 {
-                            preview.foreground.unwrap_or(c.ink)
-                        } else {
-                            preview.background.unwrap_or(c.bg)
-                        };
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .gap_1()
-                            .child(tr(label))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .size(px(21.))
-                                            .rounded_sm()
-                                            .border_1()
-                                            .border_color(rgb(c.line))
-                                            .bg(rgb(color)),
-                                    )
-                                    .child(
-                                        Input::new(&form.fields[i]).aria_label(tr(label)).flex_1(),
-                                    ),
-                            )
-                    },
-                )),
+                row().children(
+                    ["Foreground", "Background"]
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(i, _)| channels(form.key()) & (1 << i) != 0)
+                        .map(|(i, label)| {
+                            let color = if i == 0 {
+                                preview.foreground.unwrap_or(c.ink)
+                            } else {
+                                preview.background.unwrap_or(c.bg)
+                            };
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .gap_1()
+                                .child(tr(label))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .size(px(21.))
+                                                .rounded_sm()
+                                                .border_1()
+                                                .border_color(rgb(c.line))
+                                                .bg(rgb(color)),
+                                        )
+                                        .child(
+                                            Input::new(&form.fields[i])
+                                                .aria_label(tr(label))
+                                                .flex_1(),
+                                        ),
+                                )
+                        }),
+                ),
             )
-            .child(
-                row().children([("Bold", 1u8), ("Italic", 2u8), ("Underline", 4u8)].map(
-                    |(label, bit)| {
-                        button(label, flags & bit != 0).on_click(cx.listener(move |p, _, _, cx| {
-                            if let Some(s) = p.settings.designer.as_mut() {
-                                s.font = Some(flags ^ bit);
-                                s.message = "";
-                            }
-                            cx.notify();
-                        }))
-                    },
-                )),
-            )
+            .when(!form.key().starts_with('@'), |el| {
+                el.child(
+                    row().children(
+                        [
+                            ("Bold", 1u8),
+                            ("Italic", 2u8),
+                            ("Underline", 4u8),
+                            ("Strike", 8u8),
+                        ]
+                        .map(|(label, bit)| {
+                            button(label, flags & bit != 0).on_click(cx.listener(
+                                move |p, _, _, cx| {
+                                    if let Some(s) = p.settings.designer.as_mut() {
+                                        s.font = Some(flags ^ bit);
+                                        s.message = "";
+                                    }
+                                    cx.notify();
+                                },
+                            ))
+                        }),
+                    ),
+                )
+            })
             .child(tr("Preview"))
             .child(decorate(
                 div()
@@ -417,6 +492,8 @@ impl Pad {
                         |p, _, w, cx| {
                             if let Some(s) = p.settings.designer.as_mut() {
                                 s.draft = Palette::default();
+                                s.skipped.clear();
+                                s.report_page = 0;
                                 s.refresh(w, cx);
                                 s.message = "Apply to restore built-in colors.";
                             }
@@ -445,7 +522,39 @@ impl Pad {
                     } else {
                         form.message
                     })),
-            );
+            )
+            .when(!form.skipped.is_empty(), |el| {
+                let pages = form.skipped.len().div_ceil(20);
+                el.child(
+                    row()
+                        .child(format!(
+                            "Unmapped or merged ({}) · {} / {}",
+                            form.skipped.len(),
+                            form.report_page + 1,
+                            pages
+                        ))
+                        .children([("Previous", -1isize), ("Next", 1)].map(|(label, step)| {
+                            button(label, false).on_click(cx.listener(move |p, _, _, cx| {
+                                if let Some(s) = p.settings.designer.as_mut() {
+                                    s.report_page =
+                                        s.report_page.saturating_add_signed(step).min(pages - 1);
+                                    cx.notify()
+                                }
+                            }))
+                        })),
+                )
+                .children(
+                    form.skipped
+                        .iter()
+                        .skip(20 * form.report_page)
+                        .take(20)
+                        .map(|name| {
+                            div()
+                                .flex_shrink_0()
+                                .child(name.chars().take(180).collect::<String>())
+                        }),
+                )
+            });
         row()
             .items_start()
             .child(left)
@@ -457,6 +566,42 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn widget_preview_stays_local_until_apply() {
+        use super::*;
+        let initial = applied();
+        let mut draft = (*initial).clone();
+        let before = widget_colors();
+        for (i, key) in [
+            "@caret",
+            "@selection",
+            "@line",
+            "@invisible",
+            "@margin",
+            "@saved",
+            "@modified",
+            "@edge",
+        ]
+        .iter()
+        .enumerate()
+        {
+            draft.set(
+                "",
+                key,
+                TokenStyle {
+                    foreground: Some(i as u32),
+                    background: Some(i as u32 + 10),
+                    font: None,
+                },
+            );
+        }
+        assert_eq!(widget_colors(), before);
+        install(Rc::new(draft));
+        assert_eq!(widget_colors(), [0, 11, 12, 3, 4, 14, 5, 6, 7].map(Some));
+        install(initial);
+        assert_eq!(widget_colors(), before);
+    }
+
     #[test]
     fn hex_fields_require_six_digits_or_inherit() {
         assert_eq!(super::parse_color(" #abcDef "), Ok(Some(0xabcdef)));

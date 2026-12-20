@@ -136,7 +136,7 @@ fn alternatives(words: &[String], word_boundaries: bool, prefix: bool) -> String
                 ""
             };
             let phrase = word
-                .split(' ')
+                .split([' ', '\t'])
                 .map(regex::escape)
                 .collect::<Vec<_>>()
                 .join(r"[\t ]+");
@@ -226,6 +226,7 @@ struct Grammar {
     fold_compact: bool,
     has_folds: bool,
     multiline: bool,
+    phrases: Vec<(Regex, usize)>,
 }
 
 impl Grammar {
@@ -380,7 +381,23 @@ impl Grammar {
             .iter()
             .any(|region| !region.open.is_empty() && !region.close.is_empty() && !region.eol)
             || (!grammar.comments[0].is_empty() && !grammar.comments[1].is_empty());
+        let mut phrases = Vec::new();
+        for (i, words) in grammar.keywords.iter().enumerate() {
+            let multi: Vec<_> = words.iter().filter(|s| s.contains(' ')).cloned().collect();
+            if multi.is_empty() {
+                continue;
+            }
+            let pattern =
+                alternatives(&multi, true, grammar.prefix[i]).replace(r"[\t ]+", r"[\r\n\t ]+");
+            let re = RegexBuilder::new(&pattern)
+                .case_insensitive(def.ignore_case)
+                .size_limit(2 * 1024 * 1024)
+                .build()
+                .map_err(|e| e.to_string())?;
+            phrases.push((re, i));
+        }
         Ok(Self {
+            phrases,
             matchers,
             regions,
             styles: grammar.styles.clone(),
@@ -541,6 +558,87 @@ impl Lexer {
         row
     }
 
+    // Include surrounding lines for clipped viewport requests. Never feed joined
+    // lines to the normal scanner: doing so would extend line comments.
+    fn cross_line(
+        &self,
+        first: usize,
+        last: usize,
+        states: &mut Vec<RowState>,
+    ) -> Vec<(Range<usize>, Class)> {
+        if self.rules.phrases.is_empty() {
+            return vec![];
+        }
+        let start = first.saturating_sub(15);
+        let end = (last + 16).min(self.text.lines_len());
+        let base = self.text.line_start_offset(start);
+        let stop = self.text.line_end_offset(end - 1);
+        if stop.saturating_sub(base) > 2 * 1024 * 1024 {
+            return vec![];
+        }
+        let source = self.text.slice(base..stop).to_string();
+        let mut matches = Vec::new();
+        for (re, i) in &self.rules.phrases {
+            for m in re.find_iter(&source) {
+                if m.as_str().contains('\n')
+                    && m.as_str().bytes().filter(|b| *b == b'\n').count() <= 15
+                {
+                    matches.push((base + m.start()..base + m.end(), *i));
+                }
+            }
+        }
+        if matches.is_empty() {
+            return vec![];
+        }
+        matches.sort_by_key(|(r, i)| (r.start, *i));
+        if self.rules.multiline {
+            self.cache(states, start)
+        }
+        let mut stack = states
+            .get(start.wrapping_sub(1))
+            .map(|r| r.stack.clone())
+            .unwrap_or_default();
+        let mut protected = vec![];
+        for line in start..end {
+            let offset = self.text.line_start_offset(line);
+            stack = self
+                .scan(line, stack, |r, class| {
+                    if matches!(
+                        class,
+                        Class::Delimiter(_) | Class::LineComment | Class::Comment
+                    ) {
+                        protected.push((
+                            offset + r.start..offset + r.end,
+                            self.rules
+                                .styles
+                                .get(class.colors().0)
+                                .map_or(0, |s| s.nesting),
+                        ));
+                    }
+                })
+                .stack;
+        }
+        let mut cursor = 0;
+        matches
+            .into_iter()
+            .filter_map(|(r, i)| {
+                if r.start < cursor {
+                    return None;
+                }
+                let first = protected.partition_point(|(s, _)| s.end <= r.start);
+                if protected[first..]
+                    .iter()
+                    .take_while(|(s, _)| s.start < r.end)
+                    .any(|(_, mask)| mask & (1 << (10 + i)) == 0)
+                {
+                    return None;
+                }
+                cursor = r.end;
+                Some((r, Class::Keyword(i)))
+            })
+            .collect()
+    }
+
     fn cache(&self, states: &mut Vec<RowState>, through: usize) {
         while states.len() < through {
             let stack = states
@@ -582,6 +680,7 @@ impl InputHighlighter for Lexer {
         let first = self.text.offset_to_point(range.start).row;
         let last = self.text.offset_to_point(range.end - 1).row;
         let mut states = self.states.borrow_mut();
+        let phrases = self.cross_line(first, last, &mut states);
         if self.rules.multiline {
             self.cache(&mut states, first);
         }
@@ -605,7 +704,19 @@ impl InputHighlighter for Lexer {
         for i in first..=last {
             let offset = self.text.line_start_offset(i);
             let row = self.scan(i, stack, |span, class| {
-                emit(offset + span.start..offset + span.end, class)
+                let mut pos = offset + span.start;
+                let end = offset + span.end;
+                let idx = phrases.partition_point(|(s, _)| s.end <= pos);
+                for (s, k) in phrases[idx..].iter().take_while(|(s, _)| s.start < end) {
+                    if pos < s.start {
+                        emit(pos..s.start, class)
+                    }
+                    emit(pos.max(s.start)..end.min(s.end), *k);
+                    pos = end.min(s.end);
+                }
+                if pos < end {
+                    emit(pos..end, class)
+                }
             });
             stack = row.stack.clone();
             if i == states.len() {
@@ -832,6 +943,32 @@ mod tests {
         assert!(runs.contains(&("\\]", Class::Delimiter(0))));
         assert!(runs.contains(&("prelude", Class::Keyword(1))));
         assert!(row.stack.is_empty());
+    }
+
+    #[test]
+    fn multiline_phrases_respect_nested_regions_and_clipped_views() {
+        let src = "END\r\n  IF\n/* end\nif */\n{end\nif}\n[end\nif]\n// end\nif";
+        let lexer = Lexer {
+            id: "demo".into(),
+            rules: Rc::new(grammar()),
+            text: Rope::from(src),
+            states: RefCell::default(),
+        };
+        let found = lexer.cross_line(1, 1, &mut vec![]);
+        assert_eq!(
+            found
+                .iter()
+                .map(|(r, _)| &src[r.clone()])
+                .collect::<Vec<_>>(),
+            ["END\r\n  IF", "end\nif"]
+        );
+        assert_eq!(found[1].0.start, src.find("[end").unwrap() + 1);
+        let theme = gpui_kit::component::highlighter::HighlightTheme::default_light();
+        let i = src.find("IF").unwrap();
+        assert_eq!(
+            lexer.styles(&(i..i + 2), theme.as_ref())[0].1.color,
+            Some(rgb(0x0345ab).into())
+        );
     }
 
     #[test]

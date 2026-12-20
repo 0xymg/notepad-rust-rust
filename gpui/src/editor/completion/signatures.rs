@@ -19,17 +19,20 @@ impl HoverProvider for Provider {
         let text = text.clone();
         let language = self.0.clone();
         let index = self.1;
+        let api = super::definitions::api(&language);
         cx.background_spawn(async move {
-            Ok(hint_at(&text, offset, &language, index).map(|markdown| {
-                let position = text.offset_to_position(offset);
-                Hover {
-                    contents: HoverContents::Markup(MarkupContent {
-                        kind: MarkupKind::Markdown,
-                        value: markdown,
-                    }),
-                    range: Some(lsp_types::Range::new(position, position)),
-                }
-            }))
+            Ok(
+                with_api(&text, offset, &language, index, api.as_deref()).map(|markdown| {
+                    let position = text.offset_to_position(offset);
+                    Hover {
+                        contents: HoverContents::Markup(MarkupContent {
+                            kind: MarkupKind::Markdown,
+                            value: markdown,
+                        }),
+                        range: Some(lsp_types::Range::new(position, position)),
+                    }
+                }),
+            )
         })
     }
 }
@@ -354,7 +357,17 @@ fn render(name: &str, params: &[String], argument: usize, keyword: Option<&str>)
 fn hint(text: &Rope, offset: usize, language: &str) -> Option<String> {
     hint_at(text, offset, language, 0)
 }
+#[cfg(test)]
 fn hint_at(text: &Rope, offset: usize, language: &str, index: i32) -> Option<String> {
+    with_api(text, offset, language, index, None)
+}
+fn with_api(
+    text: &Rope,
+    offset: usize,
+    language: &str,
+    index: i32,
+    api: Option<&super::definitions::Api>,
+) -> Option<String> {
     if offset > text.len() || !text.is_char_boundary(offset) {
         return None;
     }
@@ -389,6 +402,9 @@ fn hint_at(text: &Rope, offset: usize, language: &str, index: i32) -> Option<Str
             (text.slice(lo..end).to_string(), lo)
         });
         let mut variants = declarations(source, lo + frame.at - *base, name, language);
+        let imported = api.and_then(|api| api.signatures(name)).unwrap_or_default();
+        let local = variants.len();
+        variants.extend(imported.iter().map(|v| v.params.clone()));
         if variants.is_empty()
             && let Some(params) = builtin(language, name)
         {
@@ -406,7 +422,12 @@ fn hint_at(text: &Rope, offset: usize, language: &str, index: i32) -> Option<Str
                         && name.trim().chars().all(identifier))
                     .then_some(name.trim())
                 });
-            let tip = render(name, params, frame.argument, keyword);
+            let mut tip = render(name, params, frame.argument, keyword);
+            if let Some(v) = selected.checked_sub(local).and_then(|i| imported.get(i))
+                && !v.result.is_empty()
+            {
+                tip = format!("{tip} → {}", code(&v.result));
+            }
             return Some(if variants.len() > 1 {
                 format!("{} / {}  ·  {tip}", selected + 1, variants.len())
             } else {
@@ -421,6 +442,20 @@ fn hint_at(text: &Rope, offset: usize, language: &str, index: i32) -> Option<Str
 mod tests {
     use super::*;
 
+    #[test]
+    fn imported_api_tracks_active_argument_and_overloads() {
+        let api=crate::editor::definitions::parse_api(r#"<NotepadPlus><AutoComplete language="Demo"><Environment ignoreCase="yes"/><KeyWord name="draw" func="yes"><Overload retVal="void"><Param name="x"/><Param name="y"/></Overload><Overload retVal="Color"><Param name="width"/><Param name="height"/></Overload></KeyWord></AutoComplete></NotepadPlus>"#).unwrap();
+        let text = Rope::from("DRAW(other(2, 1), ");
+        let tip = super::with_api(&text, text.len(), "demo", -1, Some(&api)).unwrap();
+        assert!(
+            tip.contains("2 / 2")
+                && tip.contains("height")
+                && tip.contains("**")
+                && tip.contains("Color"),
+            "{tip}"
+        );
+        assert!(hint(&text, text.len(), "demo").is_none());
+    }
     #[test]
     fn overloads_cycle_in_both_directions_and_deduplicate() {
         let src = "int draw(int x);\nint draw(int x);\nint draw(double x, int y);\ndraw(";

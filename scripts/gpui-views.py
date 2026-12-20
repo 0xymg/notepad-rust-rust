@@ -61,6 +61,9 @@ if not marker.exists() or marker.read_bytes() != signature:
         self.nrr_closer = closer;
     }
 
+    pub fn nrr_set_palette(&mut self, read: fn() -> [Option<u32>; 9]) {
+        self.nrr_palette = Some(read);
+    }
     pub fn nrr_set_display(&mut self, width:u8, column:u16, cx:&mut Context<Self>) {
         self.nrr_caret_width = width.clamp(1,4);
         self.nrr_edge = column;
@@ -191,6 +194,7 @@ if not marker.exists() or marker.read_bytes() != signature:
     pub(super) nrr_line_base: usize,
     pub(super) nrr_change_marker: Option<std::rc::Rc<dyn Fn(usize)->Option<bool>>>,
     pub(super) nrr_caret_width: u8,
+    pub(super) nrr_palette: Option<fn() -> [Option<u32>; 9]>,
     pub(super) nrr_edge: u16,
     nrr_pairs: Option<crate::input::LanguageConfig>,
     nrr_closer: Option<fn(&ropey::Rope, usize) -> Option<String>>,
@@ -200,11 +204,24 @@ if not marker.exists() or marker.read_bytes() != signature:
             nrr_line_base: 0,
             nrr_change_marker: None,
             nrr_caret_width: 1,
+            nrr_palette: None,
             nrr_edge: 0,
             nrr_pairs: None,
             nrr_closer: None,
             text_align: TextAlign::Left,""")
     text = text.replace('pub(crate) text_align: TextAlign,', 'pub(crate) nrr_symbols: u8,\n    pub(crate) nrr_classic_mac: bool,\n    pub(crate) nrr_rtl: Option<bool>,\n    pub(crate) text_align: TextAlign,')
+    setter = "pub fn set_editor_style(&mut self, style: InputEditorStyle) {"
+    assert setter in text
+    text = text.replace(setter, """pub fn set_editor_style(&mut self, mut style: InputEditorStyle) {
+        if let Some(read) = self.nrr_palette {
+            let colors = read();
+            if let Some(v) = colors[0] { style.caret = gpui::rgb(v).into(); }
+            if let Some(v) = colors[1] { style.selection = gpui::rgb(v).into(); }
+            if let Some(v) = colors[2] { style.editor_active_line = Some(gpui::rgb(v).into()); }
+            if let Some(v) = colors[3] { style.editor_invisible = Some(gpui::rgb(v).into()); }
+            if let Some(v) = colors[4] { style.muted_foreground = gpui::rgb(v).into(); }
+            if let Some(v) = colors[5] { style.editor_gutter_background = Some(gpui::rgb(v).into()); }
+        }""")
     path.write_text(text.replace('text_align: TextAlign::Left,', 'nrr_symbols: 0,\n            nrr_classic_mac: false,\n            nrr_rtl: None,\n            text_align: TextAlign::Left,'))
     element = dest / "src/input/base/element.rs"
     text = element.read_text()
@@ -222,7 +239,7 @@ if not marker.exists() or marker.read_bytes() != signature:
                 if let Some(saved) = self.state.read(cx).nrr_change_marker.as_ref().and_then(|f| f(buffer_line)) {
                     window.paint_quad(fill(
                         Bounds::new(point(gutter_bounds.origin.x + px(1.),y), size(px(3.),height)),
-                        gpui::rgb(if saved {0x22b574} else {0xe79b27}),
+                        gpui::rgb(self.state.read(cx).nrr_palette.and_then(|get| get()[if saved {6} else {7}]).unwrap_or(if saved {0x22b574} else {0xe79b27})),
                     ));
                 }
                 let x = line_number_x(&prepaint.last_layout, folding, line_no.width);"""),
@@ -235,7 +252,7 @@ if not marker.exists() or marker.read_bytes() != signature:
                     + prepaint.last_layout.space_width * (edge as f32);
                 window.paint_quad(fill(
                     Bounds::new(point(x, bounds.top()), size(px(1.), bounds.size.height)),
-                    editor_style.muted_foreground.opacity(0.35),
+                    self.state.read(cx).nrr_palette.and_then(|get| get()[8]).map(|v| gpui::Hsla::from(gpui::rgb(v))).unwrap_or_else(|| editor_style.muted_foreground.opacity(0.35)),
                 ));
             }
             // Paint indent guides

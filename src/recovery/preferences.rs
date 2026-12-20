@@ -314,6 +314,12 @@ impl Store {
         self.read_options::<Preferences>(FILE)?.validate()
     }
 
+    pub fn language_xml(&self) -> io::Result<BTreeMap<String, String>> {
+        self.read_bounded("language-xml-v1.json", 16 * 1024 * 1024)
+    }
+    pub fn save_language_xml(&self, xml: &BTreeMap<String, String>) -> io::Result<()> {
+        self.write_bounded("language-xml-v1.json", xml, 16 * 1024 * 1024)
+    }
     pub fn commands(&self) -> io::Result<BTreeMap<String, String>> {
         self.read_bounded("commands-v1.json", 64 * 1024)
     }
@@ -576,6 +582,32 @@ mod tests {
             crate::files::encode("A", NewEncoding::Utf16Be.label()).unwrap(),
             [254, 255, 0, 65]
         );
+    }
+
+    #[test]
+    fn language_imports_survive_restart_and_refuse_oversized_replacements() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = BTreeMap::from([
+            ("api/rust".to_string(), "<NotepadPlus/>".to_string()),
+            ("list/python".to_string(), "İzmir".to_string()),
+        ]);
+        {
+            let store = Store::open(dir.path().to_owned()).unwrap().store;
+            assert!(store.language_xml().unwrap().is_empty());
+            store.save_language_xml(&data).unwrap();
+        }
+        let store = Store::open(dir.path().to_owned()).unwrap().store;
+        assert_eq!(store.language_xml().unwrap(), data);
+        assert!(
+            store
+                .save_language_xml(&BTreeMap::from([(
+                    "api/test".into(),
+                    "a".repeat(16 * 1024 * 1024)
+                )]))
+                .is_err()
+        );
+        assert_eq!(store.language_xml().unwrap(), data);
+        assert!(store.languages().unwrap().is_empty());
     }
 
     #[test]

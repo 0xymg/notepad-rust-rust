@@ -69,6 +69,9 @@ impl Local {
         if let Some(def) = udl::find(defs, id) {
             words = format!("{} {}", def.keywords, def.function_word);
         }
+        if let Some(api) = definitions::api(id) {
+            words.push_str(&api.names);
+        }
         words.push_str(match id {
             "typescript" | "tsx" => " interface type implements readonly public private protected declare namespace keyof unknown number string boolean",
             "swift" => " func let var guard import protocol extension defer throws async await",
@@ -226,7 +229,7 @@ pub(super) fn configure(
         provider.directory = source.and_then(Path::parent).map(Path::to_owned);
         Rc::new(provider) as Rc<dyn CompletionProvider>
     });
-    lsp.hover_provider = (!paged && signatures::supported(id))
+    lsp.hover_provider = (!paged && (signatures::supported(id) || definitions::api(id).is_some()))
         .then(|| Rc::new(signatures::Provider(id.to_owned(), 0)) as Rc<dyn HoverProvider>);
 }
 

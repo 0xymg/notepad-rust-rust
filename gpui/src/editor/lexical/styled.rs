@@ -56,6 +56,10 @@ impl HighlightStyleResolver for Resolver<'_> {
             } else {
                 FontStyle::Normal
             });
+            style.strikethrough = (flags & 8 != 0).then_some(gpui_kit::StrikethroughStyle {
+                thickness: px(1.),
+                ..Default::default()
+            });
             style.underline = (flags & 4 != 0).then_some(UnderlineStyle {
                 thickness: px(1.),
                 ..Default::default()
@@ -137,7 +141,7 @@ mod tests {
             TokenStyle {
                 foreground: Some(0x001122),
                 background: Some(0x334455),
-                font: Some(7),
+                font: Some(15),
             },
         );
         let mut resolver = Resolver {
@@ -152,6 +156,7 @@ mod tests {
         assert_eq!(style.font_weight, Some(FontWeight::BOLD));
         assert_eq!(style.font_style, Some(FontStyle::Italic));
         assert!(style.underline.is_some());
+        assert!(style.strikethrough.is_some());
         resolver.language = "cpp";
         assert_eq!(resolver.style("function.method"), None);
     }

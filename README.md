@@ -34,6 +34,13 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.41
+
+- Import completion APIs and Function List definitions from the **Language** menu. Browse overloads with **⌥⌘↑** and **⌥⌘↓**.
+- Edit keyword groups, nesting, fold markers and colors in **Define your language…**, then exchange definitions as XML.
+- Set caret, selection, gutter and change marker colors in **Style Configurator**. Review merged and unsupported entries before applying a theme.
+- See the [93 reference languages and their highlighters](docs/language-coverage.md).
+
 ## What's new in 0.9.40
 
 - Pick a default folder, set a large-file threshold or configure a synced settings folder. See the [preferences guide](docs/guide.md#desktop-preferences-in-0940).

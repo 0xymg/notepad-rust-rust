@@ -12,7 +12,7 @@ const MAX_BYTES: u64 = 1024 * 1024;
 pub struct TokenStyle {
     pub foreground: Option<u32>,
     pub background: Option<u32>,
-    // Notepad++ fontStyle bits. None inherits the theme, zero explicitly clears all three.
+    // Notepad++ fontStyle bits. None inherits the theme, zero explicitly clears all four.
     pub font: Option<u8>,
 }
 
@@ -69,7 +69,7 @@ impl Palette {
                     token.len() > 64
                         || s.foreground.is_some_and(|x| x > 0xffffff)
                         || s.background.is_some_and(|x| x > 0xffffff)
-                        || s.font.is_some_and(|x| x > 7)
+                        || s.font.is_some_and(|x| x > 15)
                 })
             {
                 return Err(io::Error::other("Invalid syntax style"));
@@ -104,7 +104,7 @@ mod tests {
         let global = TokenStyle {
             foreground: Some(0),
             background: Some(0xffcc00),
-            font: Some(7),
+            font: Some(15),
         };
         palette.set("", "keyword", global);
         palette.set(
@@ -129,7 +129,7 @@ mod tests {
             "rust",
             "keyword",
             TokenStyle {
-                font: Some(8),
+                font: Some(16),
                 ..global
             },
         );

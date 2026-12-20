@@ -1,6 +1,7 @@
 //! A document-local, revision-checked function list. Work is scheduled only
 //! while the panel is open. An edit supersedes any pending scan.
 use super::*;
+pub(super) mod custom;
 use input::{Input, InputState, RopeExt};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -147,6 +148,21 @@ fn from_tree(name: &str, text: &str) -> Option<Vec<Symbol>> {
     Some(symbols)
 }
 
+fn scan_with_import(
+    id: &str,
+    text: &str,
+    def: Option<&UserLanguage>,
+    xml: Option<&str>,
+) -> Vec<Symbol> {
+    if let Some(xml) = xml
+        && let Ok(parsed) = custom::parse(xml).and_then(|p| p.symbols(text))
+        && !parsed.is_empty()
+    {
+        return parsed;
+    }
+    scan(id, text, def)
+}
+
 fn scan(id: &str, text: &str, custom: Option<&UserLanguage>) -> Vec<Symbol> {
     #[cfg(feature = "syntax")]
     if let Some(parsed) = lexical::structure::analyze(id, text, MAX_SYMBOLS) {
@@ -183,6 +199,12 @@ fn scan(id: &str, text: &str, custom: Option<&UserLanguage>) -> Vec<Symbol> {
     {
         return items;
     }
+    #[cfg(feature = "syntax")]
+    let masked = languages::mode(id)
+        .filter(|m| m.engine == languages::Engine::Syntect)
+        .and_then(|_| gpui_kit::component::highlighter::syntect_code(id, text));
+    #[cfg(feature = "syntax")]
+    let text = masked.as_deref().unwrap_or(text);
     static DECL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^\s*(?:(?:pub|export|public|private|static|async|local|override|final|protected|open|abstract|default)\s+)*(fn|function|func|fun|def|defp|defmodule|class|struct|trait|enum|interface|sub|procedure|proc|module|task|macro|contract|model|service|message)\s+([\pL_$][\w$.:!?-]*)").unwrap()
     });
@@ -308,6 +330,7 @@ impl Pad {
         let rope = state.text().clone();
         let lang = key.2.clone();
         let def = udl::find(&self.definitions, &lang).cloned();
+        let parser = definitions::functions(&lang);
         panel.note = "Indexing…";
         panel.task = Some(cx.spawn(async move |view, cx| {
             if debounce {
@@ -316,7 +339,10 @@ impl Pad {
                     .await;
             }
             let symbols = cx
-                .background_spawn(async move { scan(&lang, &rope.to_string(), def.as_ref()) })
+                .background_spawn(async move {
+                    let text = rope.to_string();
+                    scan_with_import(&lang, &text, def.as_ref(), parser.as_deref())
+                })
                 .await;
             let _ = view.update(cx, |p, cx| {
                 if let Some(panel) = &mut p.outline
@@ -500,6 +526,34 @@ mod tests {
 
     #[cfg(feature = "syntax")]
     #[test]
+    fn invalid_or_empty_import_keeps_builtin_navigation() {
+        for xml in [
+            "<invalid>",
+            r#"<NotepadPlus><functionList><parser><function mainExpr="["/></parser></functionList></NotepadPlus>"#,
+            r#"<NotepadPlus><functionList><parser><function mainExpr="absent"/></parser></functionList></NotepadPlus>"#,
+        ] {
+            let code = "// ç\nfn here() {}";
+            let items = super::scan_with_import("rust", code, None, Some(xml));
+            assert_eq!(items[0].name, "here");
+            assert_eq!(items[0].offset, code.find("here").unwrap());
+        }
+    }
+
+    #[test]
+    fn xml_ranges_keep_nested_symbol_offsets_after_unicode_comments() {
+        let xml = r#"<NotepadPlus><functionList><parser commentExpr="//[^\n]*"><classRange mainExpr="class\s+\w+" openSymbole="\{" closeSymbole="\}"><className><nameExpr expr="\w+$"/></className><function mainExpr="fn\s+\w+"><functionName><funcNameExpr expr="\w+$"/></functionName></function></classRange><function mainExpr="fn\s+\w+"><functionName><nameExpr expr="\w+$"/></functionName></function></parser></functionList></NotepadPlus>"#;
+        let s = "// ç fn fake\nclass A { fn one {} class B { fn iç {} } }\nfn top";
+        let result = super::custom::parse(xml).unwrap().symbols(s).unwrap();
+        assert_eq!(
+            result.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["A", "A › one", "A › B", "A › B › iç", "top"]
+        );
+        assert_eq!(result[3].offset, s.find("iç").unwrap());
+        assert_eq!(result[4].line, 3);
+        assert!(super::custom::parse("<parser/>").is_err());
+    }
+    #[cfg(feature = "syntax")]
+    #[test]
     fn line_oriented_symbols_link_to_their_declarations() {
         type Expected = (&'static str, usize, &'static str);
         type Case = (&'static str, &'static str, &'static [Expected]);
@@ -568,6 +622,30 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].name, "run");
     }
+    #[cfg(feature = "syntax")]
+    #[test]
+    fn multiline_comments_hide_declarations_in_three_engines() {
+        for (id, source) in [
+            (
+                "rust",
+                "/* ç\nfn hidden() {}\n*/\nfn visible() {\n  display();\n}\n",
+            ),
+            (
+                "actionscript",
+                "/* ç\nfunction hidden() {}\n*/\nfunction visible() {\n  display();\n}\n",
+            ),
+            (
+                "autoit",
+                "#cs ç\nFunc hidden()\n#ce\nFunc visible()\n  display()\nEndFunc\n",
+            ),
+        ] {
+            let items = scan(id, source, None);
+            assert_eq!(items.len(), 1, "{id} {items:?}");
+            assert_eq!(items[0].name, "visible", "{id}");
+            assert_eq!(items[0].offset, source.find("visible").unwrap());
+        }
+    }
+
     #[cfg(feature = "syntax")]
     #[test]
     fn parsed_symbols_ignore_comments_and_strings() {

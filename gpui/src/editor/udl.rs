@@ -5,6 +5,7 @@ use rspad::recovery::preferences::{UserLanguageGrammar, UserNumbers};
 use std::collections::HashSet;
 use std::path::Path;
 
+mod advanced;
 #[cfg(feature = "syntax")]
 pub(super) mod grammar;
 mod xml;
@@ -139,13 +140,13 @@ fn validate_all(
 }
 
 pub(super) struct Designer {
-    comments: bool,
+    page: usize,
     fields: [Entity<InputState>; 7],
     number_fields: [Entity<InputState>; 7],
     decimal_separator: u8,
     original: Option<String>,
     ignore_case: bool,
-    grammar: Option<UserLanguageGrammar>,
+    advanced: Option<advanced::Advanced>,
     confirm: bool,
     message: String,
 }
@@ -202,15 +203,15 @@ impl Designer {
             fields,
             number_fields,
             decimal_separator,
-            comments: false,
+            page: 0,
             original,
             ignore_case: d.ignore_case,
-            grammar: d.grammar,
+            advanced: d.grammar.map(|g| advanced::Advanced::new(g, w, cx)),
             confirm: false,
             message: String::new(),
         }
     }
-    fn read(&self, cx: &App) -> UserLanguage {
+    fn read(&self, cx: &App) -> Result<UserLanguage, String> {
         let [
             name,
             extensions,
@@ -235,11 +236,11 @@ impl Designer {
                 lists,
                 decimal_separator: self.decimal_separator,
             });
-        let mut grammar = self.grammar.clone();
+        let mut grammar = self.advanced.as_ref().map(|a| a.read(cx)).transpose()?;
         if let Some(g) = &mut grammar {
             g.decimal_separator = self.decimal_separator;
         }
-        UserLanguage {
+        let mut d = UserLanguage {
             name,
             numbers,
             extensions,
@@ -250,64 +251,75 @@ impl Designer {
             function_word,
             ignore_case: self.ignore_case,
             grammar,
+        };
+        if let Some(g) = &d.grammar {
+            d.keywords = g
+                .keywords
+                .iter()
+                .flatten()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let marker = |i: usize| {
+                g.comments[i]
+                    .first()
+                    .filter(|s| !s.chars().any(char::is_whitespace))
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            d.line_comment = marker(0);
+            d.block_start = marker(3);
+            d.block_end = marker(4);
+            if d.block_start.is_empty() || d.block_end.is_empty() {
+                d.block_start.clear();
+                d.block_end.clear()
+            }
         }
-    }
-
-    fn keyword_groups(&self, colors: chrome::Colors) -> Option<AnyElement> {
-        let grammar = self.grammar.as_ref()?;
-        let rows = grammar
-            .keywords
-            .iter()
-            .enumerate()
-            .filter(|(_, words)| !words.is_empty());
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .children(rows.map(|(i, words)| {
-                    let key = format!("KEYWORDS{}", i + 1);
-                    let style = grammar.styles.get(&key);
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap_2()
-                        .child(
-                            div()
-                                .w(px(108.))
-                                .flex_shrink_0()
-                                .text_color(rgb(colors.muted))
-                                .child(if grammar.prefix[i] {
-                                    format!("Group {} · prefix", i + 1)
-                                } else {
-                                    format!("Group {}", i + 1)
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .px_1()
-                                .rounded_sm()
-                                .when_some(style.and_then(|s| s.foreground), |el, foreground| {
-                                    el.text_color(rgb(foreground))
-                                })
-                                .when_some(style.and_then(|s| s.background), |el, background| {
-                                    el.bg(rgb(background))
-                                })
-                                .when(
-                                    style.and_then(|s| s.font).is_some_and(|font| font & 1 != 0),
-                                    |el| el.font_weight(FontWeight::BOLD),
-                                )
-                                .child(words.join("  ")),
-                        )
-                }))
-                .into_any_element(),
-        )
+        Ok(d)
     }
 }
 impl Pad {
+    fn export_language(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.designer.as_mut() else {
+            return;
+        };
+        let result = form
+            .read(cx)
+            .and_then(|d| validate_all(vec![d], None))
+            .and_then(|defs| xml::export(&defs[0]));
+        let data = match result {
+            Ok(data) => data,
+            Err(e) => {
+                form.message = e;
+                cx.notify();
+                return;
+            }
+        };
+        let field = form.fields[0].clone();
+        let folder = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let save = cx.prompt_for_new_path(&folder, Some("language.xml"));
+        cx.spawn_in(w, async move |view, cx| {
+            let Ok(Ok(Some(path))) = save.await else {
+                return;
+            };
+            let result = cx
+                .background_spawn(async move {
+                    rspad::document::write_new_export(&path, data.as_bytes())
+                })
+                .await;
+            let _ = view.update(cx, |pad, cx| {
+                if let Some(form) = pad.designer.as_mut().filter(|d| d.fields[0] == field) {
+                    form.message = result
+                        .map(|_| "Language exported.".to_string())
+                        .unwrap_or_else(|e| format!("Export failed · {e}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
     pub(super) fn design_language(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !cfg!(feature = "syntax") {
             return;
@@ -420,7 +432,15 @@ impl Pad {
             return;
         }
         let old = form.original.clone();
-        let def = form.read(cx);
+        let def = match form.read(cx) {
+            Ok(d) => d,
+            Err(_) if delete => Default::default(),
+            Err(e) => {
+                form.message = e;
+                cx.notify();
+                return;
+            }
+        };
         let mut next = self.definitions.clone();
         next.retain(|d| Some(&d.name) != old.as_ref());
         if !delete {
@@ -503,12 +523,7 @@ impl Pad {
                         .text_right()
                         .child(LABELS[i]),
                 )
-                .child(
-                    Input::new(&form.fields[i])
-                        .aria_label(LABELS[i])
-                        .readonly(form.grammar.is_some() && (2..=5).contains(&i))
-                        .flex_1(),
-                )
+                .child(Input::new(&form.fields[i]).aria_label(LABELS[i]).flex_1())
         };
         let tr = i18n::labels(self.settings.prefs.turkish);
         let number_field = |i: usize| {
@@ -595,33 +610,42 @@ impl Pad {
             .gap_1()
             .border_b_1()
             .border_color(rgb(line))
-            .children([("Keywords Lists", false), ("Comment & Number", true)].map(
-                |(name, comments)| {
+            .children(
+                [
+                    ("Keywords Lists", 0),
+                    ("Comment & Number", 1),
+                    ("Folding", 2),
+                    ("Delimiters", 3),
+                    ("Styles & Nesting", 4),
+                ]
+                .map(|(name, page)| {
                     div()
                         .id(name)
                         .role(Role::Tab)
                         .aria_label(name)
-                        .aria_selected(form.comments == comments)
+                        .aria_selected(form.page == page)
                         .px_3()
                         .py_2()
                         .rounded_t_md()
                         .cursor_pointer()
-                        .when(form.comments == comments, |s| {
+                        .when(form.page == page, |s| {
                             s.bg(rgb(soft)).font_weight(FontWeight::MEDIUM)
                         })
                         .hover(move |s| s.bg(rgb(soft)))
                         .child(name)
                         .on_click(cx.listener(move |p, _, w, cx| {
                             if let Some(form) = &mut p.designer {
-                                form.comments = comments;
-                                form.fields[if comments { 3 } else { 2 }]
-                                    .focus_handle(cx)
-                                    .focus(w, cx);
+                                form.page = page;
+                                if page < 2 && form.advanced.is_none() {
+                                    form.fields[if page == 1 { 3 } else { 2 }]
+                                        .focus_handle(cx)
+                                        .focus(w, cx)
+                                }
                                 cx.notify();
                             }
                         }))
-                },
-            ));
+                }),
+            );
         let content = div()
             .flex()
             .flex_col()
@@ -638,62 +662,82 @@ impl Pad {
                         button("Import XML…")
                             .on_click(cx.listener(|p, _, w, cx| p.import_language(w, cx))),
                     )
+                    .child(
+                        button("Export XML…")
+                            .on_click(cx.listener(|p, _, w, cx| p.export_language(w, cx))),
+                    )
                     .child(case_toggle)
                     .child(field(1)),
             )
             .when(!self.definitions.is_empty(), |s| s.child(list))
             .child(tabs)
-            .when(form.comments, |s| {
-                s.child(field(3))
-                    .child(div().flex().gap_2().child(field(4)).child(field(5)))
-                    .child(
-                        div()
-                            .border_t_1()
-                            .border_color(rgb(line))
-                            .pt_2()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr("Numbers")),
-                    )
-                    .children([0, 2, 4].map(|i| {
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(number_field(i))
-                            .child(number_field(i + 1))
-                    }))
-                    .child(number_field(6))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(tr("Decimal separator"))
-                            .children([("Dot", 0), ("Comma", 1), ("Both", 2)].map(
-                                |(label, index)| {
-                                    button(tr(label))
-                                        .when(form.decimal_separator == index, |el| {
-                                            el.bg(rgb(soft)).font_weight(FontWeight::SEMIBOLD)
-                                        })
-                                        .on_click(cx.listener(move |p, _, _, cx| {
-                                            if let Some(form) = &mut p.designer {
-                                                form.decimal_separator = index;
-                                                cx.notify();
-                                            }
-                                        }))
-                                },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_color(rgb(muted))
-                            .child(tr("Separate number tokens with spaces.")),
-                    )
+            .when_some(form.advanced.as_ref(), |s, a| {
+                s.child(a.panel(form.page, colors, cx))
             })
-            .when(!form.comments, |s| {
-                s.child(field(2))
+            .when(form.advanced.is_none(), |s| {
+                s.child(
+                    button("Enable advanced rules").on_click(cx.listener(|p, _, w, cx| {
+                        if let Some(d) = &mut p.designer
+                            && let Ok(def) = d.read(cx)
+                        {
+                            d.advanced = Some(advanced::Advanced::new(xml::expand(&def), w, cx));
+                            cx.notify()
+                        }
+                    })),
+                )
+            })
+            .when(form.page == 1, |s| {
+                s.when(form.advanced.is_none(), |s| {
+                    s.child(field(3))
+                        .child(div().flex().gap_2().child(field(4)).child(field(5)))
+                })
+                .child(
+                    div()
+                        .border_t_1()
+                        .border_color(rgb(line))
+                        .pt_2()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr("Numbers")),
+                )
+                .children([0, 2, 4].map(|i| {
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(number_field(i))
+                        .child(number_field(i + 1))
+                }))
+                .child(number_field(6))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(tr("Decimal separator"))
+                        .children(
+                            [("Dot", 0), ("Comma", 1), ("Both", 2)].map(|(label, index)| {
+                                button(tr(label))
+                                    .when(form.decimal_separator == index, |el| {
+                                        el.bg(rgb(soft)).font_weight(FontWeight::SEMIBOLD)
+                                    })
+                                    .on_click(cx.listener(move |p, _, _, cx| {
+                                        if let Some(form) = &mut p.designer {
+                                            form.decimal_separator = index;
+                                            cx.notify();
+                                        }
+                                    }))
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(muted))
+                        .child(tr("Separate number tokens with spaces.")),
+                )
+            })
+            .when(form.page == 0, |s| {
+                s.when(form.advanced.is_none(), |s| s.child(field(2)))
                     .child(field(6))
-                    .children(form.keyword_groups(colors))
                     .child(div().text_color(rgb(muted)).child(hint))
             });
         let body = div()

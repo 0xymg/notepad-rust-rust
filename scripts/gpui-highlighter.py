@@ -47,6 +47,41 @@ pub fn syntect_styles(language: &str, code: &str, resolver: &dyn gpui_base::inpu
     syntect_backend::highlight_code(language, code, resolver)
 }
 """)
+    # Reuse the parsed scopes for brace folding. Keep offsets and line breaks
+    # identical for declaration scanning and both synchronous and deferred folds.
+    syn = base / "syntect_backend.rs"
+    replace_once(syn, "                brace_fold_ranges(&text)\n            } else",
+                 "                brace_fold_ranges(&code_only(&text, &self.highlights.borrow()))\n            } else")
+    replace_once(syn, "                    let folded = if folding {\n                        brace_fold_ranges(&text)",
+                 "                    let parsed = parse(syntax, &text);\n                    let folded = if folding {\n                        brace_fold_ranges(&code_only(&text, &parsed))")
+    replace_once(syn, "(parse(syntax, &text), folded)", "(parsed, folded)")
+    with syn.open("a") as out:
+        out.write(r"""
+fn code_only(text: &str, runs: &Highlights) -> String {
+    let mut bytes = text.as_bytes().to_vec();
+    for (range, name) in runs {
+        if name.starts_with("comment") || name.starts_with("string") {
+            for b in &mut bytes[range.clone()] {
+                if !matches!(*b, b'\r' | b'\n') { *b = b' '; }
+            }
+        }
+    }
+    String::from_utf8(bytes).expect("whole character ranges")
+}
+pub fn syntect_code(language: &str, text: &str) -> Option<String> {
+    Some(code_only(text, &parse(find_syntax(language)?, text)))
+}
+pub fn syntect_folds(code: &str) -> Vec<FoldRange> { brace_fold_ranges(code) }
+""")
+    replace_once(base / "input_adapter.rs", "fn extract_fold_ranges(tree:",
+                 "pub fn extract_fold_ranges(tree:")
+    with module.open("a") as out:
+        out.write("""
+#[cfg(feature = "tree-sitter")]
+pub use input_adapter::extract_fold_ranges;
+#[cfg(feature = "syntect")]
+pub use syntect_backend::{syntect_code, syntect_folds};
+""")
     # Let the enclosing markup.heading scope style reStructuredText underlines.
     replace_once(base / "syntect_backend.rs",
                  '|| is("punctuation.definition.comment")',

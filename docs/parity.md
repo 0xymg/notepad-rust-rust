@@ -2,7 +2,7 @@
 
 Track open work, acceptance cases and completion evidence in the [release plan](../ROADMAP.md). This document preserves the comparison and regression scenarios for each build.
 
-Reference snapshot for NotepadRR 0.9.40, build 60, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.41, build 61, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -15,6 +15,12 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Languages and styles in 0.9.41
+
+See the [reference menu and regression cases](language-coverage.md). In a temporary profile, import a theme, change the caret, gutter and a keyword, then close without applying. Reopen to check cancellation. Repeat with Apply, switch windows, restart and compare light and dark appearances. The editor supports four token decorations. Font families and sizes still apply to the entire editor. Review unmapped and merged entries in the import panel.
+
+Check the advanced language tabs at narrow widths. Export and reimport a definition with grouped delimiters, two keyword groups, nesting and fold markers. Compare candidate lists, argument hints and symbol navigation before and after resetting imports.
 
 ### Preferences and commands in 0.9.40
 
@@ -219,8 +225,8 @@ The [upstream menus](https://github.com/notepad-plus-plus/notepad-plus-plus/blob
 | Workflow and reference | Implemented behavior and remaining checks |
 | --- | --- |
 | [Languages](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L998-L1100) | AutoIt, COBOL, VHDL, Inno Setup and Intel HEX now have detection, coloring, line-based folding and outline tests. Check additional dialects and large documents on a Mac. |
-| [User languages](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/UserDefineDialog.cpp) | Imported XML supports styled groups, nesting, operators, same-line phrases and fold markers. Numeric lists can be edited in the designer. Repeated delimiter pairs use positional matching. Custom fonts, multiline phrases and visual editing of nesting and fold rules remain open. |
-| [Completion](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/AutoCompletion.cpp) | Local path completion and argument highlighting cover nearby declarations and selected built-ins. Complex declarations and cross-file resolution remain limited. |
+| [User languages](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/UserDefineDialog.cpp) | Advanced controls edit keyword groups, operator lists, colors, nesting, delimiter pairs and folds. Double-quoted keyword phrases can cross up to 15 line breaks. XML export checks the supported fields by reparsing. Custom fonts and unknown XML attributes are excluded. |
+| [Completion](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/AutoCompletion.cpp) | API XML import adds keywords and overloads to local declarations and built-ins. Argument hints support parenthesized calls with comma separators. Complex declarations and cross-file resolution remain limited. |
 | [Encodings](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/NppCommands.cpp#L3103-L3145) | Added 27 choices with strict single-byte round trips. ISO-8859-9 and DOS-857 are distinct from Windows-1254. Additional character sets can be tested independently. |
 | [Sessions](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Parameters.cpp#L3514-L3655) | Import and export session XML with bookmarks, folds, selections, pane state and colors. Relink Session maps one Windows drive tree at a time. UNC paths are skipped. Verify interoperability with a live Notepad++ installation, especially wrapped and folded documents. |
 | [Views and panels](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/NppCommands.cpp) | Added clipboard history, character panel, tab colors, linked scroll and zoom, folding levels and distraction-free mode. Check minimum widths, both themes, focus and live scrolling on macOS. |
