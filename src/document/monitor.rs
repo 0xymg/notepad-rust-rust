@@ -1,4 +1,4 @@
-//! Fixed-size UTF-8 tail snapshots. Reopen by path so log rotation is visible.
+//! Fixed-size tail snapshots. Reopen by path so log rotation is visible.
 use super::{Page, Source, files};
 use std::fs::{File, Metadata};
 use std::io;
@@ -51,7 +51,11 @@ fn compatible(before: &Metadata, after: &Metadata) -> bool {
 
 impl Tail {
     pub fn open(path: &Path) -> Result<Self, String> {
-        Self::read(path, None).map_err(|e| e.to_string())
+        Self::open_with_hint(path, "")
+    }
+
+    pub fn open_with_hint(path: &Path, hint: &str) -> Result<Self, String> {
+        Self::read(path, None, hint).map_err(|e| e.to_string())
     }
 
     /// The common, idle path performs only a metadata lookup.
@@ -59,7 +63,7 @@ impl Tail {
         if !previous.changed().map_err(|e| e.to_string())? {
             return Ok(None);
         }
-        Self::read(previous.path(), Some(previous))
+        Self::read(previous.path(), Some(previous), previous.monitor_hint())
             .map(Some)
             .map_err(|e| e.to_string())
     }
@@ -77,7 +81,7 @@ impl Tail {
         }
     }
 
-    fn read(path: &Path, previous: Option<&Source>) -> io::Result<Self> {
+    fn read(path: &Path, previous: Option<&Source>, hint: &str) -> io::Result<Self> {
         let path = std::path::absolute(path)?;
         if !path.metadata()?.is_file() {
             return Err(io::Error::other("Regular files only"));
@@ -95,43 +99,69 @@ impl Tail {
         let mut prefix = [0; 3];
         let head = &mut prefix[..size.min(3) as usize];
         file.read_exact_at(head, 0)?;
-        if head.starts_with(&[0xff, 0xfe]) || head.starts_with(&[0xfe, 0xff]) {
-            return Err(io::Error::other("Monitoring requires UTF-8"));
+        let (encoding, bom) = files::detect(head, hint);
+        let codec = files::Utf16::for_encoding(encoding);
+        let single = matches!(encoding, "Windows-1252" | "Windows-1254");
+        if !single && codec.is_none() && !matches!(encoding, "UTF-8" | "UTF-8 BOM") {
+            return Err(io::Error::other(
+                "Choose UTF-8, UTF-16, Windows-1252 or Windows-1254 for monitoring",
+            ));
         }
-        let bom = head == b"\xef\xbb\xbf";
-        let start = size
-            .saturating_sub(files::PAGE as u64)
-            .max(if bom { 3 } else { 0 });
-        // Look behind the cut to keep complete code points and CRLF pairs.
-        let base = start.saturating_sub(4);
+        let start = size.saturating_sub(files::PAGE as u64).max(bom as u64);
+        let base = start.saturating_sub(4) & !1;
         let mut buf = vec![0; (size - base) as usize];
         file.read_exact_at(&mut buf, base)?;
         if !compatible(&meta, &file.metadata()?) || !compatible(&meta, &path.metadata()?) {
             return Err(io::Error::other("Log changed while reading"));
         }
         let mut begin = (start - base) as usize;
-        if start > 3 {
-            let mut skipped = 0;
-            while begin < buf.len() && buf[begin] & 0xc0 == 0x80 && skipped < 3 {
-                begin += 1;
-                skipped += 1;
+        let mut end = buf.len();
+        if let Some(codec) = codec {
+            // A writer may stop inside a code unit or a surrogate pair.
+            end -= end % 2;
+            begin += begin % 2;
+            if end >= begin + 2 && (0xd800..=0xdbff).contains(&codec.unit(&buf[end - 2..])) {
+                end -= 2;
             }
-            if buf.get(begin) == Some(&b'\n') && buf[begin - 1] == b'\r' {
-                begin += 1;
+            if start > bom as u64 && begin >= 2 && begin + 2 <= end {
+                let left = codec.unit(&buf[begin - 2..]);
+                let right = codec.unit(&buf[begin..]);
+                if (left == 13 && right == 10)
+                    || ((0xd800..=0xdbff).contains(&left) && (0xdc00..=0xdfff).contains(&right))
+                {
+                    begin += 2;
+                }
+            }
+        } else {
+            if start > bom as u64 {
+                if !single {
+                    let stop = (begin + 3).min(end);
+                    while begin < stop && buf[begin] & 0xc0 == 0x80 {
+                        begin += 1;
+                    }
+                }
+                if begin < end && buf[begin] == 10 && buf[begin - 1] == 13 {
+                    begin += 1;
+                }
             }
         }
-        let data = &buf[begin..];
-        if data.contains(&0) {
-            return Err(io::Error::other("Binary data or embedded NUL"));
-        }
-        let text = match std::str::from_utf8(data) {
-            Ok(text) => text,
-            // Writers may split a code point across writes. A later snapshot
-            // will include it once all bytes have arrived.
-            Err(e) if e.error_len().is_none() => {
-                std::str::from_utf8(&data[..e.valid_up_to()]).unwrap()
+        let text = if !single && codec.is_none() {
+            let bytes = &buf[begin..end];
+            if bytes.contains(&0) {
+                return Err(io::Error::other("Binary data or embedded NUL"));
             }
-            Err(_) => return Err(io::Error::other("Monitoring requires UTF-8")),
+            let valid = match std::str::from_utf8(bytes) {
+                Ok(s) => s,
+                Err(e) if e.error_len().is_none() => {
+                    std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap()
+                }
+                Err(_) => return Err(io::Error::other("Invalid UTF-8. Choose a log encoding.")),
+            };
+            files::page_lines(valid).unwrap_or_else(|| valid.to_owned())
+        } else {
+            let decoded = files::decode_body(&buf[begin..end], encoding)
+                .map_err(|e| io::Error::other(e.to_string()))?;
+            files::page_lines(&decoded).unwrap_or(decoded)
         };
         let count = size.div_ceil(files::PAGE as u64).max(1);
         let page = Page {
@@ -146,12 +176,13 @@ impl Tail {
             source: Source {
                 path,
                 stamp,
-                encoding: if bom { "UTF-8 BOM" } else { "UTF-8" }.into(),
+                encoding: encoding.into(),
                 page: Some(page),
-                bom: Some(if bom { 3 } else { 0 }),
+                bom: Some(bom as u8),
                 large_edit: false,
+                edit_end: None,
             },
-            text: files::page_lines(text).unwrap_or_else(|| text.to_owned()),
+            text,
         })
     }
 }
@@ -197,7 +228,7 @@ mod tests {
         assert_eq!(next.change, Change::Replaced);
         assert_eq!(next.text, "yeni");
         assert_eq!(next.source.page().unwrap().start, 3);
-        for bad in [&b"ab\0cd"[..], &[255, 254, 1, 1], &[255, 1]] {
+        for bad in [&b"ab\0cd"[..], &[255, 254, 0, 0], &[255, 1]] {
             fs::write(&p, bad).unwrap();
             assert!(Tail::open(&p).is_err());
         }
@@ -217,6 +248,73 @@ mod tests {
         assert_eq!(next.read_page(1).unwrap().1, "new line\n");
         writer.set_len(0).unwrap();
         assert!(Tail::navigation_source(next).is_err());
+    }
+
+    #[test]
+    fn split_utf16_rotated_and_simultaneous_legacy_logs() {
+        let d = tempfile::tempdir().unwrap();
+        for name in ["UTF-16 LE", "UTF-16 BE"] {
+            let path = d.path().join(name);
+            let mut writer = File::create(&path).unwrap();
+            writer
+                .write_all(&files::encode("a", name).unwrap())
+                .unwrap();
+            let mut source = Tail::open(&path).unwrap().source;
+            let bytes = files::fragment("🦀\r\n", name).unwrap();
+            for (i, b) in bytes.iter().enumerate() {
+                writer.write_all(&[*b]).unwrap();
+                let tail = Tail::poll(&source).unwrap().unwrap();
+                assert_eq!(
+                    tail.text,
+                    match i {
+                        0..=2 => "a",
+                        3 | 4 => "a🦀",
+                        5 | 6 => "a🦀\n",
+                        _ => "a🦀\r\n",
+                    }
+                );
+                source = tail.source;
+            }
+            let paused = source.clone();
+            writer
+                .write_all(&files::fragment("B", name).unwrap())
+                .unwrap();
+            let resumed = Tail::navigation_source(paused).unwrap();
+            assert_eq!(resumed.read_page(0).unwrap().1, "a🦀\r\nB");
+            writer.set_len(2).unwrap();
+            let tail = Tail::poll(&resumed).unwrap().unwrap();
+            assert_eq!(tail.change, Change::Truncated);
+            fs::rename(&path, d.path().join(format!("{name}.old"))).unwrap();
+            fs::write(&path, "rotated").unwrap();
+            let new = Tail::poll(&tail.source).unwrap().unwrap();
+            assert_eq!(
+                (new.change, new.text.as_str()),
+                (Change::Replaced, "rotated")
+            );
+        }
+        let mut sources = vec![];
+        for (name, word) in [("Windows-1252", "Été"), ("Windows-1254", "İğde")] {
+            let path = d.path().join(name);
+            fs::write(&path, files::encode(word, name).unwrap()).unwrap();
+            let t = Tail::open_with_hint(&path, name).unwrap();
+            assert_eq!(t.text, word);
+            sources.push((t.source, word));
+        }
+        for (s, word) in sources {
+            fs::OpenOptions::new()
+                .append(true)
+                .open(s.path())
+                .unwrap()
+                .write_all(b"!")
+                .unwrap();
+            let next = Tail::poll(&s).unwrap().unwrap();
+            assert_eq!(next.text, format!("{word}!"));
+            let m = next
+                .source
+                .read_offset(word.chars().count() as u64)
+                .unwrap();
+            assert_eq!(&m.text[m.range.start..], "!");
+        }
     }
 
     #[test]

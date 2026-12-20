@@ -48,16 +48,14 @@ impl Pad {
             cx.notify();
             return;
         }
-        if !matches!(file.encoding(), "UTF-8" | "UTF-8 BOM") {
-            self.status = "Monitoring requires UTF-8".into();
-            cx.notify();
-            return;
-        }
         let editor = t.editor.clone();
         let revision = t.revision;
         self.tabs[self.active].reading = true;
         cx.notify();
-        let task = cx.background_spawn(async move { Tail::open(file.path()) });
+        let task =
+            cx.background_spawn(
+                async move { Tail::open_with_hint(file.path(), file.monitor_hint()) },
+            );
         cx.spawn_in(w, async move |view, cx| {
             let result = task.await;
             let _ = view.update_in(cx, |p, w, cx| {
@@ -110,6 +108,7 @@ impl Pad {
         t.editor.update(cx, |s, cx| {
             s.set_soft_wrap(false, w, cx);
             s.set_scroll_beyond_last_line(Some(0), w, cx);
+            s.nrr_line_base(0, cx);
             s.set_readonly(true, cx);
         });
         if let Some(tail) = tail {
@@ -185,7 +184,7 @@ impl Pad {
                     let result = cx
                         .background_spawn(async move {
                             if force {
-                                Tail::open(file.path()).map(Some)
+                                Tail::open_with_hint(file.path(), file.monitor_hint()).map(Some)
                             } else {
                                 Tail::poll(&file)
                             }

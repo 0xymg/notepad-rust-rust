@@ -42,6 +42,10 @@ if not marker.exists() or marker.read_bytes() != signature:
         }
     }
 
+    pub fn nrr_line_base(&mut self, base: usize, cx:&mut Context<Self>) {
+        if self.nrr_line_base!=base { self.nrr_line_base=base; cx.notify(); }
+    }
+
     pub fn nrr_change_marker(&mut self, f:impl Fn(usize)->Option<bool>+'static) {
         self.nrr_change_marker=Some(std::rc::Rc::new(f));
     }
@@ -184,6 +188,7 @@ if not marker.exists() or marker.read_bytes() != signature:
     text = text[:start] + section + text[end:]
     text = text.replace('pub(crate) text_align: TextAlign,', """
     nrr_crlf: bool,
+    pub(super) nrr_line_base: usize,
     pub(super) nrr_change_marker: Option<std::rc::Rc<dyn Fn(usize)->Option<bool>>>,
     pub(super) nrr_caret_width: u8,
     pub(super) nrr_edge: u16,
@@ -192,6 +197,7 @@ if not marker.exists() or marker.read_bytes() != signature:
     pub(crate) text_align: TextAlign,""")
     text = text.replace("text_align: TextAlign::Left,", """
             nrr_crlf: false,
+            nrr_line_base: 0,
             nrr_change_marker: None,
             nrr_caret_width: 1,
             nrr_edge: 0,
@@ -210,6 +216,8 @@ if not marker.exists() or marker.read_bytes() != signature:
     for name in ['paint', 'markers']:
         shutil.copyfile(symbols / f"{name}.rs", element.with_name(f"nrr_{name}.rs"))
     for old, new in [
+        ("line_number_len(text.lines_len())","line_number_len(text.lines_len()).max(text.lines_len().saturating_add(state.nrr_line_base).max(1).ilog10() as usize + 1)"),
+        ("displayed_line_number(buffer_line + 1)", "displayed_line_number(buffer_line + 1).saturating_add(state.nrr_line_base)"),
         ("                let x = line_number_x(&prepaint.last_layout, folding, line_no.width);", """
                 if let Some(saved) = self.state.read(cx).nrr_change_marker.as_ref().and_then(|f| f(buffer_line)) {
                     window.paint_quad(fill(

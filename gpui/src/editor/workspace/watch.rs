@@ -28,6 +28,7 @@ fn same_snapshot(old: &Source, current: &Source, revision: u64, now: u64) -> boo
         && old.stamp() == current.stamp()
         && old.encoding() == current.encoding()
         && old.editable_large_file() == current.editable_large_file()
+        && old.editing_window() == current.editing_window()
         && old.page().map(|p| (p.start, p.extra_pages))
             == current.page().map(|p| (p.start, p.extra_pages))
 }

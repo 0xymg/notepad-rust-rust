@@ -8,7 +8,22 @@ use std::path::PathBuf;
 use crate::document::{PAGED_THRESHOLD, Source};
 use crate::encoding::Encoding;
 
-const MAX_REPLACE_FILE: u64 = 32 * 1024 * 1024;
+const BUFFERED_REPLACE: u64 = 32 * 1024 * 1024;
+const MAX_FILES: usize = 500;
+const PLAN_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PATCHES: usize = 250_000;
+fn check_budget(files: usize, bytes: usize, patches: usize) -> std::result::Result<(), String> {
+    if files > MAX_FILES {
+        return Err("Over 500 changed files. Narrow your search.".into());
+    }
+    if bytes > PLAN_BYTES {
+        return Err("Over 64 MiB of planned output. Narrow your search.".into());
+    }
+    if patches > MAX_PATCHES {
+        return Err("Over 250,000 streamed edits. Narrow your search.".into());
+    }
+    Ok(())
+}
 const MAX_ENTRIES: usize = 50_000;
 pub(super) const DEFAULT_ROWS: usize = 500;
 const MAX_ROWS: usize = 5000;
@@ -25,7 +40,6 @@ pub struct FileScope {
 pub struct ScanSkips {
     pub unreadable: usize,
     pub unsupported: usize,
-    pub oversized: usize,
     pub unbounded: usize,
     pub paged_failed: usize,
 }
@@ -36,8 +50,10 @@ impl ScanSkips {
         for (n, reason) in [
             (self.unreadable, "unreadable or changed"),
             (self.unsupported, "binary or unsupported encoding"),
-            (self.oversized, "over 32 MiB"),
-            (self.unbounded, "over 64 MiB and need a bounded pattern"),
+            (
+                self.unbounded,
+                "need a bounded pattern or shorter lines (64 MiB search fallback)",
+            ),
             (
                 self.paged_failed,
                 "unreadable or invalid text in large files",
@@ -356,10 +372,14 @@ impl FileScope {
     }
 }
 
+enum Output {
+    Full(Vec<u8>),
+    Patches(Vec<files::Patch>),
+}
 struct Change {
     path: PathBuf,
     stamp: String,
-    bytes: Vec<u8>,
+    output: Output,
     matches: usize,
 }
 
@@ -391,8 +411,11 @@ impl ReplacementPlan {
             }
         }
         for (i, c) in self.changes.into_iter().enumerate() {
-            files::save(&c.path, &c.stamp, &c.bytes)
-                .map_err(|e| format!("{i} files saved. Stopped at {}: {e}", c.path.display()))?;
+            match c.output {
+                Output::Full(bytes) => files::save(&c.path, &c.stamp, &bytes),
+                Output::Patches(edits) => files::save_patches(&c.path, &c.stamp, &edits),
+            }
+            .map_err(|e| format!("{i} files saved. Stopped at {}: {e}", c.path.display()))?;
         }
         Ok(())
     }
@@ -425,7 +448,12 @@ impl Query {
         open: &[PathBuf],
         cancelled: impl Fn() -> bool,
     ) -> std::result::Result<ReplacementPlan, String> {
-        self.template(replacement)?;
+        if replacement.len() > 65536 {
+            return Err("Replacement too long".into());
+        }
+        let template = self.template(replacement)?;
+        let mut width = None;
+        let mut patches_total = 0;
         let protected = open
             .iter()
             .filter_map(|p| fs::metadata(p).ok())
@@ -435,8 +463,81 @@ impl Query {
         let mut bytes_total = 0;
         let limited = scope
             .visit(&cancelled, &mut plan.scan_skips, |path, meta, skipped| {
-                if meta.len() > MAX_REPLACE_FILE {
-                    skipped.oversized += 1;
+                if meta.len() > BUFFERED_REPLACE {
+                    let stamp = files::version(&meta);
+                    let locked = open.contains(&path)
+                        || protected.contains(&(meta.dev(), meta.ino()))
+                        || !files::safe(&meta);
+                    let Ok((source, _)) = Source::open_editor(&path) else {
+                        skipped.paged_failed += 1;
+                        return Ok(false);
+                    };
+                    if source.stamp() != stamp {
+                        return Err("File changed during preview".into());
+                    }
+                    let mut edits = vec![];
+                    let mut expanded = String::new();
+                    let mut expansion = 0;
+                    let mut stored = 0;
+                    let mut count = 0;
+                    let result = self.stream_matches(
+                        &source,
+                        *width.get_or_insert_with(|| self.paged_width()),
+                        &cancelled,
+                        |text, range, disk, _| {
+                            count += 1;
+                            if locked {
+                                return Ok(true);
+                            }
+                            if count > 50_000 {
+                                return Err("Over 50,000 matches. Narrow your search.".into());
+                            }
+                            let cap = self
+                                .regex
+                                .captures_at(text, range.start)?
+                                .filter(|c| c.range() == range)
+                                .ok_or("Inconsistent streamed match")?;
+                            expanded.clear();
+                            template.expand(&cap, &mut expanded)?;
+                            expansion += expanded.len();
+                            if expansion > syntax::MAX_OUTPUT {
+                                return Err("Replacement expansion exceeds 16 MiB".into());
+                            }
+                            if text[range] != expanded {
+                                let bytes = files::fragment(&expanded, source.encoding())
+                                    .map_err(|e| e.to_string())?;
+                                stored += bytes.len();
+                                check_budget(
+                                    plan.changes.len() + 1,
+                                    bytes_total + stored,
+                                    patches_total + edits.len() + 1,
+                                )?;
+                                edits.push(files::Patch {
+                                    range: disk.start as u64..disk.end as u64,
+                                    bytes,
+                                });
+                            }
+                            Ok(false)
+                        },
+                    );
+                    match result {
+                        Err(_) if cancelled() => return Err("Cancelled".into()),
+                        Err(paged::ScanError::Pattern(e)) => return Err(e.into()),
+                        Err(paged::ScanError::NeedsStream) => skipped.unbounded += 1,
+                        Err(paged::ScanError::File(_)) => skipped.paged_failed += 1,
+                        Ok(()) if locked && count > 0 => plan.skipped += 1,
+                        Ok(()) if !edits.is_empty() => {
+                            bytes_total += stored;
+                            patches_total += edits.len();
+                            plan.changes.push(Change {
+                                path,
+                                stamp,
+                                matches: edits.len(),
+                                output: Output::Patches(edits),
+                            });
+                        }
+                        Ok(()) => {}
+                    }
                     return Ok(false);
                 }
                 let Some(doc) = read_document(path, meta, skipped, scope.fallback) else {
@@ -463,13 +564,11 @@ impl Query {
                 }
                 let bytes = files::encode(&output, &doc.encoding)?;
                 bytes_total += bytes.len();
-                if bytes_total > 64 * 1024 * 1024 || plan.changes.len() >= 500 {
-                    return Err("Over 500 files or 64 MiB of output. Narrow your search.".into());
-                }
+                check_budget(plan.changes.len() + 1, bytes_total, patches_total)?;
                 plan.changes.push(Change {
                     path: doc.path,
                     stamp: files::version(&doc.meta),
-                    bytes,
+                    output: Output::Full(bytes),
                     matches,
                 });
                 Ok(false)
@@ -501,7 +600,121 @@ mod tests {
     }
 
     #[test]
-    fn replacement_beyond_four_mib_skips_binary_and_oversized_files() {
+    fn byte_limits_stream_across_boundaries_without_touching_other_bytes() {
+        use std::io::{Seek, SeekFrom, Write};
+        use std::os::unix::fs::FileExt;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("limits.txt");
+        let scope = scope(&path);
+        let q = query();
+        let line = Query::new(r"x[0-9]+", Mode::Regex, true, false).unwrap();
+        let block = "a".repeat(4095) + "\n";
+        for threshold in [BUFFERED_REPLACE, crate::document::SEARCH_BUFFER_LIMIT] {
+            for size in threshold - 1..=threshold + 1 {
+                let mut file = fs::File::create(&path).unwrap();
+                for _ in 0..size / 4096 {
+                    file.write_all(block.as_bytes()).unwrap();
+                }
+                file.write_all(&block.as_bytes()[..(size % 4096) as usize])
+                    .unwrap();
+                let offset = files::PAGE as u64 - 1;
+                file.seek(SeekFrom::Start(offset)).unwrap();
+                file.write_all(b"x7").unwrap();
+                file.write_all_at(b"x8", size - 2).unwrap();
+                drop(file);
+                let found = line.search_in(&scope, || false).unwrap();
+                assert_eq!(found.rows.len(), 2, "length {size}");
+                assert_eq!(found.rows[1].1.range.start, size as usize - 2);
+                let plan = q.plan_replacement(&scope, "z$1!", &[], || false).unwrap();
+                assert_eq!(plan.matches(), 2);
+                plan.apply().unwrap();
+                let file = fs::File::open(&path).unwrap();
+                assert_eq!(file.metadata().unwrap().len(), size + 2);
+                let mut check = [0; 5];
+                file.read_exact_at(&mut check, offset - 1).unwrap();
+                assert_eq!(&check, b"az7!a");
+                file.read_exact_at(&mut check, size - 3).unwrap();
+                assert_eq!(&check[2..], b"z8!");
+            }
+        }
+    }
+
+    #[test]
+    fn streamed_utf16_preview_cancellation_and_stale_refusal() {
+        use std::io::Write;
+        use std::os::unix::fs::FileExt;
+        let d = tempdir().unwrap();
+        let path = d.path().join("wide.txt");
+        let scope = scope(&path);
+        let q = Query::new("x([0-9]+)", Mode::Regex, true, false).unwrap();
+        for name in ["UTF-16 LE", "UTF-16 BE"] {
+            let mut f = fs::File::create(&path).unwrap();
+            f.write_all(&files::encode("", name).unwrap()).unwrap();
+            let block = files::fragment(&"abcd\r\n".repeat(8192), name).unwrap();
+            for _ in 0..350 {
+                f.write_all(&block).unwrap();
+            }
+            let offset = files::PAGE as u64 - 2;
+            f.write_all_at(&files::fragment("x77", name).unwrap(), offset)
+                .unwrap();
+            let checks = std::cell::Cell::new(0);
+            assert!(
+                q.plan_replacement(&scope, "$1🦀", &[], || {
+                    checks.set(checks.get() + 1);
+                    checks.get() > 6
+                })
+                .is_err()
+            );
+            let preview = || q.plan_replacement(&scope, "$1🦀", &[], || false).unwrap();
+            let plan = preview();
+            assert_eq!(plan.matches(), 1);
+            f.write_all_at(&files::fragment("Z", name).unwrap(), 8)
+                .unwrap();
+            assert!(plan.apply().is_err());
+            let locked = q
+                .plan_replacement(&scope, "y", std::slice::from_ref(&path), || false)
+                .unwrap();
+            assert_eq!((locked.skipped, locked.matches()), (1, 0));
+            preview().apply().unwrap();
+            let mut check = vec![0; 8];
+            fs::File::open(&path)
+                .unwrap()
+                .read_exact_at(&mut check, offset)
+                .unwrap();
+            assert_eq!(check, files::fragment("77🦀", name).unwrap());
+        }
+    }
+    #[test]
+    fn entry_file_output_and_patch_limits_are_independent() {
+        let mut too_many = scope(Path::new("unused"));
+        too_many.paths.resize(MAX_ENTRIES + 1, PathBuf::new());
+        assert!(
+            query()
+                .plan_replacement(&too_many, "done", &[], || false)
+                .err()
+                .unwrap()
+                .contains("50,000 entries")
+        );
+        assert!(check_budget(MAX_FILES, PLAN_BYTES, MAX_PATCHES).is_ok());
+        assert!(
+            check_budget(MAX_FILES + 1, 0, 0)
+                .unwrap_err()
+                .contains("files")
+        );
+        assert!(
+            check_budget(1, PLAN_BYTES + 1, 0)
+                .unwrap_err()
+                .contains("output")
+        );
+        assert!(
+            check_budget(1, 0, MAX_PATCHES + 1)
+                .unwrap_err()
+                .contains("edits")
+        );
+    }
+
+    #[test]
+    fn replacement_beyond_four_mib_skips_binary_and_invalid_paged_files() {
         let d = tempdir().unwrap();
         let path = d.path().join("medium.txt");
         let body = format!("{}x1", "abc\n".repeat(1_048_576));
@@ -517,7 +730,7 @@ mod tests {
             .plan_replacement(&scope, "edited", &[], || false)
             .unwrap();
         assert_eq!(plan.paths().len(), 1);
-        assert_eq!(plan.scan_skips.oversized, 0);
+        assert_eq!(plan.scan_skips.paged_failed, 0);
         assert_eq!(plan.scan_skips.unsupported, 1);
         assert_eq!(fs::read_to_string(&path).unwrap(), body);
         plan.apply().unwrap();
@@ -527,13 +740,13 @@ mod tests {
         );
         fs::File::create(&path)
             .unwrap()
-            .set_len(MAX_REPLACE_FILE + 1)
+            .set_len(BUFFERED_REPLACE + 1)
             .unwrap();
         let skipped = query()
             .plan_replacement(&scope, "edited", &[], || false)
             .unwrap();
-        assert_eq!(skipped.scan_skips.oversized, 1);
-        assert!(skipped.scan_skips.summary().contains("over 32 MiB"));
+        assert_eq!(skipped.scan_skips.paged_failed, 1);
+        assert!(skipped.scan_skips.summary().contains("invalid text"));
     }
 
     #[test]
@@ -732,7 +945,7 @@ mod tests {
             .plan_replacement(&scope, "🦀 key=[$1]", &[], || false)
             .unwrap();
         assert_eq!(plan.matches(), 2);
-        assert_eq!(plan.scan_skips.oversized, 0);
+        assert_eq!(plan.scan_skips.paged_failed, 0);
         assert_eq!(fs::read_to_string(&small).unwrap(), "🦀 key=abc abc\r\n");
         plan.apply().unwrap();
         assert_eq!(fs::read_to_string(&small).unwrap(), "🦀 key=[abc]\r\n");

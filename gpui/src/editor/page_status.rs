@@ -8,7 +8,7 @@ use std::sync::{
 #[derive(Default)]
 pub(super) struct Status {
     index: PageLines,
-    key: Option<(String, u64)>,
+    key: Option<(EntityId, String, u64)>,
     pub first: Option<u64>,
     cancel: Option<Arc<AtomicBool>>,
 }
@@ -35,13 +35,26 @@ impl Pad {
             .filter(|tab| !tab.following())
             .and_then(|tab| tab.file.as_ref())
             .filter(|source| source.page().is_some());
-        let next = source.map(|f| (f.stamp().to_owned(), f.page().unwrap().start));
+        let Some(tab) = self.tabs.get(self.active) else {
+            self.page_status.stop();
+            self.page_status.key = None;
+            return;
+        };
+        let editor = tab.editor.clone();
+        let next = source.map(|f| {
+            (
+                editor.entity_id(),
+                f.stamp().to_owned(),
+                f.page().unwrap().start,
+            )
+        });
         if self.page_status.key == next {
             return;
         }
         self.page_status.stop();
         self.page_status.key = next;
         self.page_status.first = None;
+        editor.update(cx, |state, cx| state.nrr_line_base(0, cx));
         let Some(file) = source.cloned() else { return };
         if file.page().unwrap().index == 0 && file.page().unwrap().start <= 3 {
             self.page_status.first = Some(1);
@@ -70,6 +83,9 @@ impl Pad {
             }
             let _ = view.update(cx, |pad, cx| {
                 if let Some(first) = first {
+                    editor.update(cx, |state, cx| {
+                        state.nrr_line_base(first.saturating_sub(1) as usize, cx)
+                    });
                     pad.page_status.first = Some(first);
                     pad.page_status.index = index;
                     cx.notify();

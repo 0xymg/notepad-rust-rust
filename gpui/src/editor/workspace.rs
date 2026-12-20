@@ -233,6 +233,11 @@ impl Pad {
             return;
         }
         let tab = &self.tabs[self.active];
+        if tab.dirty() && tab.file.as_ref().is_some_and(Source::editing_window) {
+            jump.message = "Save your changes before leaving this range".into();
+            cx.notify();
+            return;
+        }
         if let Some(page) = tab.file.as_ref().and_then(Source::page)
             && jump.mode != JumpMode::Line
         {
@@ -440,6 +445,7 @@ impl Pad {
             let y = state.scroll_y_f64();
             state.nrr_set_classic_mac(classic, cx);
             state.set_value(text, w, cx);
+            state.nrr_line_base(0, cx);
             state.set_readonly(paged || tab.read_only, cx);
             state.nrr_set_crlf(false);
             state.set_scroll_beyond_last_line(

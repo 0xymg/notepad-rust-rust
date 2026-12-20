@@ -521,6 +521,8 @@ impl Pad {
                     page.start
                         + if matches!(tab.encoding(), "UTF-16 LE" | "UTF-16 BE") {
                             text.byte_to_utf16_idx(state.cursor()) as u64 * 2
+                        } else if matches!(tab.encoding(), "Windows-1252" | "Windows-1254") {
+                            text.byte_to_char_idx(state.cursor()) as u64
                         } else {
                             state.cursor() as u64
                         },
@@ -705,7 +707,13 @@ impl Pad {
                     )
                 })
                 .when(width >= px(540.) || paged, |s| {
-                    s.child(cell().child(if paged { "RO" } else { "INS" }))
+                    s.child(cell().child(
+                        if tab.read_only || tab.file.as_ref().is_some_and(Source::read_only_page) {
+                            "RO"
+                        } else {
+                            "INS"
+                        },
+                    ))
                 })
             })
     }

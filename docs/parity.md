@@ -2,7 +2,7 @@
 
 Track open work, acceptance cases and completion evidence in the [release plan](../ROADMAP.md). This document preserves the comparison and regression scenarios for each build.
 
-Reference snapshot for NotepadRR 0.9.38, build 58, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.39, build 59, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -15,6 +15,18 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Compatibility checks for 0.9.39
+
+Build 58 refused edits over 128 MiB, skipped disk replacement over 32 MiB, required a bounded expression for files over 64 MiB and accepted only UTF-8 for monitoring.
+
+| Case | Expected in build 59 |
+| --- | --- |
+| L01 | Open an interior page of a UTF-8 or UTF-16 file above 128 MiB. Edit across a page boundary. Save, reopen and compare the entire prefix and suffix. Jump to the new second line and check the absolute gutter after indexing. Reject stale saves. |
+| L02 | Search and replace at 32 and 64 MiB, one byte below and one byte above. Include a cross-page capture, a late hit, cancellation, a protected file and a stale preview. A pattern that needs unbounded multiline context must report a skip above the fallback limit. |
+| L03 | Split a UTF-16 surrogate pair across writes, pause, navigate, truncate and rotate. Monitor Windows-1252 and Windows-1254 concurrently. Compare the [1 GiB measurements](../PERFORMANCE.md) to 0.9.36. |
+
+The [guide](guide.md#monitoring-and-large-files) lists range and scan limits. Visually check the page indicator, Save prompt, gutter and paused log on a graphical Mac under V05 and Q03.
 
 ### Compatibility checks for 0.9.38
 
@@ -181,7 +193,7 @@ The [upstream menus](https://github.com/notepad-plus-plus/notepad-plus-plus/blob
 | [Find and Mark](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/NppCommands.cpp#L1584-L1908) | Mark highlights text and optionally bookmarks lines. Five additional styles support navigation, copying and clearing. Incremental and Unicode range searches use the loaded text. |
 | [Regex](https://github.com/notepad-plus-plus/npp-usermanual/blob/master/content/docs/searching.md) | Lookahead, fixed-length lookbehind and numbered or named backreferences work in loaded text. Whole-file streaming requires a bounded expression without these features. |
 | [Macro recording](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/FindReplaceDlg.cpp#L2388-L2612) | Record 29 text commands and Find Next, Replace and Replace All with their parameters. Run saved macros from the menu, rename or duplicate them, assign shortcuts and undo the batch. Other edits replay as text changes. Recording arbitrary menu commands or operations across files remains outside this scope. |
-| [Large files](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/Buffer.cpp#L988-L1047) | UTF-16 paging, absolute line and byte navigation, concurrent log monitoring, configurable result limits and opt-in editing up to 128 MiB on disk. Live monitoring requires UTF-8. Gutter numbers remain local to the page. |
+| [Large files](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/Buffer.cpp#L988-L1047) | UTF-16 paging, absolute line and byte navigation, concurrent UTF-8, UTF-16 and selected legacy logs, configurable result limits and range editing above 128 MiB. The gutter uses file numbers once the background count finishes. |
 | [Documents and history](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/NppCommands.cpp#L390-L437) | Move to Trash with confirmation, read-only tabs, optional copies before overwriting, and navigation to saved and unsaved changes. Check the system prompt and Trash with a disposable file on macOS. |
 | [Editing](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L519-L601) | Split and join lines, convert indentation, comment code, sort by locale or integer, shuffle, match delimiters and select occurrences. Brace matching scans text and can include delimiters in strings and comments. |
 | [Column Editor](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/columnEditor.cpp) | Insert text or number sequences with a starting value, increment, repeat count, base and padding. Test rectangular dragging and undo in both themes. |
@@ -190,7 +202,7 @@ The [upstream menus](https://github.com/notepad-plus-plus/notepad-plus-plus/blob
 
 - [x] Add Close All and the five [Close Multiple Documents](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L465-L474) filters. Keep pins grouped during ascending and descending sorts.
 - [x] Add case and length sorting, decimal commas, reverse order, adjacent deduplication, separate empty-line cleanup, trimming, proper and sentence case with blend options, and inverted case. See the [editor guide](guide.md) for selection and Unicode behavior.
-- [x] Search beyond the old 4 MiB cutoff in folders and projects. Report skips and open results at their page. Disk replacement now skips input files over 32 MiB.
+- [x] Search beyond the old 4 MiB cutoff in folders and projects. Report skips and open results at their page. Build 59 streams compatible replacements over 32 MiB.
 
 ## Release verification
 

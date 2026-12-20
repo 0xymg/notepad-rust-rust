@@ -51,7 +51,7 @@ pub fn decode(bytes: &[u8], hint: &str) -> Result<(String, String)> {
     Ok((decode_body(&bytes[bom..], name)?, name.into()))
 }
 
-fn decode_body(bytes: &[u8], name: &str) -> Result<String> {
+pub(crate) fn decode_body(bytes: &[u8], name: &str) -> Result<String> {
     let text = if let Some(codec) = Utf16::for_encoding(name) {
         if !bytes.len().is_multiple_of(2) {
             return Err("Odd UTF-16 length".into());
@@ -130,6 +130,61 @@ pub fn stat(p: &Path) -> Result<Value> {
     )
 }
 pub fn save(p: &Path, expected: &str, bytes: &[u8]) -> Result<Value> {
+    save_with(p, expected, |tmp| {
+        tmp.write_all(bytes)?;
+        Ok(())
+    })
+}
+
+pub(crate) struct Patch {
+    pub range: std::ops::Range<u64>,
+    pub bytes: Vec<u8>,
+}
+
+// Preserve untouched bytes, metadata and the same final stamp check as normal saves.
+pub(crate) fn save_patches(p: &Path, expected: &str, edits: &[Patch]) -> Result<Value> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut original = open_regular(p)?;
+    let len = original.metadata()?.len();
+    let changed = "File changed during streamed save";
+    verify_open(&original, p, expected, changed)?;
+    save_with(p, expected, |out| {
+        let mut offset = 0;
+        for edit in edits {
+            if edit.range.start < offset
+                || edit.range.start > edit.range.end
+                || edit.range.end > len
+            {
+                return Err("Invalid replacement range".into());
+            }
+            let keep = edit.range.start - offset;
+            if std::io::copy(&mut (&mut original).take(keep), out)? != keep {
+                return Err(changed.into());
+            }
+            out.write_all(&edit.bytes)?;
+            offset = edit.range.end;
+            original.seek(SeekFrom::Start(offset))?;
+        }
+        if std::io::copy(&mut (&mut original).take(len - offset), out)? != len - offset {
+            return Err(changed.into());
+        }
+        verify_open(&original, p, expected, changed)
+    })
+}
+
+pub(crate) fn fragment(text: &str, name: &str) -> Result<Vec<u8>> {
+    let mut bytes = encode(text, if name == "UTF-8 BOM" { "UTF-8" } else { name })?;
+    if Utf16::for_encoding(name).is_some() {
+        bytes.drain(..2);
+    }
+    Ok(bytes)
+}
+
+fn save_with(
+    p: &Path,
+    expected: &str,
+    write: impl FnOnce(&mut fs::File) -> Result<()>,
+) -> Result<Value> {
     let parent = p.parent().ok_or("Missing directory")?;
     let mut tmp = NamedTempFile::new_in(parent)?;
     let conflict = "File changed externally. Reload or save a copy.";
@@ -163,7 +218,7 @@ pub fn save(p: &Path, expected: &str, bytes: &[u8]) -> Result<Value> {
         }
         tmp.as_file().set_permissions(m.permissions())?;
     }
-    tmp.write_all(bytes)?;
+    write(tmp.as_file_mut())?;
     tmp.as_file().sync_all()?;
     if expected.is_empty() {
         tmp.persist_noclobber(p)?;
@@ -280,7 +335,8 @@ fn page_text(
     bom: usize,
 ) -> Result<(String, std::ops::Range<u64>)> {
     let utf16 = Utf16::for_encoding(name);
-    if utf16.is_none() && !matches!(name, "UTF-8" | "UTF-8 BOM") {
+    let single = matches!(name, "Windows-1252" | "Windows-1254");
+    if !single && utf16.is_none() && !matches!(name, "UTF-8" | "UTF-8 BOM") {
         return Err("Paged view requires UTF-8 or UTF-16".into());
     }
     if utf16.is_some() && !len.is_multiple_of(2) {
@@ -305,7 +361,7 @@ fn page_text(
             }
         } else {
             let end = (i + 3).min(buffer.len());
-            while i < end && buffer[i] & 0xc0 == 0x80 {
+            while !single && i < end && buffer[i] & 0xc0 == 0x80 {
                 i += 1;
             }
             if buffer.get(i) == Some(&b'\n') && i > 0 && buffer[i - 1] == b'\r' {

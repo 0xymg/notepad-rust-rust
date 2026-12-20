@@ -26,7 +26,7 @@ impl From<&str> for ScanError {
     }
 }
 
-const NEEDS_STREAM: &str = "This pattern needs the whole file (limit 64 MiB). Use a shorter bounded pattern without lookaround or backreferences, or search the current page.";
+const NEEDS_STREAM: &str = "This pattern needs the whole file (limit 64 MiB) or a line exceeds the 1 MiB scan window. Use a bounded pattern or search the current page.";
 
 struct DecodedWindow<'a> {
     text: Cow<'a, str>,
@@ -34,9 +34,25 @@ struct DecodedWindow<'a> {
 }
 
 impl<'a> DecodedWindow<'a> {
-    fn new(bytes: &'a [u8], utf16: Option<Utf16>, eof: bool) -> Result<Self, String> {
+    fn new(
+        bytes: &'a [u8],
+        utf16: Option<Utf16>,
+        eof: bool,
+        source: &Source,
+    ) -> Result<Self, String> {
         let mut offsets = Vec::new();
-        let text = if let Some(codec) = utf16 {
+        let text = if source.single_byte() {
+            let decoded =
+                files::decode_body(bytes, source.encoding()).map_err(|e| e.to_string())?;
+            offsets.extend(
+                decoded
+                    .char_indices()
+                    .enumerate()
+                    .map(|(disk, (i, _))| (i, disk)),
+            );
+            offsets.push((decoded.len(), bytes.len()));
+            Cow::Owned(decoded)
+        } else if let Some(codec) = utf16 {
             let mut end = bytes.len();
             if !eof && end >= 2 && (0xd800..=0xdbff).contains(&codec.unit(&bytes[end - 2..])) {
                 end -= 2;
@@ -166,7 +182,9 @@ impl Query {
             }
             for offset in [&mut hit.range.start, &mut hit.range.end] {
                 let part = &text[previous..*offset];
-                disk += if Utf16::for_encoding(source.encoding()).is_some() {
+                disk += if source.single_byte() {
+                    part.chars().count()
+                } else if Utf16::for_encoding(source.encoding()).is_some() {
                     part.encode_utf16().count() * 2
                 } else {
                     part.len()
@@ -198,22 +216,19 @@ impl Query {
         if utf16.is_some() && !page.size.is_multiple_of(2) {
             return Err("Odd UTF-16 length".into());
         }
-        let mut file = files::open_regular(source.path()).map_err(|e| e.to_string())?;
-        let changed = "File changed on disk. Close and reopen it.";
-        let metadata = file.metadata().map_err(|e| e.to_string())?;
-        if !metadata.is_file()
-            || version(&metadata) != source.stamp()
-            || metadata.len() != page.size
-        {
-            return Err(changed.into());
-        }
-        let Some(width) = width else {
+        if width.is_none() && page.size <= SEARCH_BUFFER_LIMIT {
+            let mut file = files::open_regular(source.path()).map_err(|e| e.to_string())?;
+            let changed = "File changed on disk. Close and reopen it.";
+            let metadata = file.metadata().map_err(|e| e.to_string())?;
+            if !metadata.is_file()
+                || version(&metadata) != source.stamp()
+                || metadata.len() != page.size
+            {
+                return Err(changed.into());
+            }
             // Fixed overlap cannot prove where a greedy expression ends.
             // Decode once within a known byte budget and map only returned
             // hits, avoiding a per-codepoint index for multi-MiB UTF-16.
-            if page.size > SEARCH_BUFFER_LIMIT {
-                return Err(ScanError::NeedsStream);
-            }
             if cancelled() {
                 return Err("Search cancelled".into());
             }
@@ -228,14 +243,103 @@ impl Query {
             files::verify_open(&file, source.path(), source.stamp(), changed)
                 .map_err(|e| e.to_string())?;
             return Ok(hits);
-        };
-        let regex = self.regex.regular().ok_or("Expected a bounded pattern")?;
+        }
         let mut hits = vec![];
-        let mut buf = vec![0; (PAGE + width + 16) * factor];
+        if limit == 0 {
+            return Ok(hits);
+        }
+        self.stream_matches(source, width, cancelled, |text, range, disk, line| {
+            if !include(line) {
+                return Ok(false);
+            }
+            let from = text.ceil_char_boundary(range.start.saturating_sub(45));
+            let to = text.floor_char_boundary((range.start + 140).min(text.len()));
+            let preview = format!(
+                "{}{}",
+                text[from..range.start].rsplit('\n').next().unwrap(),
+                text[range.start..to].split('\n').next().unwrap()
+            );
+            hits.push(Hit {
+                range: disk,
+                line,
+                preview: preview.trim().to_owned(),
+                stamp: Some(source.stamp().into()),
+                disk_offsets: true,
+                encoding_hint: None,
+            });
+            Ok(hits.len() >= limit)
+        })?;
+        Ok(hits)
+    }
+
+    // Unbounded repetitions are safe at complete line cuts only when no
+    // branch can consume LF and no absolute anchor can see an artificial edge.
+    fn line_local(&self) -> bool {
+        use regex_syntax::hir::{Class, Hir, HirKind, Look};
+        fn local(h: &Hir) -> bool {
+            match h.kind() {
+                HirKind::Literal(l) => !l.0.contains(&b'\n'),
+                HirKind::Class(Class::Unicode(c)) => {
+                    !c.iter().any(|r| r.start() <= '\n' && r.end() >= '\n')
+                }
+                HirKind::Class(Class::Bytes(c)) => {
+                    !c.iter().any(|r| r.start() <= 10 && r.end() >= 10)
+                }
+                HirKind::Look(Look::Start | Look::End) => false,
+                k => k.subs().iter().all(local),
+            }
+        }
+        let Some(regex) = self.regex.regular() else {
+            return false;
+        };
+        regex_syntax::ParserBuilder::new()
+            .case_insensitive(!self.case)
+            .multi_line(true)
+            .crlf(self.mode == super::Mode::Regex)
+            .build()
+            .parse(regex.as_str())
+            .is_ok_and(|h| local(&h))
+    }
+
+    pub(super) fn stream_matches(
+        &self,
+        source: &Source,
+        width: Option<usize>,
+        cancelled: impl Fn() -> bool,
+        mut visit: impl FnMut(
+            &str,
+            std::ops::Range<usize>,
+            std::ops::Range<usize>,
+            usize,
+        ) -> Result<bool, String>,
+    ) -> Result<(), ScanError> {
+        let page = source.page().ok_or("Expected a paged file")?;
+        let utf16 = Utf16::for_encoding(source.encoding());
+        let factor = if utf16.is_some() { 2 } else { 1 };
+        let width = width.filter(|n| n * factor <= PAGE - 8);
+        let lines = width.is_none();
+        if lines && !self.line_local() {
+            return Err(ScanError::NeedsStream);
+        }
+        let changed = "File changed during scan";
+        let mut file = files::open_regular(source.path()).map_err(|e| e.to_string())?;
+        let meta = file.metadata().map_err(|e| e.to_string())?;
+        if version(&meta) != source.stamp() || meta.len() != page.size {
+            return Err(changed.into());
+        }
+        let regex = self.regex.regular().ok_or("Expected a bounded pattern")?;
+        let mut buf = vec![
+            0;
+            if lines {
+                1024 * 1024 + 16
+            } else {
+                (PAGE + width.unwrap_or_default() + 16) * factor
+            }
+        ];
         let (mut base, mut filled, mut cursor, mut line) = (0usize, 0usize, 0usize, 1usize);
         let size = usize::try_from(page.size).map_err(|_| "File too large")?;
         let mut last_end = None;
-        while hits.len() < limit {
+        'windows: loop {
             if cancelled() {
                 return Err("Search cancelled".into());
             }
@@ -244,20 +348,30 @@ impl Query {
                 .map_err(|e| e.to_string())?;
             let eof = base + n == size;
             let skip = if base == 0 { source.content_start() } else { 0 };
-            let window = DecodedWindow::new(&buf[skip..n], utf16, eof)?;
+            let window = DecodedWindow::new(&buf[skip..n], utf16, eof, source)?;
             let text = &*window.text;
             let origin = base + skip;
             let cut = if eof {
                 text.len()
+            } else if lines {
+                // Leave the final scalar undecided. A CR may precede an LF in the next read.
+                let safe = text.floor_char_boundary(text.len().saturating_sub(1));
+                text[..safe]
+                    .rfind('\n')
+                    .map(|i| i + 1)
+                    .ok_or(ScanError::NeedsStream)?
             } else {
                 text.floor_char_boundary(PAGE)
             };
             let mut scanned = window.text_offset(cursor.saturating_sub(origin));
             let mut next = scanned;
-            while next <= text.len() && hits.len() < limit {
+            while next <= text.len() {
                 let Some(m) = regex.find_at(text, next) else {
                     break;
                 };
+                if cancelled() {
+                    return Err("Search cancelled".into());
+                }
                 if !eof && m.start() >= cut {
                     break;
                 }
@@ -274,40 +388,30 @@ impl Query {
                 line += memchr::memchr_iter(b'\n', &text.as_bytes()[scanned..m.start()]).count();
                 scanned = m.start();
                 last_end = Some(end);
-                if !include(line) {
-                    continue;
+                if visit(text, m.range(), start..end, line).map_err(ScanError::Pattern)? {
+                    break 'windows;
                 }
-                let from = text.ceil_char_boundary(m.start().saturating_sub(45));
-                let to = text.floor_char_boundary((m.start() + 140).min(text.len()));
-                let preview = format!(
-                    "{}{}",
-                    text[from..m.start()].rsplit('\n').next().unwrap(),
-                    text[m.start()..to].split('\n').next().unwrap()
-                );
-                hits.push(Hit {
-                    range: start..end,
-                    line,
-                    preview: preview.trim().to_owned(),
-                    stamp: Some(source.stamp().into()),
-                    disk_offsets: true,
-                    encoding_hint: None,
-                });
             }
-            if eof || hits.len() >= limit {
+            if eof {
                 break;
             }
             let resume = cut.max(next);
             line += memchr::memchr_iter(b'\n', &text.as_bytes()[scanned..resume]).count();
             cursor = origin + window.disk_offset(resume);
             // Keep the preceding scalar so ^, \A and word boundaries see context.
-            let drop = skip + window.disk_offset(text.floor_char_boundary(cut - 4));
+            let drop = skip
+                + window.disk_offset(if lines {
+                    cut
+                } else {
+                    text.floor_char_boundary(cut - 4)
+                });
             buf.copy_within(drop..n, 0);
             filled = n - drop;
             base += drop;
         }
         files::verify_open(&file, source.path(), source.stamp(), changed)
             .map_err(|e| e.to_string())?;
-        Ok(hits)
+        Ok(())
     }
 }
 
@@ -535,7 +639,7 @@ mod tests {
             .set_len(SEARCH_BUFFER_LIMIT + 1)
             .unwrap();
         let source = Source::open_editor(&path).unwrap().0;
-        let query = Query::new("x.*", Mode::Regex, true, false).unwrap();
+        let query = Query::new("(?s)x.*", Mode::Regex, true, false).unwrap();
         assert_eq!(query.paged(&source, 1, || false).unwrap_err(), NEEDS_STREAM);
         let direct = Query::new("xx", Mode::Literal, true, false).unwrap();
         assert_eq!(direct.paged(&source, 1, || false).unwrap()[0].range, 0..2);

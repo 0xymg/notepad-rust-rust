@@ -30,6 +30,8 @@ pub struct Source {
     bom: Option<u8>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     large_edit: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edit_end: Option<u64>,
 }
 
 pub struct MatchPage {
@@ -51,6 +53,7 @@ impl Source {
             page: None,
             bom: None,
             large_edit: false,
+            edit_end: None,
         })
     }
     pub fn path(&self) -> &Path {
@@ -91,9 +94,94 @@ impl Source {
         self.large_edit
     }
 
-    /// Promote the exact revision in the viewer, within the full-buffer limit.
+    pub fn editing_window(&self) -> bool {
+        self.page.is_some() && self.edit_end.is_some()
+    }
+    pub fn read_only_page(&self) -> bool {
+        self.page.is_some() && !self.editing_window()
+    }
+
+    // Keep both neighbours so a selection can cross either edge of a grid page.
+    fn edit_window(&self, page: Page) -> Result<(Self, String, usize), String> {
+        use std::os::unix::fs::FileExt;
+        if page.extra_pages > 14 {
+            return Err("Select a smaller range before editing (up to 15 pages)".into());
+        }
+        if self.editing_window() {
+            return Err("Already editing this window".into());
+        }
+        if !matches!(
+            self.encoding(),
+            "UTF-8" | "UTF-8 BOM" | "UTF-16 LE" | "UTF-16 BE"
+        ) {
+            return Err("Window editing requires UTF-8 or UTF-16".into());
+        }
+        let meta = std::fs::symlink_metadata(self.path()).map_err(|e| e.to_string())?;
+        if !files::safe(&meta) || files::version(&meta) != self.stamp {
+            return Err("Protected, linked or changed file".into());
+        }
+        let first = page.index.saturating_sub(1);
+        let last = (page.index + page.extra_pages + 1).min(page.count - 1);
+        let (mut source, _) = self.read_page(first)?;
+        let start = source.page.unwrap().start;
+        let (tail, end_text) = self.read_page(last)?;
+        let end = tail.page_end(&end_text);
+        let mut data = vec![0; (end - start) as usize];
+        let f = files::open_regular(self.path()).map_err(|e| e.to_string())?;
+        f.read_exact_at(&mut data, start)
+            .map_err(|e| e.to_string())?;
+        files::verify_open(&f, self.path(), self.stamp(), "File changed during read")
+            .map_err(|e| e.to_string())?;
+        let text = files::decode_body(&data, self.encoding()).map_err(|e| e.to_string())?;
+        let offset = source.text_offset(&text, page.start)?;
+        source.edit_end = Some(end);
+        source.page.as_mut().unwrap().extra_pages = last - first;
+        Ok((source, text, offset))
+    }
+
+    fn save_window(&mut self, text: &str, encoding: &str) -> Result<(), String> {
+        let mut page = self.page.ok_or("Missing page")?;
+        let end = self.edit_end.ok_or("Paged files are read-only")?;
+        if encoding != self.encoding()
+            || end > page.size
+            || page.start < self.content_start() as u64
+            || end < page.start
+            || end - page.start > 4 * 1024 * 1024
+        {
+            return Err("Invalid edit window or encoding change".into());
+        }
+        if text.len() > 4 * 1024 * 1024 {
+            return Err("The edited window exceeds 4 MiB".into());
+        }
+        let bytes = files::fragment(text, encoding).map_err(|e| e.to_string())?;
+        if bytes.len() > 4 * 1024 * 1024 {
+            return Err("The encoded window exceeds 4 MiB".into());
+        }
+        let new_end = page.start + bytes.len() as u64;
+        let patch = files::Patch {
+            range: page.start..end,
+            bytes,
+        };
+        let info =
+            files::save_patches(&self.path, &self.stamp, &[patch]).map_err(|e| e.to_string())?;
+        self.stamp = info["stamp"].as_str().ok_or("Missing revision")?.into();
+        self.edit_end = Some(new_end);
+        page.size = page.size - end + new_end;
+        page.count = page.size.div_ceil(files::PAGE as u64).max(1);
+        page.extra_pages = new_end
+            .saturating_sub(1)
+            .div_euclid(files::PAGE as u64)
+            .saturating_sub(page.index);
+        self.page = Some(page);
+        Ok(())
+    }
+
+    /// Promote the exact revision or open a bounded range for larger files.
     pub fn edit_large_file(&self) -> Result<(Self, String, usize), String> {
         let page = self.page.ok_or("The file is already editable")?;
+        if page.size > LARGE_EDIT_LIMIT || self.editing_window() {
+            return self.edit_window(page);
+        }
         let (source, text) = Self::load(
             &self.path,
             OpenMode::EditLarge,
@@ -123,7 +211,20 @@ impl Source {
             })
     }
 
+    pub fn monitor_hint(&self) -> &str {
+        if self.content_start() == 0 {
+            self.legacy_hint()
+        } else {
+            ""
+        }
+    }
+    pub(crate) fn single_byte(&self) -> bool {
+        matches!(self.encoding(), "Windows-1252" | "Windows-1254")
+    }
     fn character_bytes(&self, ch: char) -> usize {
+        if self.single_byte() {
+            return 1;
+        }
         if Utf16::for_encoding(self.encoding()).is_some() {
             ch.len_utf16() * 2
         } else {
@@ -139,6 +240,14 @@ impl Source {
         let relative = disk_offset
             .checked_sub(base)
             .ok_or("Offset precedes the page text or is inside the byte order mark")?;
+        if self.single_byte() {
+            return text
+                .char_indices()
+                .map(|(i, _)| i)
+                .chain(std::iter::once(text.len()))
+                .nth(relative as usize)
+                .ok_or_else(|| "Offset outside text".into());
+        }
         if Utf16::for_encoding(self.encoding()).is_none() {
             let index = usize::try_from(relative).map_err(|e| e.to_string())?;
             return text
@@ -345,7 +454,9 @@ impl Source {
     }
 
     fn page_end(&self, text: &str) -> u64 {
-        let bytes = if Utf16::for_encoding(self.encoding()).is_some() {
+        let bytes = if self.single_byte() {
+            text.chars().count()
+        } else if Utf16::for_encoding(self.encoding()).is_some() {
             text.encode_utf16().count() * 2
         } else {
             text.len()
@@ -380,6 +491,7 @@ impl Source {
             encoding: data.encoding,
             bom: Some(data.bom as u8),
             large_edit,
+            edit_end: None,
         };
         Ok((source, data.text))
     }
@@ -442,7 +554,7 @@ impl Source {
 
     pub fn save_as_encoding(&mut self, text: &str, encoding: &str) -> Result<(), String> {
         if self.page.is_some() {
-            return Err("Paged files are read-only".into());
+            return self.save_window(text, encoding);
         }
         let utf16 = Utf16::for_encoding(encoding).is_some();
         let bom = match encoding {
@@ -570,6 +682,70 @@ mod tests {
             fs::read(file).unwrap(),
             files::encode("Ş", "UTF-16 BE").unwrap()
         );
+    }
+
+    #[test]
+    fn range_edits_above_128_mib_preserve_every_other_byte_and_rebase_jumps() {
+        use std::io::{Read, Write};
+        for name in ["UTF-8 BOM", "UTF-16 LE", "UTF-16 BE"] {
+            let d = tempfile::tempdir().unwrap();
+            let path = d.path().join("huge.txt");
+            let mut writer = fs::File::create(&path).unwrap();
+            let utf16 = name.starts_with("UTF-16");
+            let unit = if utf16 { 2 } else { 1 };
+            let bom = files::encode("", name).unwrap();
+            writer.write_all(&bom).unwrap();
+            let block = files::fragment(&"x".repeat(files::PAGE / unit), name).unwrap();
+            for _ in 0..2048 {
+                writer.write_all(&block).unwrap();
+            }
+            drop(writer);
+            let (source, _) = Source::open_editor(&path).unwrap();
+            let (middle, _) = source.read_page(1024).unwrap();
+            let (mut editable, mut text, offset) = middle.edit_large_file().unwrap();
+            assert!(editable.editing_window());
+            assert!(text.len() <= files::PAGE * 3);
+            let at = 1024 * files::PAGE - unit;
+            text.replace_range(offset - 1..offset + 1, "🦀\r\nY");
+            let stale = editable.clone();
+            editable.save(&text).unwrap();
+            let mut stale = stale;
+            assert!(stale.save("stale").is_err());
+            let mut f = fs::File::open(&path).unwrap();
+            let mut buf = vec![0; files::PAGE];
+            f.read_exact(&mut buf[..bom.len()]).unwrap();
+            assert_eq!(&buf[..bom.len()], &bom);
+            let mut check = |mut len: usize| {
+                while len > 0 {
+                    let n = len.min(block.len());
+                    f.read_exact(&mut buf[..n]).unwrap();
+                    assert_eq!(&buf[..n], &block[..n]);
+                    len -= n;
+                }
+            };
+            check(at - bom.len());
+            let bytes = files::fragment("🦀\r\nY", name).unwrap();
+            f.read_exact(&mut buf[..bytes.len()]).unwrap();
+            assert_eq!(&buf[..bytes.len()], bytes);
+            let mut rest = LARGE_EDIT_LIMIT as usize + bom.len() - at - unit * 2;
+            while rest > 0 {
+                let n = rest.min(block.len());
+                f.read_exact(&mut buf[..n]).unwrap();
+                assert_eq!(&buf[..n], &block[..n]);
+                rest -= n;
+            }
+            assert_eq!(f.read(&mut buf).unwrap(), 0);
+            let reopened = Source::open_editor(&path).unwrap().0;
+            let hit = reopened.line_hit(2, || false).unwrap();
+            assert_eq!(hit.range.start, at + bytes.len() - unit);
+            let m = editable.read_match(&hit).unwrap();
+            assert!(m.text[m.range.start..].starts_with('Y'));
+            assert_eq!(
+                crate::page_lines::PageLines::default()
+                    .first_line(&editable.read_page(1025).unwrap().0, || false),
+                Some(2)
+            );
+        }
     }
 
     #[test]
@@ -705,7 +881,7 @@ mod page_tests {
         too_big.write_all(&vec![b'a'; files::PAGE]).unwrap();
         too_big.set_len(LARGE_EDIT_LIMIT + 1).unwrap();
         let (source, _) = Source::open_editor(&path).unwrap();
-        assert!(source.edit_large_file().unwrap_err().contains("128 MiB"));
+        assert!(source.edit_large_file().unwrap_err().contains("NUL"));
     }
 
     #[test]

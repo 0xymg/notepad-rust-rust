@@ -615,7 +615,7 @@ impl Pad {
                 let tab = &mut p.tabs[i];
                 tab.saving = false;
                 tab.read_only = false;
-                let readonly = tab.file.as_ref().and_then(Source::page).is_some();
+                let readonly = tab.file.as_ref().is_some_and(Source::read_only_page);
                 editor.update(cx, |state, cx| state.set_readonly(readonly, cx));
                 if let Err(message) = result {
                     p.status = message;

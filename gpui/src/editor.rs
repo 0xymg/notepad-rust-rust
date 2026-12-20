@@ -528,7 +528,7 @@ fn document_menus(
         file_menu(
             true,
             tabs.get(active).is_some_and(|t| {
-                t.monitor.is_none() && t.file.as_ref().and_then(Source::page).is_some()
+                t.monitor.is_none() && t.file.as_ref().is_some_and(Source::read_only_page)
             }),
         ),
         Menu::new("Edit").items(
@@ -1014,7 +1014,7 @@ impl Pad {
             );
             state
         });
-        if file.as_ref().and_then(Source::page).is_some() {
+        if file.as_ref().is_some_and(Source::read_only_page) {
             editor.update(cx, |state, cx| state.set_readonly(true, cx));
         }
         let history = history::Shared::default();
@@ -1067,7 +1067,7 @@ impl Pad {
             window,
             |pad, buffer, event: &input::InputEditsEvent, w, cx| {
                 if let Some(t) = pad.tabs.iter_mut().find(|t| t.editor == *buffer)
-                    && t.file.as_ref().and_then(Source::page).is_none()
+                    && !t.file.as_ref().is_some_and(Source::read_only_page)
                 {
                     for (edit, _) in event.edits() {
                         t.history.borrow_mut().edit(
@@ -1095,7 +1095,7 @@ impl Pad {
             if matches!(event, InputEvent::Change)
                 && let Some(t) = this.tabs.iter_mut().find(|t| t.editor == *buffer)
             {
-                if t.file.as_ref().and_then(Source::page).is_some() {
+                if t.file.as_ref().is_some_and(Source::read_only_page) {
                     return;
                 }
                 t.revision += 1;
@@ -1358,7 +1358,12 @@ impl Pad {
             cx.notify();
             return;
         }
-        if t.file.as_ref().and_then(Source::page).is_some() {
+        if t.file.as_ref().is_some_and(Source::editing_window) && mode != SaveMode::Save {
+            self.status = "Use Save to write the edited range to the original file".into();
+            cx.notify();
+            return;
+        }
+        if t.file.as_ref().is_some_and(Source::read_only_page) {
             self.status = "Paged files are read-only".into();
             cx.notify();
             return;
@@ -2134,7 +2139,12 @@ impl Render for Pad {
                                 format!("Read only   ·   Tail   ·   {} pages", page.count)
                             } else {
                                 format!(
-                                    "Read only   ·   Page {} of {}   ·   {:.2} MiB",
+                                    "{}   ·   Page {} of {}   ·   {:.2} MiB",
+                                    if current.file.as_ref().is_some_and(Source::editing_window) {
+                                        "Editing range"
+                                    } else {
+                                        "Read only"
+                                    },
                                     if page.extra_pages != 0 {
                                         format!(
                                             "{}–{}",
@@ -2151,7 +2161,7 @@ impl Render for Pad {
                     )
                     .when(
                         current.monitor.is_none()
-                            && page.size <= rspad::document::LARGE_EDIT_LIMIT
+                            && current.file.as_ref().is_some_and(Source::read_only_page)
                             && !current.reading,
                         |row| {
                             row.child(
@@ -2164,7 +2174,11 @@ impl Render for Pad {
                                     .aria_label("Edit large file")
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(rgb(line)))
-                                    .child("Edit")
+                                    .child(if page.size > rspad::document::LARGE_EDIT_LIMIT {
+                                        "Edit range"
+                                    } else {
+                                        "Edit"
+                                    })
                                     .on_click(cx.listener(|p, _, w, cx| p.edit_large_file(w, cx))),
                             )
                         },

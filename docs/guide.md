@@ -14,7 +14,7 @@ After moving **NotepadRR.app** to Applications, choose **Settings → Install nr
 | `nrr README.md "my notes.txt"` | Open existing files in tabs. Use `--` before names starting with a dash. |
 | `nrr -n .` | Open the current folder as a workspace in another window. |
 | `nrr -g 12:4 src/lib.rs` | Go to line 12, column 4. Both start at 1. Columns count Unicode characters. |
-| `nrr --log app.log` | Monitor a UTF-8 log. |
+| `nrr --log app.log` | Monitor UTF-8 or BOM-marked UTF-16 logs. |
 | `nrr --session work.nrrsession` | Load a saved session. |
 | `nrr -` | Read up to 8 MiB of UTF-8 from standard input into an unsaved tab. |
 
@@ -218,11 +218,15 @@ The first window prepares Metal pipelines in parallel with AppKit startup. If th
 
 NotepadRR checks open files in the background about every two seconds. An exclamation mark on a tab indicates an external change or an inaccessible file. Choose **Preferences → File Status → Update unmodified files silently** to reload clean tabs automatically. You can also scroll to the end after each refresh. With that option off, the editor tries to retain your cursor and scroll position. A missing file, modified buffer or cloned document keeps its contents and displays a warning. Monitoring has its own refresh cycle.
 
-To change a paged document, stop monitoring and choose **File → Edit Large File**. The editor checks the disk revision and loads the full file in the background. The limits are 128 MiB on disk and 192 MiB of decoded UTF-8. Saving in this mode also checks the encoded size. Larger files stay in the viewer.
+To change a paged document, stop monitoring and choose **File → Edit Large File**. The editor checks the disk revision. Up to 128 MiB on disk, it loads the whole file in the background with a 192 MiB decoded limit. Saving in this mode also checks the encoded size.
 
-**File → Open Log…** opens the latest 64 KiB of a UTF-8 log, with or without a byte order mark. **View → Monitoring (tail -f)**, the radio icon on the toolbar and **⇧⌘Y** toggle monitoring for the current file. Save any local edits first. Monitoring uses a read-only snapshot and clears editor undo history.
+For larger UTF-8 and UTF-16 files, **Edit range** opens the selected page and one neighbor on each side. A multi-page search result can cover up to 15 selected pages. The original BOM and encoding stay in place. Keep the edited range under 4 MiB in both UTF-8 and the disk encoding. Press **⌘S** before jumping to another page. Moving to a different page returns to the viewer. To edit there, choose **Edit range** again.
 
-Every live log in the window checks for changes about every half second, including background tabs. It follows the file path through truncation and rotation. If the file temporarily disappears or becomes unreadable, the last good text stays on screen while the editor retries. A partial UTF-8 character at the end appears once its remaining bytes arrive. A busy log can advance by more than one screen between checks. Use the original file to inspect earlier output.
+Save streams unchanged bytes around the edit to a temporary file in the same folder and checks the disk version again before replacing the original. Leave space for a full copy plus any configured backup. Save As and Save a Copy are unavailable in range mode. Search the file again after saving because offsets may have changed.
+
+**File → Open Log…** opens the latest 64 KiB of a UTF-8 or BOM-marked UTF-16 log. For an unmarked UTF-16 LE or BE, Windows-1252 or Windows-1254 file, open it with the matching encoding first, then turn on monitoring. **View → Monitoring (tail -f)**, the radio icon on the toolbar and **⇧⌘Y** toggle monitoring for the current file. Save any local edits first. Monitoring uses a read-only snapshot and clears editor undo history.
+
+Every live log in the window checks for changes about every half second, including background tabs. It follows the file path through truncation and rotation. If the file temporarily disappears or becomes unreadable, the last good text stays on screen while the editor retries. A partial UTF-8 character, UTF-16 code unit or surrogate pair at the end appears once the remaining bytes arrive. A busy log can advance by more than one screen between checks. Use the original file to inspect earlier output.
 
 | Control | Behavior |
 | --- | --- |
@@ -230,7 +234,7 @@ Every live log in the window checks for changes about every half second, includi
 | **Resume** | Return to the latest output. Switching back to a live tab also catches up with the file. |
 | **Stop** | Reload the file using the normal editor size limits. Large files stay in the paged viewer. |
 
-Press **⌘G** in the read-only viewer or click the page indicator. **Page** counts from 1. **Offset** counts bytes from 0, including any BOM. Offsets inside the BOM, a UTF-8 character, a UTF-16 code unit or surrogate pair, or a CRLF pair are rejected. The status bar shows the absolute byte offset and file size. It starts with page-local coordinates and computes the file line number in the background when the page settles. While following a log it keeps page-local coordinates. Columns and gutter numbers are relative to the loaded text. **Line** scans for CR, LF and CRLF boundaries in the background. The viewer, log tail and all-pages search display a lone CR as LF and keep CRLF together. A line break across a page boundary counts once. Use LF to search for a classic Mac line break in a page. These display changes preserve disk byte offsets and leave the file untouched. Press Escape to cancel the scan. A search result belongs to the revision that produced it. Run the search again if the file changed.
+Press **⌘G** in the read-only viewer or click the page indicator. **Page** counts from 1. **Offset** counts bytes from 0, including any BOM. Offsets inside the BOM, a UTF-8 character, a UTF-16 code unit or surrogate pair, or a CRLF pair are rejected. The status bar shows the absolute byte offset and file size. It starts with page-local coordinates and computes the file line number in the background when the page settles. While following a log it keeps page-local coordinates. The gutter switches to file line numbers when the background count finishes. Columns stay relative to the loaded text. **Line** scans for CR, LF and CRLF boundaries in the background. The viewer, log tail and all-pages search display a lone CR as LF and keep CRLF together. A line break across a page boundary counts once. Use LF to search for a classic Mac line break in a page. These display changes preserve disk byte offsets and leave the file untouched. Press Escape to cancel the scan. A search result belongs to the revision that produced it. Run the search again if the file changed.
 
 ### Window and document controls in 0.9.1
 
@@ -489,7 +493,7 @@ For example, find `^(\w+)\h+(\w+)$` and replace with `\U\2\E, \1` to turn *Ada L
 
 On paged tabs, Find All in All Pages searches the entire file in the background. Current page only and In selection search loaded text. Find All in All Opened Documents includes entire paged files. Clicking a hit loads all pages needed to select the whole match.
 
-All Pages streams bounded patterns. For an open-ended match like `BEGIN.*END`, lookaround or a backreference, NotepadRR can decode the entire file up to 64 MiB on disk. Backtracking limits still apply. Above that size, use a literal or a bounded expression like `ERROR.{0,80}` without lookaround or backreferences. Streaming accepts a maximum match width of 65,528 bytes for UTF-8 files or 32,764 UTF-8 bytes for UTF-16 files. Current page only and In selection accept unbounded regex on the loaded text. Set the Find All result limit to 100, 500, 1,000 or 5,000 in **Preferences → Searching**. The viewer checks file identity and version before jumping to a result.
+All Pages streams bounded patterns. For an open-ended match like `BEGIN.*END`, lookaround or a backreference, NotepadRR can decode the entire file up to 64 MiB on disk. Backtracking limits still apply. Above that size, a regular expression such as `BEGIN.*END` can stream if it cannot consume a newline or depend on an absolute file anchor, and each line fits in a 1 MiB scan window. For longer lines, use a literal or bounded expression such as `ERROR.{0,80}`. Lookaround, backreferences and unbounded multiline patterns still need the whole-file fallback. Streaming accepts a maximum match width of 65,528 bytes for UTF-8 files or 32,764 UTF-8 bytes for UTF-16 files. Current page only and In selection accept unbounded regex on the loaded text. Set the Find All result limit to 100, 500, 1,000 or 5,000 in **Preferences → Searching**. The viewer checks file identity and version before jumping to a result.
 
 ### Folders and Document Map
 
@@ -533,9 +537,9 @@ Folder scans exclude symlinks, hidden files, common build folders and simple per
 
 **Find in Files** and **Find in Projects** read UTF-8 and BOM-marked UTF-16. Set **Fallback encoding** to **Windows-1254** or **Windows-1252** for legacy text. The default is **None**. The fallback applies only to invalid UTF-8 without a BOM, below 10 MiB with every line under 256 KiB. Choose the code page that matches the folder. Both can decode the same bytes differently. Valid UTF-8 and files with a BOM retain their own encoding. Files must round-trip exactly before a fallback edit, and unencodable replacements abort the plan. At 10 MiB and above, they use the same streaming and whole-file rules as All Pages. For example, use `ERROR.{0,80}` to limit the match. Click a result to load its page. The status and results header report skipped files, including unsupported data, changed or unreadable files and patterns too wide for streaming. Hover over the summary to read the full text.
 
-**Replace in Files** and **Replace in Projects** report and skip input files over 32 MiB. Replacement preserves encoding and untouched line endings. Each file has a 50,000-match limit and a 16 MiB expansion budget.
+**Replace in Files** and **Replace in Projects** use full buffers through 32 MiB. Above that size, the preview stores changed byte ranges for bounded matches and supported single-line expressions. The summary reports incompatible patterns and unreadable files. Replacements on disk exclude open and protected files. Save creates a temporary copy and rechecks the original revision. Replacement preserves encoding and untouched line endings. Each file has a 50,000-match limit and a 16 MiB expansion budget.
 
-Search stops at 50,000 directory entries. Disk replacement refuses an incomplete scan at this limit, more than 500 changed files or more than 64 MiB of combined output. The same 64 MiB output limit applies to replacing across tabs.
+Search stops at 50,000 directory entries. Disk replacement refuses an incomplete scan at this limit, more than 500 changed files, more than 250,000 streamed edits or more than 64 MiB of planned output. This counts complete buffered results and the new bytes in streamed edits. The same 64 MiB output limit applies to replacing across tabs.
 
 | Command | Shortcut |
 |---|---|

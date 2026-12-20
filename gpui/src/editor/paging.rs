@@ -24,12 +24,7 @@ impl Pad {
             cx.notify();
             return;
         }
-        if source.page().unwrap().size > rspad::document::LARGE_EDIT_LIMIT {
-            self.status = format!(
-                "Editable mode is limited to {} MiB on disk",
-                rspad::document::LARGE_EDIT_LIMIT / 1048576
-            );
-            cx.notify();
+        if source.editing_window() || tab.dirty() {
             return;
         }
         let editor = tab.editor.clone();
@@ -64,6 +59,7 @@ impl Pad {
                         let selection = editor.read(cx).selected_range();
                         *tab.history.borrow_mut() = Default::default();
                         tab.highlights.clear_for_buffer_replacement(cx);
+                        let windowed = source.editing_window();
                         tab.file = Some(source);
                         let (text, classic) = endings::for_editor(text, false);
                         tab.classic_mac = classic;
@@ -81,7 +77,12 @@ impl Pad {
                         });
                         tab.refresh_language(&pad.definitions, pad.settings.prefs, true, cx);
                         pad.frame.dirty = true;
-                        pad.status = "Large-file editing is enabled".into();
+                        pad.status = if windowed {
+                            "Editing a range. Save before jumping to another page."
+                        } else {
+                            "Large-file editing is enabled"
+                        }
+                        .into();
                         pad.schedule(cx);
                     }
                     Err(error) => pad.status = error,
@@ -108,12 +109,18 @@ impl Pad {
             return;
         };
         let Some(page) = source.page() else { return };
+        if tab.dirty() {
+            self.status = "Save your changes before leaving this range".into();
+            cx.notify();
+            return;
+        }
+        let revision = tab.revision;
         let index = match direction.unwrap_or(Direction::First) {
             Direction::Page(index) => index,
             Direction::Offset(_) => page.index,
             Direction::First => 0,
             Direction::Previous => page.index.saturating_sub(1),
-            Direction::Next => (page.index + 1).min(page.count - 1),
+            Direction::Next => (page.index + page.extra_pages + 1).min(page.count - 1),
             Direction::Last => page.count - 1,
         };
         let direct = matches!(direction, Some(Direction::Page(_) | Direction::Offset(_)));
@@ -121,7 +128,8 @@ impl Pad {
             && !direct
             && tab.monitor.is_none()
             && index == page.index
-            && page.extra_pages == 0)
+            && page.extra_pages == 0
+            && !source.editing_window())
             || tab.reading
             || tab.saving
         {
@@ -174,6 +182,10 @@ impl Pad {
                 };
                 let tab = &mut pad.tabs[i];
                 tab.reading = false;
+                if tab.revision != revision || tab.dirty() {
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok((source, text, selection)) => {
                         if let Some(monitor) = tab.monitor.as_mut() {
@@ -183,7 +195,13 @@ impl Pad {
                         }
                         tab.highlights.clear_for_buffer_replacement(cx);
                         tab.file = Some(source);
+                        tab.classic_mac = false;
+                        tab.history.borrow_mut().clear();
+                        pad.frame.dirty = true;
                         editor.update(cx, |state, cx| {
+                            state.nrr_line_base(0, cx);
+                            state.nrr_set_classic_mac(false, cx);
+                            state.set_readonly(true, cx);
                             state.set_value(text, w, cx);
                             if i == pad.active {
                                 if let Some((range, _)) = &selection {

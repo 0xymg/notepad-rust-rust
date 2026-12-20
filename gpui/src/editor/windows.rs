@@ -382,7 +382,7 @@ impl Pad {
                 t.editor.entity_id(),
                 t.revision,
                 t.dirty(),
-                t.read_only || t.file.as_ref().and_then(Source::page).is_some(),
+                t.read_only || t.file.as_ref().is_some_and(Source::read_only_page),
             )
         }));
         if batch.pending.is_empty() {
