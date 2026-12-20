@@ -4,6 +4,17 @@ Local MacBook Pro, Apple M3 Pro, 18 GB RAM, arm64, macOS 27.3 (26C62), SDK 26.1,
 
 80d2b40d302e3c377e64b32e5a2c12a57a419d1a2dd28c91bf9dbcf7876539da  dist/rustpad.app/Contents/MacOS/rustpad
 
+## Pre-RC regression on 0.9.47, 2026-12-20
+
+Repeated the [1 GiB log benchmark](examples/log_bench.rs) with the saved 0.9.36 executable. Both ran on the same warm file in ten processes each, alternating in groups of baseline, candidate, candidate, baseline. Values are medians.
+
+| Core | CPU for 1,000 snapshots | CPU for 10,000 idle polls | Time to cancellation checkpoint 129 | Peak process RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 0.9.36 | 25.070 ms | 16.655 ms | 1.431 ms | 2.813 MiB |
+| 0.9.47 | 25.340 ms | 16.570 ms | 0.674 ms | 2.672 MiB |
+
+Snapshot CPU increased by 0.27 µs per open. The cancellation checks cover different amounts of data. They cannot establish interactive response time. The release editor took 23.667 µs for 100 indexed lookups on a single 4,200,000-byte line. The Quick Look provider read and decoded the bounded prefix of a warm sparse 1 GiB fixture in 0.025 ms at the median. Finder startup and rendering are excluded.
+
 ## 0.9.46 release regression, 2026-12-20
 
 The [log benchmark](examples/log_bench.rs) ran against the saved 0.9.36 baseline and the 0.9.46 candidate on the same Mac. Each column reports the median of ten process runs per build on a warm 1 GiB file of repeated 16-byte lines. Run order alternated in groups of baseline, candidate, candidate, baseline.

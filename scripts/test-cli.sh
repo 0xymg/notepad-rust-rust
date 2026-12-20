@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app="dist/gpui/$(cat PRODUCT_NAME).app"
+# Point the tests at a verified copy of the app extracted from the candidate DMG.
+app=${NRR_TEST_APP:-"dist/gpui/$(cat PRODUCT_NAME).app"}
 exe="$app/Contents/MacOS/$(cat PRODUCT_NAME)"
 version=$(plutil -extract NRRReleaseVersion raw "$app/Contents/Info.plist")
 test "$version" = "$(awk -F '"' '/^version = "/ {print $2; exit}' gpui/Cargo.toml)"

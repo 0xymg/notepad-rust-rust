@@ -6,9 +6,20 @@ static void collect(void *context, const char *path) {
     [paths addObject:[NSString stringWithUTF8String:path]];
 }
 
-int main(void) {
+int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSArray *paths = @[@"/tmp/sample.csv", @"/tmp/İzmir #50% + report.csv"];
+        if (argc == 3 && !strcmp(argv[1], "--receive")) {
+            NSMutableArray *received = [NSMutableArray array];
+            nrr_take_selection(argv[2], (__bridge void *)received, collect);
+            assert(received.count == 2);
+            for (NSUInteger i = 0; i < received.count; ++i) {
+                assert([[received[i] precomposedStringWithCanonicalMapping] isEqual:paths[i]]);
+            }
+            nrr_take_selection(argv[2], (__bridge void *)received, collect);
+            assert(received.count == 2);
+            return 0;
+        }
         assert([validatedPaths(@{@"created": NSDate.date, @"paths":paths}) isEqual:paths]);
         assert(!validatedPaths(@{@"created":[NSDate dateWithTimeIntervalSinceNow:-70], @"paths":paths}));
         assert(!validatedPaths(@{@"created":[NSDate dateWithTimeIntervalSinceNow:10], @"paths":paths}));
@@ -27,20 +38,23 @@ int main(void) {
         NSPasteboard *probe = [NSPasteboard pasteboardWithUniqueName];
         if (!probe) {
             NSLog(@"Skipping cross-board check (no pasteboard server)");
-            return 0;
+            return argc == 2 && !strcmp(argv[1], "--require-board") ? 1 : 0;
         }
         [probe releaseGlobally];
-        NSMutableArray *received = [NSMutableArray array];
         NSURL *url = NRRPublishSelection(@[[NSURL fileURLWithPath:paths[0] isDirectory:NO],
                                            [NSURL fileURLWithPath:paths[1] isDirectory:NO]]);
         assert(url && ![url.absoluteString containsString:@"csv"]);
-        nrr_take_selection(url.absoluteString.UTF8String, (__bridge void *)received, collect);
-        assert(received.count == 2);
-        for (NSUInteger i = 0; i < received.count; ++i) {
-            assert([[received[i] precomposedStringWithCanonicalMapping] isEqual:paths[i]]);
+        // A separate process must be able to consume the private board exactly once.
+        NSTask *receiver = [NSTask new];
+        receiver.executableURL = [NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments.firstObject];
+        receiver.arguments = @[@"--receive", url.absoluteString];
+        NSError *error = nil;
+        if (![receiver launchAndReturnError:&error]) {
+            NSLog(@"Could not start selection receiver: %@", error);
+            return 1;
         }
-        nrr_take_selection(url.absoluteString.UTF8String, (__bridge void *)received, collect);
-        assert(received.count == 2);
+        [receiver waitUntilExit];
+        if (receiver.terminationStatus != 0) return 1;
         NSLog(@"Finder selection transfer and replay checks passed");
     }
 }

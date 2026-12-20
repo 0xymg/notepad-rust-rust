@@ -1,7 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-info="dist/gpui/$(cat PRODUCT_NAME).app/Contents/PlugIns/NotepadRRPreview.appex/Contents/Info.plist"
+# Point the tests at a verified copy of the app extracted from the candidate DMG.
+app=${NRR_TEST_APP:-"dist/gpui/$(cat PRODUCT_NAME).app"}
+info="$app/Contents/PlugIns/NotepadRRPreview.appex/Contents/Info.plist"
 [[ -f "$info" ]] || { echo "Run scripts/package-gpui.sh first." >&2; exit 1; }
 stage=$(mktemp -d "$PWD/target/preview-test-XXXXXX")
 trap 'rm -rf "$stage"' EXIT

@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app="dist/gpui/$(cat PRODUCT_NAME).app"
+# Point the tests at a verified copy of the app extracted from the candidate DMG.
+app=${NRR_TEST_APP:-"dist/gpui/$(cat PRODUCT_NAME).app"}
 icon="$app/Contents/PlugIns/NotepadRR.appex/Contents/Resources/MenuIcon.png"
 [[ -f "$icon" ]] || { echo "Run scripts/package-gpui.sh first." >&2; exit 1; }
 stage=$(mktemp -d "$PWD/target/menu-test-XXXXXX")

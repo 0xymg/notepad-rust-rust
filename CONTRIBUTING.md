@@ -14,6 +14,27 @@ scripts/gpui.sh test --locked --no-default-features --features editor
 scripts/test-document-actions.sh
 ```
 
+## Desktop regression checks
+
+Run these checks in a graphical macOS login. Use a trusted diagnostic build of the current version. The script starts a separate receiver for the Finder selection test and requires a working private pasteboard. It launches three short-lived windows at 1,000 points and three at 440 points, with an isolated home per width. Leave focus on the test windows until they close. The report directory contains the timing samples and error output. A missing pasteboard service or failed launch fails this suite.
+
+```sh
+scripts/package-gpui.sh --diagnostics
+# Use the app path printed by the preceding command
+bash scripts/test-desktop.sh /path/to/NotepadRRCheck.app
+```
+
+For the CLI, Finder and Quick Look tests, point `NRR_TEST_APP` at a verified copy of the app from the DMG. The CLI installer needs a writable location outside the mounted volume. Use a disposable directory. By default these scripts use the local packaging output in `dist/gpui`.
+
+```sh
+(
+  export NRR_TEST_APP=/path/to/NotepadRR.app
+  scripts/test-cli.sh && scripts/test-finder.sh && scripts/test-quicklook.sh
+)
+```
+
+These checks exercise the executable, bundle resources and native test harnesses. Check live extension registration, Finder menus, Quick Look and user defaults separately in a test login.
+
 ## Adding a language
 
 1. Add a mode to [the language registry](gpui/src/editor/languages.rs). Choose a stable ID because recovery files remember it.
