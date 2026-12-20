@@ -1656,7 +1656,7 @@ impl Render for Pad {
             )
             .on_action(cx.listener(|p, slot: &shortcuts::ActivateSlot, w, cx| {
                 if let Some(i) = slot.index(p.tabs.len()) {
-                    p.select(i, w, cx);
+                    p.navigate_macro_tab(i, macros::Destination::Slot(slot.0 as u8), w, cx);
                 }
             }))
             .on_action(
@@ -1867,7 +1867,7 @@ impl Render for Pad {
             }))
             .on_action(cx.listener(|p, _: &MoveOtherWindow, w, cx| p.move_other(w, cx)))
             .on_action(cx.listener(|p, _: &SplitView, w, cx| p.split(w, cx)))
-            .on_action(cx.listener(|p, _: &SwitchPane, w, cx| p.focus_other(w, cx)))
+            .on_action(cx.listener(|p, _: &SwitchPane, w, cx| p.switch_macro_view(w, cx)))
             .on_action(cx.listener(|p, _: &CompareTabs, w, cx| p.compare(w, cx)))
             .on_action(cx.listener(|p, _: &RecordMacro, w, cx| p.record(w, cx)))
             .on_action(cx.listener(|p, _: &PlayMacro, w, cx| p.play(w, cx)))
@@ -2137,7 +2137,7 @@ impl Render for Pad {
                     .on_action(cx.listener(|p, _: &Wrap, w, cx| p.toggle_wrap(w, cx)))
             })
             .capture_action(cx.listener(|p, _: &input::Escape, w, cx| {
-                if p.cancel_project_name(w, cx) {
+                if p.cancel_playback(cx) || p.cancel_project_name(w, cx) {
                     cx.stop_propagation();
                 } else if p.panes.comparing() {
                     p.exit_review(w, cx);

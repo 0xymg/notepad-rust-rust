@@ -3,8 +3,8 @@
 use super::{Bindings, Command, run_id, tools};
 use roxmltree::Node;
 use rspad::recovery::macros::{
-    self, ClipboardAction, Motion, Saved, SearchMode, SearchOperation, SearchStep, Step,
-    TextCommand,
+    self, ClipboardAction, Destination, Motion, Saved, SearchMode, SearchOperation, SearchStep,
+    Step, TextCommand,
 };
 use std::fmt::Write;
 
@@ -377,6 +377,17 @@ fn decode(records: &[Record]) -> Result<Vec<Step>> {
                     extend: *code != id,
                 }
             }
+            (2, 0, 43006 | 43007, 0) if r.text.is_empty() => Step::Bookmark {
+                previous_bookmark: r.w == 43007,
+            },
+            (2, 0, 44072 | 44086..=44096, 0) if r.text.is_empty() => Step::Switch {
+                switch: match r.w {
+                    44072 => Destination::OtherView,
+                    44095 => Destination::NextTab,
+                    44096 => Destination::PreviousTab,
+                    slot => Destination::Slot((slot - 44085) as u8),
+                },
+            },
             (2, 0, id, 0) => {
                 let command = EDITS
                     .iter()
@@ -412,6 +423,20 @@ fn encode(steps: &[Step]) -> Result<Vec<Record>> {
     for step in steps {
         let mut r = Record::default();
         match step {
+            Step::Bookmark { previous_bookmark } => {
+                r.kind = 2;
+                r.w = if *previous_bookmark { 43007 } else { 43006 };
+            }
+            Step::Switch { switch } => {
+                r.kind = 2;
+                r.w = match switch {
+                    Destination::OtherView => 44072,
+                    Destination::NextTab => 44095,
+                    Destination::PreviousTab => 44096,
+                    Destination::Slot(n @ 1..=9) => 44085 + *n as u32,
+                    Destination::Slot(_) => return Err("Invalid tab slot".into()),
+                };
+            }
             Step::Type { typed } => {
                 r.kind = 1;
                 r.msg = 2170;
@@ -525,6 +550,9 @@ fn menu_id(c: &Command) -> Option<u32> {
         "NextResult" => 43046,
         "PreviousResult" => 43047,
         "MarkDialog" => 43054,
+        "NextMark" => 43006,
+        "PreviousMark" => 43007,
+        "SwitchPane" => 44072,
         "NextTab" => 44095,
         "PreviousTab" => 44096,
         _ => return None,
@@ -684,6 +712,28 @@ mod tests {
     </Macro></Macros>
     <UserDefinedCommands><Command name="Test" Ctrl="yes" Alt="no" Shift="no" Key="117">/bin/echo &quot;hi &amp; bye&quot;</Command></UserDefinedCommands>
     </NotepadPlus>"#;
+    #[test]
+    fn navigation_menu_actions_round_trip() {
+        use super::{Record, decode, encode};
+        let records = [43006, 43007, 44072, 44086, 44094, 44095, 44096].map(|w| Record {
+            kind: 2,
+            w,
+            ..Record::default()
+        });
+        let steps = decode(&records).unwrap();
+        assert_eq!(encode(&steps).unwrap(), records);
+        for id in [43005, 44085, 44097] {
+            assert!(
+                decode(&[Record {
+                    kind: 2,
+                    w: id,
+                    ..Default::default()
+                }])
+                .is_err()
+            );
+        }
+    }
+
     #[test]
     fn clipboard_actions_round_trip_without_text() {
         use super::{ClipboardAction::*, Step, decode, encode};

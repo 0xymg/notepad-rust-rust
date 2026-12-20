@@ -88,7 +88,17 @@ impl Pad {
         // using the visual order. Shortcut Mapper still controls dispatch.
         if !w.modifiers().control || !self.settings.prefs.switcher {
             self.switcher.cancel();
-            self.select((self.active + if reverse { n - 1 } else { 1 }) % n, w, cx);
+            let switch = if reverse {
+                macros::Destination::PreviousTab
+            } else {
+                macros::Destination::NextTab
+            };
+            self.navigate_macro_tab(
+                (self.active + if reverse { n - 1 } else { 1 }) % n,
+                switch,
+                w,
+                cx,
+            );
             return;
         }
         if self.switcher.selected.is_none() {
@@ -146,7 +156,7 @@ impl Pad {
             && let Some(id) = choice
             && Some(id) != self.tabs.get(self.active).map(|t| t.editor.entity_id())
         {
-            self.activate(id, w, cx);
+            self.choose_switcher_tab(id, w, cx);
         }
         cx.notify();
     }
@@ -203,7 +213,7 @@ impl Pad {
                         .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
                         .on_click(cx.listener(move |p, _, w, cx| {
                             p.switcher.cancel();
-                            p.activate(id, w, cx);
+                            p.choose_switcher_tab(id, w, cx);
                             cx.notify();
                         }))
                         .child(

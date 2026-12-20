@@ -68,9 +68,24 @@ pub enum ClipboardAction {
     Paste,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Destination {
+    NextTab,
+    PreviousTab,
+    OtherView,
+    Slot(u8),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Step {
+    Bookmark {
+        previous_bookmark: bool,
+    },
+    Switch {
+        switch: Destination,
+    },
     Clipboard {
         clipboard: ClipboardAction,
     },
@@ -102,7 +117,14 @@ pub enum Step {
 impl Step {
     fn valid(&self) -> bool {
         match self {
-            Self::Clipboard { .. } | Self::Move { .. } | Self::Erase { .. } => true,
+            Self::Switch {
+                switch: Destination::Slot(slot),
+            } => (1..=9).contains(slot),
+            Self::Bookmark { .. }
+            | Self::Switch { .. }
+            | Self::Clipboard { .. }
+            | Self::Move { .. }
+            | Self::Erase { .. } => true,
             Self::Type { typed } => !typed.contains('\0'),
             Self::Edit { remove, insert, .. } => *remove <= MAX_INSERT && !insert.contains('\0'),
             Self::Command { tab_width, .. } => matches!(tab_width, 2 | 4 | 8),
@@ -119,7 +141,11 @@ impl Step {
 
     pub fn bytes(&self) -> usize {
         match self {
-            Self::Clipboard { .. } | Self::Move { .. } | Self::Erase { .. } => 0,
+            Self::Bookmark { .. }
+            | Self::Switch { .. }
+            | Self::Clipboard { .. }
+            | Self::Move { .. }
+            | Self::Erase { .. } => 0,
             Self::Type { typed } => typed.len(),
             Self::Edit { insert, .. } => insert.len(),
             Self::Command { .. } => 0,
@@ -331,6 +357,32 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn navigation_steps_are_portable_and_slot_bounds_are_checked() {
+        let steps = [
+            Step::Bookmark {
+                previous_bookmark: false,
+            },
+            Step::Switch {
+                switch: Destination::Slot(9),
+            },
+            Step::Switch {
+                switch: Destination::OtherView,
+            },
+        ];
+        let saved = serde_json::to_string(&steps).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<Step>>(&saved).unwrap(), steps);
+        for slot in [0, 1, 9, 10, 255] {
+            assert_eq!(
+                Step::Switch {
+                    switch: Destination::Slot(slot)
+                }
+                .valid(),
+                (1..=9).contains(&slot)
+            );
+        }
+    }
+
     #[test]
     fn clipboard_steps_store_commands_only() {
         let steps = [

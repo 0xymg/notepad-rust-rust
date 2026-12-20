@@ -1,5 +1,7 @@
 use super::*;
-use input::{InputEditsEvent, Rope};
+use input::{InputEditsEvent, Rope, RopeExt};
+use std::collections::BTreeMap;
+mod navigation;
 use std::ops::Range;
 
 use rspad::recovery::macros::{
@@ -7,7 +9,7 @@ use rspad::recovery::macros::{
 };
 use rspad::search::Query;
 
-pub(super) use rspad::recovery::macros::ClipboardAction;
+pub(super) use rspad::recovery::macros::{ClipboardAction, Destination};
 const SEARCH_BUDGET: usize = 64 * 1024 * 1024;
 
 #[derive(Default)]
@@ -28,11 +30,51 @@ struct Recording {
 
 // Moves and deletions count Unicode scalars, never byte offsets from another document.
 struct Patch {
-    clipboard: Option<String>,
     range: Range<usize>,
     replacement: String,
     selection: Range<usize>,
+    reversed: bool,
+    marks: Vec<usize>,
+}
+
+struct Playback {
+    patches: BTreeMap<usize, Patch>,
     runs: usize,
+    clipboard: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Checkpoint {
+    revision: u64,
+    selection: Range<usize>,
+    reversed: bool,
+    marks: Vec<usize>,
+}
+
+impl Checkpoint {
+    fn read(tab: &Tab, cx: &App) -> Self {
+        let state = tab.editor.read(cx);
+        Self {
+            revision: tab.revision,
+            selection: state.selected_range(),
+            reversed: state.is_selection_reversed(),
+            marks: tab.marked_rows(cx),
+        }
+    }
+
+    fn all_current(before: &BTreeMap<usize, Self>, read: impl Fn(usize) -> Option<Self>) -> bool {
+        before
+            .iter()
+            .all(|(&index, expected)| read(index).as_ref() == Some(expected))
+    }
+}
+
+#[derive(Clone)]
+struct Document {
+    text: Rope,
+    selection: Range<usize>,
+    reversed: bool,
+    marks: Vec<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,40 +103,50 @@ fn simulate(
     steps: &[Step],
     repeat: Repeat,
 ) -> Option<Patch> {
-    simulate_with_clipboard(original, selection, steps, repeat, None)
+    simulate_with_clipboard(original, selection, steps, repeat, None)?
+        .patches
+        .remove(&0)
 }
 
+#[cfg(test)]
 fn simulate_with_clipboard(
     original: &Rope,
     selection: Range<usize>,
     steps: &[Step],
     repeat: Repeat,
+    clipboard: Option<String>,
+) -> Option<Playback> {
+    let doc = Document {
+        text: original.clone(),
+        selection,
+        reversed: false,
+        marks: vec![],
+    };
+    simulate_batch(BTreeMap::from([(0, doc)]), &[0], steps, repeat, clipboard)
+}
+
+fn simulate_batch(
+    documents: BTreeMap<usize, Document>,
+    visits: &[usize],
+    steps: &[Step],
+    repeat: Repeat,
     mut clipboard: Option<String>,
-) -> Option<Patch> {
-    let mut wrote_clipboard = false;
-    let mut copied_bytes = 0;
-    if steps.is_empty()
-        || matches!(repeat, Repeat::Count(0 | 10001..))
-        || !editor_boundary(original, selection.start)
-        || !editor_boundary(original, selection.end)
-    {
+) -> Option<Playback> {
+    if steps.is_empty() || matches!(repeat, Repeat::Count(0 | 10001..)) {
         return None;
     }
-    let mut anchor = None;
+    let mut states = BTreeMap::new();
+    for (i, doc) in documents {
+        states.insert(i, Simulation::new(doc)?);
+    }
+    let mut route = visits.iter().copied();
+    let mut active = route.next()?;
+    let mut wrote_clipboard = false;
+    let mut copied_bytes = 0;
     let mut runs = 0;
-    let mut state = Simulation {
-        work: original.clone(),
-        selection,
-        prefix: original.len(),
-        suffix: original.len(),
-        original_len: original.len(),
-        inserted: 0,
-        scanned: 0,
-        last_empty: None,
-        query: None,
-    };
+    let mut budget = Budget::default();
     loop {
-        let remaining = state.remaining();
+        let remaining = states.get(&active)?.remaining();
         if repeat == Repeat::UntilEnd && remaining == 0 {
             break;
         }
@@ -103,10 +155,26 @@ fn simulate_with_clipboard(
             return None;
         }
         for step in steps {
-            if !matches!(step, Step::Move { .. }) {
-                anchor = None;
-            }
+            let state = states.get_mut(&active)?;
+            state.budget = budget;
             match step {
+                Step::Switch { .. } => {
+                    state.last_empty = None;
+                    active = route.next()?;
+                }
+                Step::Bookmark { previous_bookmark } => {
+                    let head = if state.reversed {
+                        state.selection.start
+                    } else {
+                        state.selection.end
+                    };
+                    let here = state.work.offset_to_point(head).row;
+                    let row = lines::adjacent_mark(&state.marks, here, *previous_bookmark)?;
+                    let pos = state.work.line_start_offset(row);
+                    state.selection = pos..pos;
+                    state.reversed = false;
+                    state.last_empty = None;
+                }
                 Step::Clipboard { clipboard: action } => match action {
                     ClipboardAction::Copy | ClipboardAction::Cut => {
                         copied_bytes += state.selection.len();
@@ -129,7 +197,7 @@ fn simulate_with_clipboard(
                         state.replace(state.selection.clone(), value, false)?;
                     }
                 },
-                Step::Move { motion, extend } => state.navigate(motion, *extend, &mut anchor)?,
+                Step::Move { motion, extend } => state.navigate(motion, *extend)?,
                 Step::Type { typed } => state.replace(state.selection.clone(), typed, false)?,
                 Step::Erase { backspace } => {
                     let mut range = state.selection.clone();
@@ -168,8 +236,8 @@ fn simulate_with_clipboard(
                     if *has_selection == state.selection.is_empty() {
                         return None;
                     }
-                    state.scanned += state.work.len();
-                    if state.scanned > SEARCH_BUDGET {
+                    state.budget.scanned += state.work.len();
+                    if state.budget.scanned > SEARCH_BUDGET {
                         return None;
                     }
                     state.last_empty = None;
@@ -190,37 +258,32 @@ fn simulate_with_clipboard(
                 }
                 Step::Search { search } => state.search(search)?,
             }
+            budget = state.budget;
         }
         // Pure insertion advances the caret but never consumes the original suffix.
         match repeat {
             Repeat::Count(n) if runs == n => break,
-            Repeat::UntilEnd if state.remaining() >= remaining => return None,
+            Repeat::UntilEnd if states.get(&active)?.remaining() >= remaining => return None,
             _ => {}
         }
     }
-    if runs == 0
-        || !editor_boundary(&state.work, state.selection.start)
-        || !editor_boundary(&state.work, state.selection.end)
-    {
+    if runs == 0 || route.next().is_some() {
         return None;
     }
-    let (range, replacement) = if state.prefix + state.suffix > original.len() {
-        (0..0, String::new())
-    } else {
-        (
-            state.prefix..original.len() - state.suffix,
-            state
-                .work
-                .slice(state.prefix..state.work.len() - state.suffix)
-                .to_string(),
-        )
-    };
-    Some(Patch {
-        clipboard: if wrote_clipboard { clipboard } else { None },
+    let mut patches = BTreeMap::new();
+    let mut replaced = 0;
+    for (i, state) in states {
+        let patch = state.finish()?;
+        replaced += patch.range.len();
+        if replaced > LIMIT {
+            return None;
+        }
+        patches.insert(i, patch);
+    }
+    Some(Playback {
+        patches,
         runs,
-        range,
-        replacement,
-        selection: state.selection,
+        clipboard: if wrote_clipboard { clipboard } else { None },
     })
 }
 
@@ -230,25 +293,83 @@ fn editor_boundary(text: &Rope, i: usize) -> bool {
         && !(i > 0 && text.byte(i - 1) == b'\r' && text.get_byte(i) == Some(b'\n'))
 }
 
+// These limits apply across all steps and documents in a single playback.
+#[derive(Default, Clone, Copy)]
+struct Budget {
+    inserted: usize,
+    scanned: usize,
+    mark_work: usize,
+}
+
 struct Simulation<'a> {
     work: Rope,
+    marks: Vec<usize>,
+    budget: Budget,
+    reversed: bool,
     selection: Range<usize>,
     prefix: usize,
     suffix: usize,
     original_len: usize,
-    inserted: usize,
-    scanned: usize,
     last_empty: Option<&'a SearchStep>,
     query: Option<(&'a SearchStep, Query)>,
 }
 
 impl<'a> Simulation<'a> {
-    fn navigate(
-        &mut self,
-        motion: &Motion,
-        extend: bool,
-        anchor: &mut Option<usize>,
-    ) -> Option<()> {
+    fn new(doc: Document) -> Option<Self> {
+        let Document {
+            text,
+            selection,
+            reversed,
+            marks,
+        } = doc;
+        if !editor_boundary(&text, selection.start)
+            || !editor_boundary(&text, selection.end)
+            || selection.start > selection.end
+            || marks.last().is_some_and(|&row| row >= text.lines_len())
+        {
+            return None;
+        }
+        let len = text.len();
+        Some(Self {
+            work: text,
+            selection,
+            reversed,
+            marks,
+            budget: Budget::default(),
+            prefix: len,
+            suffix: len,
+            original_len: len,
+            last_empty: None,
+            query: None,
+        })
+    }
+
+    fn finish(self) -> Option<Patch> {
+        if !editor_boundary(&self.work, self.selection.start)
+            || !editor_boundary(&self.work, self.selection.end)
+        {
+            return None;
+        }
+        let (range, replacement) = if self.prefix + self.suffix > self.original_len {
+            (0..0, String::new())
+        } else {
+            (
+                self.prefix..self.original_len - self.suffix,
+                self.work
+                    .slice(self.prefix..self.work.len() - self.suffix)
+                    .to_string(),
+            )
+        };
+        Some(Patch {
+            range,
+            replacement,
+            selection: self.selection,
+            reversed: self.reversed,
+            marks: self.marks,
+        })
+    }
+
+    fn navigate(&mut self, motion: &Motion, extend: bool) -> Option<()> {
         use Motion::*;
         use input::RopeExt;
         self.last_empty = None;
@@ -256,10 +377,10 @@ impl<'a> Simulation<'a> {
         let text = &self.work;
         if matches!(motion, All) {
             self.selection = 0..text.len();
-            *anchor = Some(0);
+            self.reversed = false;
             return Some(());
         }
-        let fixed = anchor.unwrap_or(s.start);
+        let fixed = if self.reversed { s.end } else { s.start };
         let head = if fixed == s.start { s.end } else { s.start };
         let pos = text.offset_to_position(head);
         let row = pos.line as usize;
@@ -294,8 +415,8 @@ impl<'a> Simulation<'a> {
                 while let Some(c) = text.char_at(n).filter(|c| c.is_whitespace()) {
                     n += c.len_utf8();
                 }
-                self.scanned += n - head;
-                if self.scanned > SEARCH_BUDGET {
+                self.budget.scanned += n - head;
+                if self.budget.scanned > SEARCH_BUDGET {
                     return None;
                 }
                 n
@@ -321,7 +442,7 @@ impl<'a> Simulation<'a> {
         } else {
             next
         };
-        *anchor = extend.then_some(fixed);
+        self.reversed = extend && next < fixed;
         self.selection = if extend {
             fixed.min(next)..fixed.max(next)
         } else {
@@ -338,16 +459,35 @@ impl<'a> Simulation<'a> {
         if !editor_boundary(&self.work, range.start) || !editor_boundary(&self.work, range.end) {
             return None;
         }
-        self.inserted += output.len();
+        self.budget.inserted += output.len();
         self.prefix = self.prefix.min(range.start);
         self.suffix = self.suffix.min(self.work.len() - range.end);
-        if self.inserted > LIMIT || self.original_len - self.prefix - self.suffix > LIMIT {
+        if self.budget.inserted > LIMIT || self.original_len - self.prefix - self.suffix > LIMIT {
             return None;
+        }
+        // Preserve the gutter's start affinity. Remap each bookmark after each
+        // edit, before a later step can navigate to it.
+        self.budget.mark_work += self.marks.len();
+        if self.budget.mark_work > 1_000_000 {
+            return None;
+        }
+        for row in &mut self.marks {
+            let at = self.work.line_start_offset(*row);
+            *row = if at >= range.end {
+                at - range.len() + output.len()
+            } else {
+                at.min(range.start)
+            };
         }
         self.work.remove(range.clone());
         self.work.insert(range.start, output);
+        for at in &mut self.marks {
+            *at = self.work.offset_to_point(*at).row;
+        }
+        self.marks.dedup();
         let caret = range.start + if backward { 0 } else { output.len() };
         self.selection = caret..caret;
+        self.reversed = false;
         self.last_empty = None;
         Some(())
     }
@@ -361,8 +501,8 @@ impl<'a> Simulation<'a> {
         } else {
             0..self.work.len()
         };
-        self.scanned += scope.len();
-        if self.scanned > SEARCH_BUDGET {
+        self.budget.scanned += scope.len();
+        if self.budget.scanned > SEARCH_BUDGET {
             return None;
         }
         if self
@@ -407,6 +547,7 @@ impl<'a> Simulation<'a> {
             self.last_empty = Some(search);
         }
         self.selection = range;
+        self.reversed = false;
         Some(())
     }
 }
@@ -614,20 +755,42 @@ impl Pad {
         cx.notify();
     }
 
+    fn macro_target(&self, index: usize, cx: &App) -> Option<&Tab> {
+        self.tabs.get(index).filter(|tab| {
+            let state = tab.editor.read(cx);
+            !tab.reading
+                && !tab.saving
+                && !tab.read_only
+                && !self.panes.comparing()
+                && tab.file.as_ref().and_then(Source::page).is_none()
+                && state.is_editable()
+                && state.selections().len() == 1
+        })
+    }
+
     fn macro_editor(&mut self, cx: &mut Context<Self>) -> Option<Entity<EditorState>> {
-        if let Some(tab) = self.tabs.get(self.active)
-            && !tab.reading
-            && !tab.saving
-            && !tab.read_only
-            && !self.panes.comparing()
-            && tab.file.as_ref().and_then(Source::page).is_none()
-            && tab.editor.read(cx).selections().len() == 1
-        {
+        if let Some(tab) = self.macro_target(self.active, cx) {
             return Some(tab.editor.clone());
         }
         self.status = "Macros require an editable tab and one cursor".into();
         cx.notify();
         None
+    }
+
+    pub(super) fn cancel_playback(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.tape.pending.take().is_none() {
+            return false;
+        }
+        self.macro_message("Macro cancelled. No changes made.", cx);
+        true
+    }
+
+    fn macro_message(&mut self, message: &str, cx: &mut Context<Self>) {
+        self.status = message.into();
+        if self.library.visible() {
+            self.library.message = self.status.clone();
+        }
+        cx.notify();
     }
 
     pub(super) fn record(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -695,16 +858,39 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(editor) = self.macro_editor(cx) else {
-            return;
-        };
-        let state = editor.read(cx);
         if self.tape.pending.is_some() || self.tape.recording() {
             return;
         }
-        let text = state.text().clone();
-        let selection = state.selected_range();
-        let revision = self.tabs[self.active].revision;
+        let layout = self.macro_layout();
+        let Some(route) = layout.clone().plan(steps, repeat) else {
+            self.macro_message("Check the tab or view. Switching requires a fixed repeat count and separate documents.",cx);
+            return;
+        };
+        let ids = self
+            .tabs
+            .iter()
+            .map(|t| t.editor.entity_id())
+            .collect::<Vec<_>>();
+        let mut documents = BTreeMap::new();
+        let mut before = BTreeMap::new();
+        for &i in &route.visits {
+            if documents.contains_key(&i) {
+                continue;
+            }
+            let Some(tab) = self.macro_target(i, cx) else {
+                self.macro_message("Macros require an editable tab and one cursor", cx);
+                return;
+            };
+            let checkpoint = Checkpoint::read(tab, cx);
+            let doc = Document {
+                text: tab.editor.read(cx).text().clone(),
+                selection: checkpoint.selection.clone(),
+                reversed: checkpoint.reversed,
+                marks: checkpoint.marks.clone(),
+            };
+            before.insert(i, checkpoint);
+            documents.insert(i, doc);
+        }
         let library = self.library.visible();
         let steps = steps.to_vec();
         // Read only if a paste can occur before an internal copy or cut.
@@ -722,89 +908,88 @@ impl Pad {
         } else {
             None
         };
-        self.status = "Running macro…".into();
-        cx.notify();
+        self.macro_message("Running macro…", cx);
         let job = cx.background_spawn(async move {
-            let result =
-                simulate_with_clipboard(&text, selection.clone(), &steps, repeat, clipboard);
-            (selection, result)
+            simulate_batch(documents, &route.visits, &steps, repeat, clipboard)
         });
         self.tape.pending = Some(cx.spawn_in(w, async move |view, cx| {
-            let (selection, result) = job.await;
+            let result = job.await;
             let _ = view.update_in(cx, |pad, w, cx| {
                 pad.tape.pending = None;
-                if pad
-                    .tabs
-                    .get(pad.active)
-                    .is_some_and(|t| t.editor == editor && t.revision == revision)
-                    && pad.library.visible() == library
-                    && editor.read(cx).selected_range() == selection
-                    && pad.macro_editor(cx).is_some()
-                {
-                    pad.apply_playback(editor, result, repeat, w, cx);
+                // Validate every visited tab before committing any of them, including
+                // the tab order and which document is visible on the opposite side.
+                let current = pad.library.visible() == library
+                    && pad.macro_layout() == layout
+                    && pad.tabs.iter().map(|t| t.editor.entity_id()).eq(ids)
+                    && Checkpoint::all_current(&before, |i| {
+                        pad.macro_target(i, cx).map(|tab| Checkpoint::read(tab, cx))
+                    });
+                if !current {
+                    pad.macro_message("Macro cancelled because the document or selection changed",cx);
+                } else if let Some(batch) = result {
+                    pad.apply_playback(batch,route.end,w,cx);
                 } else {
-                    pad.status = "Macro cancelled because the document or selection changed".into();
+                    pad.macro_message(if repeat == Repeat::UntilEnd {
+                        "Macro must consume text and fit to the end within limits. No changes made."
+                    } else {
+                        "No match, missing bookmark, incompatible selection or playback limit reached. No changes made."
+                    },cx);
                 }
-                if pad.library.visible() {
-                    pad.library.message = pad.status.clone();
-                }
-                cx.notify();
             });
         }));
     }
 
     fn apply_playback(
         &mut self,
-        editor: Entity<EditorState>,
-        result: Option<Patch>,
-        repeat: Repeat,
+        batch: Playback,
+        end: navigation::Layout,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let state = editor.read(cx);
-        let Some(patch) = result else {
-            self.status = if repeat == Repeat::UntilEnd {
-                "Macro must consume text and fit to the end within limits. No changes made."
-            } else {
-                "No match, incompatible selection or playback limit reached. No changes made."
-            }
-            .into();
-            cx.notify();
-            return;
-        };
         let status = format!(
             "Macro completed · {} run{}",
-            patch.runs,
-            if patch.runs == 1 { "" } else { "s" }
+            batch.runs,
+            if batch.runs == 1 { "" } else { "s" }
         );
-        let changed = state.text().slice(patch.range.clone()) != patch.replacement.as_str();
-        // Publish the last simulated copy only after all steps and revision checks succeed.
-        if let Some(text) = patch.clipboard {
+        self.library.close();
+        self.close_search(cx);
+        for (i, patch) in batch.patches {
+            let tab = &self.tabs[i];
+            let changed =
+                tab.editor.read(cx).text().slice(patch.range.clone()) != patch.replacement.as_str();
+            tab.editor.update(cx, |state, cx| {
+                if changed {
+                    state.set_selected_range(patch.range, cx);
+                    state.replace(patch.replacement, w, cx);
+                }
+                state.set_selected_range_with_direction(patch.selection, patch.reversed, cx);
+            });
+            if changed {
+                tab.set_marks(&patch.marks, cx);
+            }
+        }
+        if let Some(text) = batch.clipboard {
             panels::remember_clipboard(&text, cx);
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
-        self.status = status.clone();
-        self.library.close();
-        self.close_search(cx);
-        editor.update(cx, |state, cx| {
-            if changed {
-                state.set_selected_range(patch.range, cx);
-                state.replace(patch.replacement, w, cx);
-            }
-            state.set_selected_range(patch.selection, cx);
-            state.focus(w, cx);
-        });
-        if changed {
-            let pad = cx.weak_entity();
-            cx.defer(move |cx| {
-                let _ = pad.update(cx, |pad, cx| {
-                    pad.status = status;
-                    cx.notify();
-                });
-            });
-        } else {
-            cx.notify();
+        if let Some(pair) = end.pair
+            && self.pane_indices() != Some(pair)
+        {
+            let other = 1 - end.side;
+            self.select_in_view(pair[other], other, w, cx);
         }
+        if self.active != end.active || self.active_side() != end.side {
+            self.select_in_view(end.active, end.side, w, cx);
+        }
+        self.tabs[end.active].editor.focus_handle(cx).focus(w, cx);
+        self.schedule(cx);
+        let pad = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = pad.update(cx, |pad, cx| {
+                pad.status = status;
+                cx.notify();
+            });
+        });
     }
 }
 
@@ -812,6 +997,199 @@ impl Pad {
 mod tests {
     use super::{Patch, Repeat, Rope, SearchOperation, SearchStep, Step, simulate};
     use rspad::recovery::macros::SearchMode;
+
+    #[test]
+    fn changed_selection_revision_marks_or_unavailable_target_veto_the_whole_batch() {
+        use super::{BTreeMap, Checkpoint};
+        let stamp = Checkpoint {
+            revision: 2,
+            selection: 0..5,
+            reversed: false,
+            marks: vec![1, 3],
+        };
+        let before = BTreeMap::from([(0, stamp.clone()), (1, stamp.clone())]);
+        let current = |second: Option<Checkpoint>| {
+            Checkpoint::all_current(&before, |i| {
+                if i == 0 {
+                    Some(stamp.clone())
+                } else {
+                    second.clone()
+                }
+            })
+        };
+        assert!(current(Some(stamp.clone())));
+        assert!(!current(None));
+        for change in [
+            Checkpoint {
+                revision: 3,
+                ..stamp.clone()
+            },
+            Checkpoint {
+                selection: 1..5,
+                ..stamp.clone()
+            },
+            Checkpoint {
+                reversed: true,
+                ..stamp.clone()
+            },
+            Checkpoint {
+                marks: vec![],
+                ..stamp.clone()
+            },
+        ] {
+            assert!(!current(Some(change)));
+        }
+    }
+
+    #[test]
+    fn reversed_selection_uses_the_caret_in_each_document() {
+        use super::{Destination, Document, simulate_batch};
+        let doc = Document {
+            text: Rope::from("a\nb\nc"),
+            selection: 0..3,
+            reversed: true,
+            marks: vec![1, 2],
+        };
+        let steps = [
+            Step::Switch {
+                switch: Destination::OtherView,
+            },
+            Step::Bookmark {
+                previous_bookmark: false,
+            },
+        ];
+        let result = simulate_batch(
+            [(0, doc.clone()), (1, doc)].into(),
+            &[0, 1],
+            &steps,
+            Repeat::Count(1),
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.patches[&1].selection, 2..2);
+        assert!(result.patches[&0].reversed);
+    }
+
+    #[test]
+    fn bookmark_navigation_tracks_inserted_lines_and_wraps() {
+        use super::{Document, simulate_batch};
+        let text = Rope::from("a\r\n🦀\r\nend");
+        let doc = Document {
+            text,
+            selection: 0..0,
+            reversed: false,
+            marks: vec![1, 2],
+        };
+        let previous = Step::Bookmark {
+            previous_bookmark: true,
+        };
+        let next = Step::Bookmark {
+            previous_bookmark: false,
+        };
+        let run = |steps: &[Step]| {
+            simulate_batch(
+                [(0, doc.clone())].into(),
+                &[0],
+                steps,
+                Repeat::Count(1),
+                None,
+            )
+            .unwrap()
+            .patches
+            .remove(&0)
+            .unwrap()
+        };
+        assert_eq!(run(std::slice::from_ref(&previous)).selection, 9..9);
+        let patch = run(&[
+            Step::Type {
+                typed: "x\r\n".into(),
+            },
+            next.clone(),
+            next.clone(),
+            next,
+            previous,
+        ]);
+        assert_eq!(patch.marks, [2, 3]);
+        assert_eq!(patch.selection, 12..12);
+        assert_eq!(patch.replacement, "x\r\n");
+    }
+
+    #[test]
+    fn cross_tab_clipboard_uses_each_selection_and_late_failure_discards_every_patch() {
+        use super::{ClipboardAction::*, Destination, Document, simulate_batch};
+        let doc = |text: &str, selection| Document {
+            text: Rope::from(text),
+            selection,
+            reversed: false,
+            marks: vec![],
+        };
+        let docs = [(0, doc("a🦀", 1..5)), (1, doc("old", 0..3))];
+        let mut steps = vec![
+            Step::Clipboard { clipboard: Cut },
+            Step::Switch {
+                switch: Destination::NextTab,
+            },
+            Step::Clipboard { clipboard: Paste },
+            Step::Switch {
+                switch: Destination::PreviousTab,
+            },
+            Step::Type { typed: "!".into() },
+        ];
+        let run = |steps: &[Step]| {
+            simulate_batch(
+                docs.clone().into(),
+                &[0, 1, 0],
+                steps,
+                Repeat::Count(1),
+                None,
+            )
+        };
+        let batch = run(&steps).unwrap();
+        assert_eq!(batch.patches.len(), 2);
+        assert_eq!(batch.patches[&0].range, 1..5);
+        assert_eq!(batch.patches[&0].replacement, "!");
+        assert_eq!(batch.patches[&1].range, 0..3);
+        assert_eq!(batch.patches[&1].replacement, "🦀");
+        assert_eq!(batch.clipboard.as_deref(), Some("🦀"));
+        steps.push(Step::Bookmark {
+            previous_bookmark: false,
+        });
+        assert!(run(&steps).is_none());
+        assert_eq!(docs[0].1.text.to_string(), "a🦀");
+        assert_eq!(docs[1].1.text.to_string(), "old");
+    }
+
+    #[test]
+    fn batch_limits_cannot_be_reset_by_changing_tabs() {
+        use super::{Destination, Document, LIMIT, simulate_batch};
+        let doc = Document {
+            text: Rope::from(""),
+            selection: 0..0,
+            reversed: false,
+            marks: vec![],
+        };
+        let paste = Step::Clipboard {
+            clipboard: super::ClipboardAction::Paste,
+        };
+        let steps = [
+            paste.clone(),
+            Step::Switch {
+                switch: Destination::OtherView,
+            },
+            paste,
+        ];
+        let run = |n| {
+            simulate_batch(
+                [(0, doc.clone()), (1, doc.clone())].into(),
+                &[0, 1],
+                &steps,
+                Repeat::Count(1),
+                Some("x".repeat(n)),
+            )
+        };
+        assert!(run(LIMIT / 2).is_some());
+        assert!(run(LIMIT / 2 + 1).is_none());
+    }
 
     #[test]
     fn clipboard_steps_resolve_at_playback_and_commit_only_on_success() {
@@ -823,11 +1201,11 @@ mod tests {
         };
         for value in ["different", "şu an"] {
             let patch = run(&[op(Paste)], value).unwrap();
-            assert_eq!(patch.replacement, value);
+            assert_eq!(patch.patches[&0].replacement, value);
             assert!(patch.clipboard.is_none());
         }
         let patch = run(&[op(Cut), op(Paste)], "unused").unwrap();
-        assert_eq!(patch.replacement, "🦀");
+        assert_eq!(patch.patches[&0].replacement, "🦀");
         assert_eq!(patch.clipboard.as_deref(), Some("🦀"));
         assert!(run(&[op(Cut), op(Copy)], "unused").is_none());
         assert!(run(&[op(Paste)], "").is_none());
@@ -842,9 +1220,11 @@ mod tests {
     fn repeat_is_one_unicode_patch_or_nothing() {
         let text = Rope::from("a🦀İd");
         let steps = [step(0, 1, "Z")];
-        let patch = simulate(&text, 1..1, &steps, Repeat::Count(2)).unwrap();
+        let mut result =
+            super::simulate_with_clipboard(&text, 1..1, &steps, Repeat::Count(2), None).unwrap();
+        let patch = result.patches.remove(&0).unwrap();
         assert_eq!(
-            (patch.range, patch.replacement, patch.selection, patch.runs),
+            (patch.range, patch.replacement, patch.selection, result.runs),
             (1..7, "ZZ".into(), 3..3, 2)
         );
         assert!(simulate(&text, 1..1, &steps, Repeat::Count(4)).is_none());
@@ -857,8 +1237,10 @@ mod tests {
         let text = Rope::from("a🦀İ");
         assert!(simulate(&text, 0..0, &[step(0, 0, "x")], end).is_none());
         assert!(simulate(&text, 0..0, &[step(0, 0, "")], end).is_none());
-        let patch = simulate(&text, 1..1, &[step(0, 1, "")], end).unwrap();
-        assert_eq!((patch.runs, patch.range, patch.selection), (2, 1..7, 1..1));
+        let mut result =
+            super::simulate_with_clipboard(&text, 1..1, &[step(0, 1, "")], end, None).unwrap();
+        let patch = result.patches.remove(&0).unwrap();
+        assert_eq!((result.runs, patch.range, patch.selection), (2, 1..7, 1..1));
         assert!(simulate(&Rope::from("ab\r\n"), 0..0, &[step(0, 1, "!")], end).is_none());
     }
 

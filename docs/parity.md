@@ -2,7 +2,7 @@
 
 Track open work, acceptance cases and completion evidence in the [release plan](../ROADMAP.md). This document preserves the comparison and regression scenarios for each build.
 
-Reference snapshot for NotepadRR 0.9.43, build 63, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.43, build 64, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -23,7 +23,7 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | A01 | Copy complete lines from a tab, folder result or paged file. Preserve spaces and stop on stale results or output above 16 MiB. | Check the pasteboard in another app after success and failure. |
 | A02 | Copy and open unique paths within a result group, wrap previews and clear history manually or on search. | Try keyboard navigation, multiple opens, minimum width and both themes. |
 | A03 | Folder and project searches can prefer open nonpaged tabs in this window. Disk remains the default. Bulk replacement still skips open files. | Change a tab while searching and test cancellation across windows. |
-| A04 | Record and replay text clipboard operations and exchange them in XML. | Check keyboard dispatch, selection changes, cancellation and Undo. Bookmark, tab and view actions remain open. |
+| A04 | Record text clipboard operations, bookmark navigation, numbered and adjacent tabs and switching between split documents. Validate the entire batch before applying any edits. | Check key dispatch, the Control-Tab chooser, a read-only target, Escape and one Undo in each edited tab. |
 
 ### Workflows and dialog checks in 0.9.42
 
@@ -104,7 +104,9 @@ The macro inventory compares the [menu recorder](https://github.com/notepad-plus
 | Clipboard | Record Copy, Cut and Paste as commands. Replay uses current text and commits clipboard writes after success. | 2177, 2178 and 2179. Text only, up to 1 MiB per clipboard action. |
 | Text transforms | Case, line operations, sorting, whitespace and conversions recompute against new input | Duplicate, join, upper, lower, trim, remove empty or duplicate lines and invert case with compatible selection requirements. Other transforms stay local. |
 | Find and Replace | Find Next, Replace and Replace All retain options, including selection for Replace All | Type 3 search sequences for the current document. Unknown flags, incomplete sequences and cross-file replacement are rejected. |
-| Bookmarks, styles, folding, tabs, view, format and read-only state | Excluded from playback. Tab switching stops recording. | Tab positions and navigation can be mapped to keys independently of macros. |
+| Bookmark navigation | Next and Previous follow the current marks and wrap. Missing marks cancel the run. | Menu actions 43006 and 43007. Toggle and Clear are excluded. |
+| Tabs and split views | Adjacent tabs, positions 1–9 and the other split editor. A confirmed switcher choice records a position within the first nine tabs. | Menu actions 44072 and 44086–44096. Use a fixed count and distinct editable documents. Switching through clone views is excluded. |
+| Styles, folding, format and read-only state | Excluded from playback. | Unsupported XML commands reject the import. |
 | New, Save, Close, browser, Run and external effects | No file, network or process steps in a recording | Unsupported macro actions reject the file. A named Run shortcut opens an editable dialog. |
 | Date, redaction, comments and other editor operations | A resulting edit can be recorded literally. Replay does not request the current date. | No direct XML equivalents in this build. |
 

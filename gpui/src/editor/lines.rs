@@ -359,6 +359,18 @@ fn numbered(text: &Rope, positions: &[usize]) -> String {
     result
 }
 
+pub(super) fn adjacent_mark(rows: &[usize], here: usize, back: bool) -> Option<usize> {
+    if rows.is_empty() {
+        return None;
+    }
+    let i = if back {
+        (rows.partition_point(|&r| r < here) + rows.len() - 1) % rows.len()
+    } else {
+        rows.partition_point(|&r| r <= here) % rows.len()
+    };
+    Some(rows[i])
+}
+
 impl Tab {
     pub(super) fn marked_rows(&self, cx: &App) -> Vec<usize> {
         let text = self.editor.read(cx).text();
@@ -444,23 +456,24 @@ impl Pad {
     pub(super) fn step_mark(&mut self, back: bool, w: &mut Window, cx: &mut Context<Self>) {
         let tab = &self.tabs[self.active];
         let rows = tab.marked_rows(cx);
-        if rows.is_empty() {
-            self.status = "No bookmarks in this tab".into();
-        } else {
-            let here = tab.editor.read(cx).cursor_position().line as usize;
-            let row = if back {
-                rows.iter()
-                    .rev()
-                    .find(|&&r| r < here)
-                    .unwrap_or(rows.last().unwrap())
-            } else {
-                rows.iter().find(|&&r| r > here).unwrap_or(&rows[0])
-            };
-            tab.editor.update(cx, |state, cx| {
-                state.set_cursor_position(input::Position::new(*row as u32, 0), w, cx)
+        let here = tab.editor.read(cx).cursor_position().line as usize;
+        if let Some(row) = adjacent_mark(&rows, here, back) {
+            let editor = tab.editor.clone();
+            editor.update(cx, |state, cx| {
+                state.set_cursor_position(input::Position::new(row as u32, 0), w, cx)
             });
+            self.capture_command(
+                &editor,
+                rspad::recovery::macros::Step::Bookmark {
+                    previous_bookmark: back,
+                },
+                false,
+                cx,
+            );
             self.status = format!("Bookmark on line {}", row + 1);
             self.schedule(cx);
+        } else {
+            self.status = "No bookmarks in this tab".into();
         }
         cx.notify();
     }

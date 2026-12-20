@@ -645,6 +645,17 @@ impl Pad {
         self.panes.groups.as_ref().map_or(0, |g| g.focus)
     }
 
+    pub(super) fn switch_macro_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pair) = self.pane_indices() {
+            self.navigate_macro_tab(
+                pair[1 - self.active_side()],
+                macros::Destination::OtherView,
+                w,
+                cx,
+            );
+        }
+    }
+
     pub(super) fn focus_other(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(pair) = self.pane_indices() {
             let side = 1 - self.active_side();

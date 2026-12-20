@@ -31,7 +31,7 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Compare two documents | **⌥⌘2** splits the view. **⌥⌘D** opens a unified or side-by-side diff. |
 | Change syntax highlighting | **⌥⌘L** searches 171 built-in modes by name, extension or filename. |
 | Clean up a list | **Lines** sorts text or numbers and removes duplicates or blank lines. |
-| Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
+| Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
 ## What's new in 0.9.43
@@ -39,6 +39,7 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 - Copy full lines from Search Results, including whitespace. Copy file paths, open a group of files, wrap previews or clear results before each search.
 - Include unsaved edits from this window in folder and project searches. Turn off **Prefer disk over open documents in this window** in **Preferences → Searching**. Disk replacements still skip open files.
 - Record Copy, Cut and Paste in macros. Paste reads the current clipboard during playback. These actions also round-trip through Notepad++ shortcuts XML.
+- Navigate to the next or previous bookmark, change tabs or focus the other split editor during a recording. If a target is missing or read-only, playback stops before making changes.
 
 ## What's new in 0.9.42
 

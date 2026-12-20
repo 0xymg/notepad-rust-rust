@@ -992,3 +992,11 @@ Open selected files?	Seçilen dosyalar açılsın mı?
 Macros require an editable tab and one cursor	Makrolar için düzenlenebilir bir sekme ve tek bir imleç gerekiyor
 Macro clipboard limit is 1 MiB	Makrolar için pano sınırı 1 MiB
 Select clipboard text up to 1 MiB	En fazla 1 MiB pano metni seçin
+Macro cancelled. No changes made.	Makro iptal edildi. Değişiklik yapılmadı.
+Check the tab or view. Switching requires a fixed repeat count and separate documents.	Sekmeyi veya görünümü kontrol edin. Geçiş için sabit tekrar sayısı ve ayrı belgeler gerekiyor.
+No match, missing bookmark, incompatible selection or playback limit reached. No changes made.	Eşleşme veya yer imi bulunamadı, seçim uyumsuz ya da oynatma sınırına ulaşıldı. Değişiklik yapılmadı.
+Running macro…	Makro çalışıyor…
+Macro cancelled because the document or selection changed	Belge veya seçim değiştiği için makro iptal edildi
+Macro must consume text and fit to the end within limits. No changes made.	Makro her tekrarda kalan metni azaltmalı ve sınırları aşmamalı. Değişiklik yapılmadı.
+No bookmarks in this tab	Bu sekmede yer imi yok
+Recording editor actions	Düzenleme işlemleri kaydediliyor
