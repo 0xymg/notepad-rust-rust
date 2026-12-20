@@ -20,7 +20,7 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 
 - Test a newer release without its installer, with a missing or empty checksum, with different build numbers, and with both files uploaded. Startup should stay silent for incomplete pairs. A manual check should offer Retry. Recheck candidate ordering when the newest release is incomplete.
 - Run the [offline upgrade test](../tests/upgrade.rs) with the previous and candidate app bundles. Check a fresh CLI installation, then replace the executable bundle and restore the old one. Verify the CLI link and declared file types at each stage. The profile test uses the same Rust storage code across both versions.
-- The local 0.9.47 image passed checksum, file content, executable bit, Applications link, signature, version and entitlement checks after extraction. The local image has ad hoc signatures. The Developer ID timestamp, Apple submission, stapling, Gatekeeper, live installation and public download checks remain open.
+- The local 0.9.47 image passed checksum, file content, executable bit, Applications link, signature, version and entitlement checks after extraction. The local image has ad hoc signatures. The separate distribution build passed Developer ID signing, Apple notarization, stapling and ticket validation. Gatekeeper accepted the image and the mounted app. The final file `NotepadRR-0.9.47-68-arm64-notarized.dmg` has SHA-256 `68ddc2b7df37e7047a6a766dd65014d3995977cfaf90953a9aad31c05f95baba`. Live installation and download checks remain open.
 
 ### Search layout and language checks in 0.9.46
 
