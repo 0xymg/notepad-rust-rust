@@ -499,3 +499,19 @@ pub fn load(path: &Path, hint: &str, offset: Option<u64>) -> Result<Value> {
     }
     Ok(info)
 }
+
+#[test]
+fn no_space_during_streamed_save_keeps_original_and_cleans_temp() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("original.txt");
+    fs::write(&path, b"unchanged").unwrap();
+    let stamp = version(&fs::metadata(&path).unwrap());
+    let result = save_with(&path, &stamp, |out| {
+        out.write_all(b"partial output")?;
+        Err(std::io::Error::from_raw_os_error(libc::ENOSPC).into())
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"unchanged");
+    assert_eq!(version(&fs::metadata(&path).unwrap()), stamp);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}

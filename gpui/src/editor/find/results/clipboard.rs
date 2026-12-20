@@ -42,6 +42,12 @@ fn complete_line(
     budget: usize,
 ) -> Result<String, String> {
     let page = source.page().ok_or(STALE)?;
+    // Adjacent disk pages may still contain the old version of a staged edit.
+    if source.pending_ranges() > 0
+        && ((prefix && source.can_go_back()) || (suffix && source.can_go_forward()))
+    {
+        return Err("Save pending edits before copying a line across ranges".into());
+    }
     if prefix && page.index > 0 {
         let mut len = line.len();
         let mut before = vec![line];
@@ -241,6 +247,26 @@ mod tests {
             format_rows(&rows, source(), false).unwrap(),
             "file.txt:2: \t crab 🦀  \n".repeat(2)
         );
+    }
+
+    #[test]
+    fn copying_across_pending_ranges_never_uses_stale_disk_text() {
+        let path = std::env::temp_dir().join(format!("nrr-copy-draft-{}.txt", std::process::id()));
+        let mut f = std::fs::File::create(&path).unwrap();
+        std::io::Write::write_all(&mut f, &vec![b'x'; 512 * 1024]).unwrap();
+        f.set_len(129 << 20).unwrap();
+        drop(f);
+        let source = Source::open_editor(&path).unwrap().0;
+        let (first, _, _) = source.edit_large_file().unwrap();
+        let next = first
+            .move_edit_window("updated", rspad::document::EditJump::Next)
+            .unwrap()
+            .unwrap()
+            .source;
+        std::fs::remove_file(path).unwrap();
+        let copy = |prefix| super::complete_line(&next, "row".into(), prefix, false, 120);
+        assert_eq!(copy(false).unwrap(), "row");
+        assert!(copy(true).unwrap_err().starts_with("Save pending edits"));
     }
 
     #[test]

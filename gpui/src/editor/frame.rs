@@ -281,8 +281,12 @@ impl Pad {
                     .when_some(
                         current.filter(|_| w.viewport_size().width >= px(1000.)),
                         |s, tab| {
-                            s.child(div().max_w(px(166.)).truncate().child(tab.title.clone()))
-                                .child(div().px_2().opacity(0.6).child("—"))
+                            s.child(
+                                div().max_w(px(166.)).truncate().child(
+                                    tab.display_title(self.settings.prefs.first_line_title, cx),
+                                ),
+                            )
+                            .child(div().px_2().opacity(0.6).child("—"))
                         },
                     )
                     .when(w.viewport_size().width >= px(820.), |s| {

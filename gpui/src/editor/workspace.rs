@@ -240,8 +240,11 @@ impl Pad {
             return;
         }
         let tab = &self.tabs[self.active];
-        if tab.dirty() && tab.file.as_ref().is_some_and(Source::editing_window) {
-            jump.message = "Save your changes before leaving this range".into();
+        if tab.dirty()
+            && jump.mode != JumpMode::Page
+            && tab.file.as_ref().is_some_and(Source::editing_window)
+        {
+            jump.message = "Save before jumping to a disk position".into();
             cx.notify();
             return;
         }

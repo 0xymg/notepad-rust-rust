@@ -1,5 +1,6 @@
 use super::*;
 use input::RopeExt;
+use rspad::document::EditJump;
 use rspad::search::Hit;
 
 #[derive(Clone, Copy)]
@@ -78,7 +79,7 @@ impl Pad {
                         tab.refresh_language(&pad.definitions, pad.settings.prefs, true, cx);
                         pad.frame.dirty = true;
                         pad.status = if windowed {
-                            "Editing a range. Save before jumping to another page."
+                            "Change pages to edit other ranges. Save writes them together."
                         } else {
                             "Large-file editing is enabled"
                         }
@@ -96,6 +97,90 @@ impl Pad {
         self.load_page(Some(direction), None, w, cx);
     }
 
+    fn change_edit_window(&mut self, jump: EditJump, w: &Window, cx: &mut Context<Self>) {
+        let tab = &self.tabs[self.active];
+        if tab.reading || tab.saving || tab.read_only || self.replacing(cx) {
+            return;
+        }
+        let Some(source) = tab.file.clone() else {
+            return;
+        };
+        let editor = tab.editor.clone();
+        let revision = tab.revision;
+        let stamp = source.stamp().to_owned();
+        let classic = tab.classic_mac;
+        let text = editor.read(cx).text().clone();
+        if text.len() > 4 * 1024 * 1024 {
+            self.status = "The edited window exceeds 4 MiB".into();
+            cx.notify();
+            return;
+        }
+        self.tabs[self.active].reading = true;
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            source.move_edit_window(&endings::for_disk(text.to_string(), classic), jump)
+        });
+        cx.spawn_in(w, async move |view, cx| {
+            let result = task.await;
+            let _ = view.update_in(cx, |pad, w, cx| {
+                let Some(i) = pad.tabs.iter().position(|t| t.editor == editor) else {
+                    return;
+                };
+                let tab = &mut pad.tabs[i];
+                tab.reading = false;
+                cx.notify();
+                if pad.active != i
+                    || tab.read_only
+                    || tab.revision != revision
+                    || tab.file.as_ref().map(Source::stamp) != Some(stamp.as_str())
+                {
+                    if pad.active == i {
+                        pad.status = "The tab changed while opening the editable buffer".into();
+                    }
+                    return;
+                }
+                let window = match result {
+                    Ok(Some(window)) => window,
+                    Ok(None) => return,
+                    Err(message) => {
+                        pad.status = message;
+                        return;
+                    }
+                };
+                let dirty = window.source.pending_ranges() != 0 || window.edited.is_some();
+                let (original, mut classic) = endings::for_editor(window.original, false);
+                let edited = window.edited.map(|text| {
+                    let (value, use_cr) = endings::for_editor(text.to_string(), false);
+                    classic = use_cr;
+                    value
+                });
+                tab.file = Some(window.source);
+                tab.classic_mac = classic;
+                tab.revision += 1;
+                if !dirty {
+                    tab.saved = tab.revision;
+                }
+                tab.history.borrow_mut().clear();
+                tab.highlights.clear_for_buffer_replacement(cx);
+                editor.update(cx, |state, cx| {
+                    state.nrr_line_base(0, cx);
+                    state.nrr_set_classic_mac(classic, cx);
+                    state.set_value(original, w, cx);
+                    if let Some(text) = edited {
+                        // One Undo restores the original bytes of this window.
+                        state.replace_all(text, w, cx);
+                    }
+                    let position = state.text().offset_to_position(window.cursor);
+                    state.set_cursor_position(position, w, cx);
+                });
+                pad.status.clear();
+                pad.frame.dirty = true;
+                pad.schedule(cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn load_page(
         &mut self,
         direction: Option<Direction>,
@@ -109,8 +194,22 @@ impl Pad {
             return;
         };
         let Some(page) = source.page() else { return };
+        if source.editing_window()
+            && hit.is_none()
+            && let Some(jump) = match direction {
+                Some(Direction::First) => Some(EditJump::Page(0)),
+                Some(Direction::Page(i)) => Some(EditJump::Page(i)),
+                Some(Direction::Previous) => Some(EditJump::Previous),
+                Some(Direction::Next) => Some(EditJump::Next),
+                Some(Direction::Last) => Some(EditJump::Last),
+                _ => None,
+            }
+        {
+            self.change_edit_window(jump, w, cx);
+            return;
+        }
         if tab.dirty() {
-            self.status = "Save your changes before leaving this range".into();
+            self.status = "Save before jumping to a disk position".into();
             cx.notify();
             return;
         }

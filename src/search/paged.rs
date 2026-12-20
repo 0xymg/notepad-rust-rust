@@ -8,6 +8,7 @@ use std::{borrow::Cow, io::Read};
 
 // Directory search skips unreadable files, but should never silently
 // suppress a failing pattern or count it as a file decoding problem.
+#[derive(Debug)]
 pub(super) enum ScanError {
     File(String),
     Pattern(String),
@@ -26,11 +27,15 @@ impl From<&str> for ScanError {
     }
 }
 
-const NEEDS_STREAM: &str = "This pattern needs the whole file (limit 64 MiB) or a line exceeds the 1 MiB scan window. Use a bounded pattern or search the current page.";
+const MAX_WIDTH: usize = 1 << 20;
+const MAX_LINE_WINDOW: usize = (8 << 20) + 16;
+const NEEDS_STREAM: &str = "This pattern needs the whole file (limit 64 MiB) or a line exceeds the 8 MiB scan window. Use a bounded pattern or search the current page.";
 
 struct DecodedWindow<'a> {
     text: Cow<'a, str>,
+    // Sparse UTF-8 / physical byte pairs keep the offset index small for long lines.
     offsets: Vec<(usize, usize)>,
+    utf16: bool,
 }
 
 impl<'a> DecodedWindow<'a> {
@@ -48,6 +53,7 @@ impl<'a> DecodedWindow<'a> {
                 decoded
                     .char_indices()
                     .enumerate()
+                    .step_by(128)
                     .map(|(disk, (i, _))| (i, disk)),
             );
             offsets.push((decoded.len(), bytes.len()));
@@ -59,9 +65,13 @@ impl<'a> DecodedWindow<'a> {
             }
             let mut text = String::new();
             let mut disk = 0;
-            for ch in char::decode_utf16(bytes[..end].chunks_exact(2).map(|p| codec.unit(p))) {
+            for (i, ch) in
+                char::decode_utf16(bytes[..end].chunks_exact(2).map(|p| codec.unit(p))).enumerate()
+            {
                 let ch = ch.map_err(|_| "Paged search requires valid UTF-16")?;
-                offsets.push((text.len(), disk));
+                if i % 128 == 0 {
+                    offsets.push((text.len(), disk));
+                }
                 disk += ch.len_utf16() * 2;
                 text.push(ch);
             }
@@ -81,29 +91,42 @@ impl<'a> DecodedWindow<'a> {
             return Err("Binary data or embedded NUL".into());
         }
         let text = files::page_lines(&text).map(Cow::Owned).unwrap_or(text);
-        Ok(Self { text, offsets })
+        Ok(Self {
+            text,
+            offsets,
+            utf16: utf16.is_some(),
+        })
     }
 
     fn disk_offset(&self, offset: usize) -> usize {
         if self.offsets.is_empty() {
             return offset;
         }
-        let index = self
-            .offsets
-            .binary_search_by_key(&offset, |&(text, _)| text)
-            .unwrap();
-        self.offsets[index].1
+        let i = self.offsets.partition_point(|&(text, _)| text <= offset);
+        let (start, disk) = self.offsets[i - 1];
+        let tail = &self.text[start..offset];
+        disk + if self.utf16 {
+            tail.encode_utf16().count() * 2
+        } else {
+            tail.chars().count()
+        }
     }
 
     fn text_offset(&self, offset: usize) -> usize {
         if self.offsets.is_empty() {
             return offset;
         }
-        let index = self
-            .offsets
-            .binary_search_by_key(&offset, |&(_, disk)| disk)
-            .unwrap();
-        self.offsets[index].0
+        let i = self.offsets.partition_point(|&(_, disk)| disk <= offset);
+        let (start, mut disk) = self.offsets[i - 1];
+        let mut text = start;
+        for ch in self.text[start..].chars() {
+            if disk >= offset {
+                break;
+            }
+            disk += if self.utf16 { ch.len_utf16() * 2 } else { 1 };
+            text += ch.len_utf8();
+        }
+        text
     }
 }
 
@@ -145,7 +168,7 @@ impl Query {
             .ok()?
             .properties()
             .maximum_len()
-            .filter(|n| *n <= PAGE - 8)
+            .filter(|n| *n <= MAX_WIDTH)
     }
 
     pub(super) fn scan_pages(
@@ -211,8 +234,6 @@ impl Query {
     ) -> Result<Vec<Hit>, ScanError> {
         let page = source.page().ok_or("Expected a paged file")?;
         let utf16 = Utf16::for_encoding(source.encoding());
-        let factor = if utf16.is_some() { 2 } else { 1 };
-        let width = width.filter(|width| width * factor <= PAGE - 8);
         if utf16.is_some() && !page.size.is_multiple_of(2) {
             return Err("Odd UTF-16 length".into());
         }
@@ -316,7 +337,7 @@ impl Query {
         let page = source.page().ok_or("Expected a paged file")?;
         let utf16 = Utf16::for_encoding(source.encoding());
         let factor = if utf16.is_some() { 2 } else { 1 };
-        let width = width.filter(|n| n * factor <= PAGE - 8);
+        let block = PAGE.max(width.unwrap_or_default());
         let lines = width.is_none();
         if lines && !self.line_local() {
             return Err(ScanError::NeedsStream);
@@ -333,7 +354,7 @@ impl Query {
             if lines {
                 1024 * 1024 + 16
             } else {
-                (PAGE + width.unwrap_or_default() + 16) * factor
+                (block + width.unwrap_or_default() + 16) * factor
             }
         ];
         let (mut base, mut filled, mut cursor, mut line) = (0usize, 0usize, 0usize, 1usize);
@@ -344,8 +365,12 @@ impl Query {
                 return Err("Search cancelled".into());
             }
             let n = (size - base).min(buf.len());
-            file.read_exact(&mut buf[filled..n])
-                .map_err(|e| e.to_string())?;
+            for chunk in buf[filled..n].chunks_mut(PAGE) {
+                if cancelled() {
+                    return Err("Search cancelled".into());
+                }
+                file.read_exact(chunk).map_err(|e| e.to_string())?;
+            }
             let eof = base + n == size;
             let skip = if base == 0 { source.content_start() } else { 0 };
             let window = DecodedWindow::new(&buf[skip..n], utf16, eof, source)?;
@@ -356,12 +381,19 @@ impl Query {
             } else if lines {
                 // Leave the final scalar undecided. A CR may precede an LF in the next read.
                 let safe = text.floor_char_boundary(text.len().saturating_sub(1));
-                text[..safe]
-                    .rfind('\n')
-                    .map(|i| i + 1)
-                    .ok_or(ScanError::NeedsStream)?
+                if let Some(i) = text[..safe].rfind('\n') {
+                    i + 1
+                } else if buf.len() < MAX_LINE_WINDOW {
+                    // Grow only when there is no complete line. Nothing was emitted
+                    // from this window, so keep its bytes and retry at the same origin.
+                    filled = n;
+                    buf.resize((n * 2).min(MAX_LINE_WINDOW), 0);
+                    continue;
+                } else {
+                    return Err(ScanError::NeedsStream);
+                }
             } else {
-                text.floor_char_boundary(PAGE)
+                text.floor_char_boundary(block)
             };
             let mut scanned = window.text_offset(cursor.saturating_sub(origin));
             let mut next = scanned;
@@ -427,6 +459,98 @@ mod tests {
         let source = Source::open_editor(&path).unwrap().0;
         assert!(source.page().is_some());
         (dir, source)
+    }
+
+    #[test]
+    fn wider_bounded_multiline_pattern_crosses_page_and_can_be_cancelled() {
+        let q = Query::new(r"STARTx{33000}\nEND", Mode::Regex, true, false).unwrap();
+        let width = q.paged_width().unwrap();
+        assert!(width * 2 > PAGE);
+        let text = format!(
+            "{}START{}\nEND{}",
+            "p".repeat(PAGE - 2),
+            "x".repeat(33000),
+            "t".repeat(PAGE * 4)
+        );
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("wide.txt");
+        fs::write(&path, files::encode(&text, "UTF-16 LE").unwrap()).unwrap();
+        let source = Source::open_editor(&path).unwrap().0;
+        let expected = q.hits(&text, 0..text.len(), 10);
+        let actual = q.paged(&source, 10, || false).unwrap();
+        assert_eq!(actual.len(), 1);
+        assert!(actual[0].disk_offsets);
+        assert_eq!(
+            actual[0].range,
+            2 + expected[0].range.start * 2..2 + expected[0].range.end * 2
+        );
+        let calls = std::cell::Cell::new(0);
+        let err = q
+            .paged(&source, 10, || {
+                calls.set(calls.get() + 1);
+                calls.get() > 2
+            })
+            .unwrap_err();
+        assert!(err.contains("cancelled"));
+    }
+
+    #[test]
+    fn adaptive_window_stops_at_budget_without_partial_matches() {
+        let (_d, source) = fixture(&"x".repeat(MAX_LINE_WINDOW + 64));
+        let q = Query::new("^x+$", Mode::Regex, true, false).unwrap();
+        let mut count = 0;
+        let result = q.stream_matches(
+            &source,
+            None,
+            || false,
+            |_, _, _, _| {
+                count += 1;
+                Ok(false)
+            },
+        );
+        assert!(matches!(result, Err(ScanError::NeedsStream)));
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn adaptive_stream_matches_buffer_offsets_anchors_and_captures() {
+        let text = format!(
+            "head\r\nBEGIN {}🦀 END\r\nBEGIN ü END\n",
+            "a".repeat(1_100_000)
+        );
+        let q = Query::new(r"^BEGIN (.+) END$", Mode::Regex, true, false).unwrap();
+        let buffered = q.try_hits(&text, 0..text.len(), 10, || false).unwrap();
+        assert_eq!(buffered.len(), 2);
+        for codec in ["UTF-8 BOM", "UTF-16 BE", "UTF-16 LE"] {
+            let d = tempfile::tempdir().unwrap();
+            let path = d.path().join("long.txt");
+            fs::write(&path, files::encode(&text, codec).unwrap()).unwrap();
+            let source = Source::open_editor(&path).unwrap().0;
+            let mut found = vec![];
+            q.stream_matches(
+                &source,
+                None,
+                || false,
+                |part, range, disk, line| {
+                    let replacement = q.replacement_at(part, range, "<$1>")?.unwrap();
+                    found.push((disk, line, replacement));
+                    Ok(false)
+                },
+            )
+            .unwrap();
+            assert_eq!(found.len(), buffered.len());
+            for ((disk, line, replacement), hit) in found.into_iter().zip(&buffered) {
+                let offset = |n| files::encode(&text[..n], codec).unwrap().len();
+                assert_eq!(disk, offset(hit.range.start)..offset(hit.range.end));
+                assert_eq!(line, hit.line);
+                assert!(
+                    replacement
+                        == q.replacement_at(&text, hit.range.clone(), "<$1>")
+                            .unwrap()
+                            .unwrap()
+                );
+            }
+        }
     }
 
     #[test]

@@ -181,6 +181,7 @@ impl Tail {
                 bom: Some(bom as u8),
                 large_edit: false,
                 edit_end: None,
+                drafts: Vec::new(),
             },
             text,
         })

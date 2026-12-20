@@ -1,5 +1,7 @@
 //! Typed I/O for native Rust front ends. No second editor buffer lives here.
 pub mod monitor;
+mod windows;
+pub use windows::{EditJump, EditWindow};
 
 pub(crate) const PAGED_THRESHOLD: u64 = 10 * 1024 * 1024;
 pub const LARGE_EDIT_LIMIT: u64 = files::EDITABLE_BYTES;
@@ -15,7 +17,7 @@ pub struct Page {
     pub size: u64,
     #[serde(default)]
     pub start: u64,
-    #[serde(skip)]
+    #[serde(default)]
     pub extra_pages: u64,
 }
 
@@ -32,6 +34,8 @@ pub struct Source {
     large_edit: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     edit_end: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    drafts: Vec<windows::Draft>,
 }
 
 pub struct MatchPage {
@@ -54,6 +58,7 @@ impl Source {
             bom: None,
             large_edit: false,
             edit_end: None,
+            drafts: Vec::new(),
         })
     }
     pub fn path(&self) -> &Path {
@@ -141,43 +146,6 @@ impl Source {
         source.edit_end = Some(end);
         source.page.as_mut().unwrap().extra_pages = last - first;
         Ok((source, text, offset))
-    }
-
-    fn save_window(&mut self, text: &str, encoding: &str) -> Result<(), String> {
-        let mut page = self.page.ok_or("Missing page")?;
-        let end = self.edit_end.ok_or("Paged files are read-only")?;
-        if encoding != self.encoding()
-            || end > page.size
-            || page.start < self.content_start() as u64
-            || end < page.start
-            || end - page.start > 4 * 1024 * 1024
-        {
-            return Err("Invalid edit window or encoding change".into());
-        }
-        if text.len() > 4 * 1024 * 1024 {
-            return Err("The edited window exceeds 4 MiB".into());
-        }
-        let bytes = files::fragment(text, encoding).map_err(|e| e.to_string())?;
-        if bytes.len() > 4 * 1024 * 1024 {
-            return Err("The encoded window exceeds 4 MiB".into());
-        }
-        let new_end = page.start + bytes.len() as u64;
-        let patch = files::Patch {
-            range: page.start..end,
-            bytes,
-        };
-        let info =
-            files::save_patches(&self.path, &self.stamp, &[patch]).map_err(|e| e.to_string())?;
-        self.stamp = info["stamp"].as_str().ok_or("Missing revision")?.into();
-        self.edit_end = Some(new_end);
-        page.size = page.size - end + new_end;
-        page.count = page.size.div_ceil(files::PAGE as u64).max(1);
-        page.extra_pages = new_end
-            .saturating_sub(1)
-            .div_euclid(files::PAGE as u64)
-            .saturating_sub(page.index);
-        self.page = Some(page);
-        Ok(())
     }
 
     /// Promote the exact revision or open a bounded range for larger files.
@@ -496,6 +464,7 @@ impl Source {
             bom: Some(data.bom as u8),
             large_edit,
             edit_end: None,
+            drafts: Vec::new(),
         };
         Ok((source, data.text))
     }
@@ -686,6 +655,23 @@ mod tests {
             fs::read(file).unwrap(),
             files::encode("Ş", "UTF-16 BE").unwrap()
         );
+    }
+
+    #[test]
+    fn recovery_preserves_the_full_editable_page_span() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("recover.txt");
+        std::fs::write(&path, vec![b'a'; files::PAGE * 4]).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(129 << 20)
+            .unwrap();
+        let (file, _) = Source::open_editor(&path).unwrap();
+        let (edit, _, _) = file.read_page(1).unwrap().0.edit_large_file().unwrap();
+        let restored: Source = serde_json::from_slice(&serde_json::to_vec(&edit).unwrap()).unwrap();
+        assert_eq!(restored.page().unwrap().extra_pages, 2);
     }
 
     #[test]

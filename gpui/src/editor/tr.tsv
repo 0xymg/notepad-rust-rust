@@ -1000,3 +1000,16 @@ Macro cancelled because the document or selection changed	Belge veya seçim değ
 Macro must consume text and fit to the end within limits. No changes made.	Makro her tekrarda kalan metni azaltmalı ve sınırları aşmamalı. Değişiklik yapılmadı.
 No bookmarks in this tab	Bu sekmede yer imi yok
 Recording editor actions	Düzenleme işlemleri kaydediliyor
+Change pages to edit other ranges. Save writes them together.	Başka bölümleri düzenlemek için sayfa değiştirin. Kaydet tüm değişiklikleri birlikte yazar.
+Save pending edits before copying a line across ranges	Aralıklar arasında uzanan bir satırı kopyalamadan önce değişiklikleri kaydedin
+Save before jumping to a disk position	Diskteki bir konuma gitmeden önce kaydedin
+Save edited ranges before searching all pages	Tüm sayfalarda aramadan önce düzenlenen bölümleri kaydedin
+The edited window exceeds 4 MiB	Düzenlenen bölüm 4 MiB sınırını aşıyor
+Pending edit limit reached. Save before changing ranges.	Bekleyen düzenleme sınırına ulaşıldı. Bölüm değiştirmeden önce kaydedin.
+File changed on disk. Your edits have been kept.	Dosya diskte değişti. Düzenlemeleriniz korundu.
+Maximum interval during continuous editing	Kesintisiz düzenlemede en uzun kayıt aralığı
+Use the first line as the tab title for untitled documents	Adsız belgelerde ilk satırı sekme başlığı olarak kullan
+Apply restrictions at this size	Bu boyuttan itibaren kısıtlamaları uygula
+Disable syntax highlighting	Sözdizimi vurgulamayı devre dışı bırak
+Disable completion and automatic pairs	Otomatik tamamlama ve eşlemeyi devre dışı bırak
+Disable smart highlighting and tag matching	Akıllı vurgulamayı ve etiket eşlemeyi devre dışı bırak

@@ -703,6 +703,10 @@ impl Pad {
                     continue;
                 }
                 let stream = if page.is_some() && matches!(scope, Scope::Document | Scope::Tabs) {
+                    if t.dirty() {
+                        panel.message = "Save edited ranges before searching all pages".into();
+                        return;
+                    }
                     t.file.clone()
                 } else {
                     None

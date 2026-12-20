@@ -76,6 +76,11 @@ pub struct Preferences {
     pub backup_on_save: bool,
     pub simple_backup: bool,
     pub large_limit_mib: u16,
+    pub limit_syntax: bool,
+    pub limit_completion: bool,
+    pub limit_highlighting: bool,
+    pub first_line_title: bool,
+    pub recovery_seconds: u8,
     pub confirm_save_all: bool,
     pub reverse_date: bool,
     pub printing: PrintSettings,
@@ -153,6 +158,11 @@ impl Default for Preferences {
             backup_on_save: false,
             simple_backup: false,
             large_limit_mib: 0,
+            limit_syntax: true,
+            limit_completion: true,
+            limit_highlighting: true,
+            first_line_title: false,
+            recovery_seconds: 5,
             confirm_save_all: false,
             reverse_date: false,
             printing: PrintSettings::default(),
@@ -224,6 +234,7 @@ impl Preferences {
     }
     fn validate(self) -> io::Result<Self> {
         if self.large_limit_mib > 2046
+            || !matches!(self.recovery_seconds, 1 | 5 | 10 | 30 | 60)
             || !self.printing.is_valid()
             || !(1..=4).contains(&self.caret_width)
             || !matches!(self.blink_ms, 0 | 250 | 500 | 750 | 1000)
@@ -686,6 +697,11 @@ mod tests {
         let prefs = Preferences {
             appearance: Appearance::Dark,
             prefer_disk: false,
+            first_line_title: true,
+            recovery_seconds: 10,
+            limit_syntax: false,
+            limit_completion: false,
+            limit_highlighting: false,
             purge_results: true,
             wrap_results: true,
             size: 16,
@@ -731,6 +747,21 @@ mod tests {
                 & 0o077,
             0
         );
+    }
+
+    #[test]
+    fn recovery_interval_and_feature_defaults_are_backward_compatible() {
+        let p: Preferences = serde_json::from_str(r#"{"large_limit_mib":2}"#).unwrap();
+        assert_eq!(p.recovery_seconds, 5);
+        assert!(p.limit_highlighting && p.limit_completion && p.limit_syntax);
+        assert!(!p.first_line_title);
+        for n in [0, 1, 2, 5, 10, 30, 60, 61] {
+            let custom = Preferences {
+                recovery_seconds: n,
+                ..p
+            };
+            assert_eq!(custom.validate().is_ok(), matches!(n, 1 | 5 | 10 | 30 | 60));
+        }
     }
 
     #[test]

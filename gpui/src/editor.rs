@@ -993,7 +993,8 @@ impl Pad {
             file.as_ref().map(Source::path),
             &value,
             manual_language.as_deref(),
-            paged || self.settings.prefs.restrict(value.len()),
+            paged
+                || (self.settings.prefs.limit_syntax && self.settings.prefs.restrict(value.len())),
         );
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
@@ -2179,6 +2180,9 @@ impl Render for Pad {
             .children(self.external_banner(soft, line, cx))
             .children(self.monitor_bar(colors, cx))
             .children(page.filter(|_| !current.following()).map(|page| {
+                let file = current.file.as_ref().expect("page has a source");
+                let previous = file.can_go_back();
+                let next = file.can_go_forward();
                 div()
                     .flex()
                     .items_center()
@@ -2204,10 +2208,15 @@ impl Render for Pad {
                             } else {
                                 format!(
                                     "{}   ·   Page {} of {}   ·   {:.2} MiB",
-                                    if current.file.as_ref().is_some_and(Source::editing_window) {
-                                        "Editing range"
+                                    if file.pending_ranges() > 0 {
+                                        format!(
+                                            "Editing · {} other unsaved range(s)",
+                                            file.pending_ranges()
+                                        )
+                                    } else if file.editing_window() {
+                                        "Editing range".to_string()
                                     } else {
-                                        "Read only"
+                                        "Read only".to_string()
                                     },
                                     if page.extra_pages != 0 {
                                         format!(
@@ -2250,10 +2259,10 @@ impl Render for Pad {
                     .child(
                         div().flex().items_center().gap_1().children(
                             [
-                                ("First", Direction::First, page.index > 0),
-                                ("Previous", Direction::Previous, page.index > 0),
-                                ("Next", Direction::Next, page.index + 1 < page.count),
-                                ("Last", Direction::Last, page.index + 1 < page.count),
+                                ("First", Direction::First, previous),
+                                ("Previous", Direction::Previous, previous),
+                                ("Next", Direction::Next, next),
+                                ("Last", Direction::Last, next),
                             ]
                             .into_iter()
                             .map(|(label, dir, enabled)| {

@@ -11,6 +11,46 @@ pub(super) struct Colors {
     pub muted: u32,
 }
 
+fn first_line(chars: impl Iterator<Item = char>) -> Option<String> {
+    let line = chars
+        .take(64)
+        .take_while(|c| !matches!(c, '\n' | '\r'))
+        .collect::<String>();
+    let title = line.trim();
+    (!title.is_empty()).then(|| title.to_owned())
+}
+
+impl Tab {
+    // The title is presentation only. Keep the stable untitled name for
+    // Save As, session restoration and the document counter.
+    pub(super) fn display_title(&self, enabled: bool, cx: &App) -> String {
+        if enabled
+            && self.file.is_none()
+            && let Some(title) = first_line(self.editor.read(cx).text().chars())
+        {
+            return title;
+        }
+        self.title.clone()
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::first_line;
+    #[test]
+    fn untitled_labels_are_bounded_and_do_not_scan_following_lines() {
+        assert_eq!(
+            first_line("  🦀 notes  \r\nnext".chars()).as_deref(),
+            Some("🦀 notes")
+        );
+        assert_eq!(first_line("  \nnext".chars()), None);
+        assert_eq!(
+            first_line(std::iter::repeat('ç')).unwrap().chars().count(),
+            64
+        );
+    }
+}
+
 impl Colors {
     pub fn current(cx: &App) -> Self {
         if Theme::global(cx).is_dark() {
@@ -171,6 +211,7 @@ impl Pad {
                         .copied()
                 });
                 let tr = i18n::labels(prefs.turkish);
+                let title = tab.display_title(prefs.first_line_title, cx);
                 let id = tab.editor.entity_id();
                 let layout = self.settings.extra.tabs.clone();
                 let target = cx.weak_entity();
@@ -178,15 +219,15 @@ impl Pad {
                     .file
                     .as_ref()
                     .map(|f| f.path().display().to_string())
-                    .unwrap_or_else(|| tab.title.clone());
+                    .unwrap_or_else(|| title.clone());
                 div()
                     .id(("tab", i))
                     .role(Role::Tab)
-                    .aria_label(tab.title.clone())
+                    .aria_label(title.clone())
                     .aria_selected(active)
                     .when(!prefs.lock_tabs, |d| {
                         d.on_drag(
-                            DragTab(tab.editor.entity_id(), tab.title.clone()),
+                            DragTab(tab.editor.entity_id(), title.clone()),
                             |drag, _, _, cx| cx.new(|_| drag.clone()),
                         )
                         .drag_over::<DragTab>(move |s, _, _, _| s.bg(rgb(line)))
@@ -267,7 +308,7 @@ impl Pad {
                             .when(vertical, |s| s.min_w_0().flex_1())
                             .truncate()
                             .tooltip(switcher::peeker(tab, path, prefs.tab_preview))
-                            .child(tab.title.clone()),
+                            .child(title.clone()),
                     )
                     .when(tab.external.is_some(), |s| {
                         s.child(

@@ -8,7 +8,7 @@ use std::sync::{
 #[derive(Default)]
 pub(super) struct Status {
     index: PageLines,
-    key: Option<(EntityId, String, u64)>,
+    key: Option<(EntityId, String, u64, i64)>,
     pub first: Option<u64>,
     cancel: Option<Arc<AtomicBool>>,
 }
@@ -46,6 +46,7 @@ impl Pad {
                 editor.entity_id(),
                 f.stamp().to_owned(),
                 f.page().unwrap().start,
+                f.preceding_line_delta(),
             )
         });
         if self.page_status.key == next {
@@ -74,7 +75,9 @@ impl Pad {
             let cancelled = stop.clone();
             let (first, index) = cx
                 .background_spawn(async move {
-                    let first = index.first_line(&file, || cancelled.load(Ordering::Relaxed));
+                    let first = index
+                        .first_line(&file, || cancelled.load(Ordering::Relaxed))
+                        .map(|n| n.saturating_add_signed(file.preceding_line_delta()).max(1));
                     (first, index)
                 })
                 .await;

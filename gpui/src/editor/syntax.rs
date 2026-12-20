@@ -210,7 +210,7 @@ impl Tab {
             self.file.as_ref().map(Source::path),
             &header,
             self.manual_language.as_deref(),
-            paged || prefs.restrict(state.text().len()),
+            paged || (prefs.limit_syntax && prefs.restrict(state.text().len())),
         );
         let changed = force || state.language_name() != id;
         self.editor.update(cx, |s, cx| {

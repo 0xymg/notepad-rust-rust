@@ -363,10 +363,13 @@ impl Pad {
             },
             Page::Performance => {
                 body.child(group("Large File Restriction")
-                .child(select("Disable syntax, completion and smart highlighting",prefs.large_limit_mib>0,false).on_click(cx.listener(|p,_,w,cx|{
+                .child(select("Apply restrictions at this size",prefs.large_limit_mib>0,false).on_click(cx.listener(|p,_,w,cx|{
                     if p.settings.prefs.large_limit_mib>0{p.change_settings(Change::Limit(0),w,cx)}else{p.submit_fields(Page::Performance,w,cx)}
                 })))
                 .child(field(0,"Large file size (1–2046 MiB)")).child(row().child(apply()))
+                .child(select("Disable syntax highlighting",prefs.limit_syntax,false).on_click(cx.listener(|p,_,w,cx|p.change_settings(Change::LimitSyntax(!p.settings.prefs.limit_syntax),w,cx))))
+                .child(select("Disable completion and automatic pairs",prefs.limit_completion,false).on_click(cx.listener(|p,_,w,cx|p.change_settings(Change::LimitCompletion(!p.settings.prefs.limit_completion),w,cx))))
+                .child(select("Disable smart highlighting and tag matching",prefs.limit_highlighting,false).on_click(cx.listener(|p,_,w,cx|p.change_settings(Change::LimitHighlighting(!p.settings.prefs.limit_highlighting),w,cx))))
                 .child(tr("Paged files always use plain text.")))
             },
             Page::Cloud => {

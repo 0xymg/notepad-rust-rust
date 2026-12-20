@@ -208,7 +208,7 @@ impl Pad {
         let available = !self.panes.comparing()
             && !state.is_composing()
             && !tab.reading
-            && !prefs.restrict(active.bytes)
+            && (!prefs.limit_highlighting || !prefs.restrict(active.bytes))
             && active.bytes <= MAX_BYTES
             && active.bytes > 0;
         let selected = state.selected_range();
@@ -231,7 +231,10 @@ impl Pad {
             active,
             split: self.smart_peer().map(|t| Buffer::read(t, cx)),
             mirror: self.panes.mirror().map(|m| m.entity_id()),
-            another_view: prefs.smart_other,
+            another_view: prefs.smart_other
+                && self.smart_peer().is_none_or(|t| {
+                    !prefs.limit_highlighting || !prefs.restrict(t.editor.read(cx).text().len())
+                }),
             selection,
             case,
             whole,

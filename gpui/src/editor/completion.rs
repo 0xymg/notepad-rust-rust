@@ -221,7 +221,7 @@ pub(super) fn configure(
     paged: bool,
     source: Option<&Path>,
 ) {
-    let paged = paged || prefs.restrict(editor.text().len());
+    let paged = paged || (prefs.limit_completion && prefs.restrict(editor.text().len()));
     pairs::install(editor, id, prefs, paged);
     let lsp = editor.lsp_mut();
     lsp.completion_provider = (!paged).then(|| {

@@ -134,6 +134,7 @@ impl Tool {
 #[derive(Default)]
 struct State {
     paged: bool,
+    range_edit: bool,
     monitoring: bool,
     busy: bool,
     comparing: bool,
@@ -152,12 +153,13 @@ impl State {
     fn groups(&self) -> [Vec<Tool>; 7] {
         let edit = !self.paged && !self.comparing;
         let save = edit && !self.busy;
+        let write_text = (edit || self.range_edit) && !self.comparing;
         let normal = !self.comparing;
         [
             vec![
                 Tool::new("New  ⌘N", I::FilePlus, NewTab),
                 Tool::new("Open  ⌘O", I::FolderOpen, Open),
-                Tool::new("Save  ⌘S", I::Save, Save).enabled(save),
+                Tool::new("Save  ⌘S", I::Save, Save).enabled(write_text && !self.busy),
                 Tool::new("Save as  ⇧⌘S", I::SavePen, SaveAs).enabled(save),
                 Tool::new("Save all  ⌥⌘S", I::SaveAll, SaveAll).enabled(normal && !self.busy),
                 Tool::new("Monitoring (tail -f)  ⇧⌘Y", I::Radio, ToggleMonitoring)
@@ -167,13 +169,13 @@ impl State {
                 Tool::new("Close tab  ⌘W", I::FileX, CloseTab).enabled(!self.busy && normal),
             ],
             vec![
-                Tool::new("Cut  ⌘X", I::Scissors, input::Cut).enabled(edit),
+                Tool::new("Cut  ⌘X", I::Scissors, input::Cut).enabled(write_text),
                 Tool::new("Copy  ⌘C", I::Copy, input::Copy).enabled(normal),
-                Tool::new("Paste  ⌘V", I::ClipboardPaste, input::Paste).enabled(edit),
+                Tool::new("Paste  ⌘V", I::ClipboardPaste, input::Paste).enabled(write_text),
             ],
             vec![
-                Tool::new("Undo  ⌘Z", I::Undo2, input::Undo).enabled(edit),
-                Tool::new("Redo  ⇧⌘Z", I::Redo2, input::Redo).enabled(edit),
+                Tool::new("Undo  ⌘Z", I::Undo2, input::Undo).enabled(write_text),
+                Tool::new("Redo  ⇧⌘Z", I::Redo2, input::Redo).enabled(write_text),
             ],
             vec![
                 Tool::new("Find  ⌘F", I::Search, input::Search).enabled(normal),
@@ -258,6 +260,7 @@ impl Pad {
         let state = State {
             monitoring: tab.monitor.is_some(),
             paged: tab.file.as_ref().and_then(Source::page).is_some(),
+            range_edit: !tab.read_only && tab.file.as_ref().is_some_and(Source::editing_window),
             busy: tab.saving || tab.reading,
             comparing: self.panes.comparing(),
             split: self.panes.split(),
@@ -382,6 +385,22 @@ mod tests {
             assert!(!enabled(icon));
         }
         assert!(enabled(I::Copy) && enabled(I::Search) && enabled(I::Radio));
+    }
+
+    #[test]
+    fn range_toolbar_enables_edits_and_save_without_partial_exports() {
+        use super::I;
+        let state = State {
+            paged: true,
+            range_edit: true,
+            ..Default::default()
+        };
+        let tools: Vec<_> = state.groups().into_iter().flatten().collect();
+        let enabled = |icon| tools.iter().find(|t| t.icon == icon).unwrap().enabled;
+        for icon in [I::Save, I::Scissors, I::ClipboardPaste, I::Undo2, I::Redo2] {
+            assert!(enabled(icon));
+        }
+        assert!(!enabled(I::SavePen) && !enabled(I::Printer));
     }
 
     #[test]

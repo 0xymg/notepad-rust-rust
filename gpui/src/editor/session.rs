@@ -14,6 +14,10 @@ use std::{
 
 mod npp_xml;
 
+fn checkpoint_delay(seconds: u8, elapsed: Duration) -> Duration {
+    Duration::from_millis(750).min(Duration::from_secs(seconds.into()).saturating_sub(elapsed))
+}
+
 #[derive(Default)]
 struct PortableViews {
     tabs: HashMap<usize, ViewState>,
@@ -633,8 +637,7 @@ impl Pad {
             return;
         }
         let start = *self.recovery.first_edit.get_or_insert_with(Instant::now);
-        let delay =
-            Duration::from_millis(750).min(Duration::from_secs(5).saturating_sub(start.elapsed()));
+        let delay = checkpoint_delay(self.settings.prefs.recovery_seconds, start.elapsed());
         // Even a zero delay runs after a cross-window transfer has finished.
         let timer = cx.background_executor().timer(delay);
         self.recovery.timer = Some(cx.spawn(async move |view, cx| {
@@ -1071,6 +1074,20 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{Prepared, Recovery, Session};
+
+    #[test]
+    fn checkpoint_deadline_preserves_the_idle_delay() {
+        use super::{Duration, checkpoint_delay};
+        assert_eq!(
+            checkpoint_delay(30, Duration::ZERO),
+            Duration::from_millis(750)
+        );
+        assert_eq!(
+            checkpoint_delay(1, Duration::from_millis(800)),
+            Duration::from_millis(200)
+        );
+        assert_eq!(checkpoint_delay(5, Duration::from_secs(6)), Duration::ZERO);
+    }
 
     #[test]
     fn windows_share_checkpoint_order_and_recovery_policy() {

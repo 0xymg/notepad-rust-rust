@@ -34,6 +34,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.44
+
+- Edit several parts of a large UTF-8 or UTF-16 file before saving. Use **Edit range**, jump to another page and press **⌘S** once to write all pending changes. [See the limits and recovery steps](docs/guide.md#monitoring-and-large-files).
+- Search long lines with regular expressions. The scanner grows from 1 to 8 MiB when needed and handles wider bounded matches across pages.
+- In Preferences, choose which features to limit in large files, set the draft recovery interval and optionally name untitled tabs from their first line.
+
 ## What's new in 0.9.43
 
 - Copy full lines from Search Results, including whitespace. Copy file paths, open a group of files, wrap previews or clear results before each search.
@@ -336,8 +342,8 @@ The first build prepares local copies of five pinned GPUI crates under `target/g
 ## Before editing important files
 
 - **Session recovery is on by default.** Unsaved text lives in plain text under `~/Library/Application Support/me.ymg.notepadrr`. Turn it off under **File → Toggle Local Recovery**. Saved macros have their own storage and may contain text you typed.
-- **Large files open read-only.** The viewer loads 64 KiB pages for UTF-8 and BOM-marked UTF-16 files of 10 MiB or more or with lines reaching 256 KiB. Edit the whole file up to 128 MiB on disk and 192 MiB decoded. Above 128 MiB, edit and save one range at a time. Use **⌘[** and **⌘]** to move between pages, or **Find → Find All in All Pages** to search the file.
-- **Save checks for external changes.** If the file changed on disk, save your work to a new path before reloading.
+- **Large files open read-only.** The viewer loads 64 KiB pages for UTF-8 and BOM-marked UTF-16 files of 10 MiB or more or with lines reaching 256 KiB. Edit the whole file up to 128 MiB on disk and 192 MiB decoded. Above 128 MiB, edit in ranges and save them together. Use **⌘[** and **⌘]** to move between pages, or **Find → Find All in All Pages** to search the file.
+- **Save checks for external changes.** If the file changed on disk, use Save As before reloading. In range mode, copy each edit to a separate document first because Save As is unavailable.
 
 ## Inside the project
 

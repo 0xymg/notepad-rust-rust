@@ -199,7 +199,7 @@ impl Pad {
                     div()
                         .id(("switch-document", index))
                         .role(Role::Button)
-                        .aria_label(tab.title.clone())
+                        .aria_label(tab.display_title(self.settings.prefs.first_line_title, cx))
                         .aria_selected(selected)
                         .flex()
                         .items_center()
@@ -229,7 +229,7 @@ impl Pad {
                                 .min_w_0()
                                 .truncate()
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(tab.title.clone()),
+                                .child(tab.display_title(self.settings.prefs.first_line_title, cx)),
                         )
                         .children(folder.map(|path| {
                             div()

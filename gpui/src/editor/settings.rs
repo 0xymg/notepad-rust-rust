@@ -150,6 +150,11 @@ pub(super) enum Change {
     TagAttributes(bool),
     Toolbar(bool),
     BackupOnSave(bool, bool),
+    CheckpointInterval(u8),
+    FirstLineTitle(bool),
+    LimitSyntax(bool),
+    LimitCompletion(bool),
+    LimitHighlighting(bool),
     Limit(u16),
     Confirm(bool),
     ReverseDate(bool),
@@ -237,6 +242,11 @@ impl Change {
             Self::TagAttributes(v) => prefs.tag_attributes = v,
             Self::Toolbar(v) => prefs.toolbar = v,
             Self::Limit(mib) => prefs.large_limit_mib = mib,
+            Self::CheckpointInterval(n) => prefs.recovery_seconds = n,
+            Self::FirstLineTitle(v) => prefs.first_line_title = v,
+            Self::LimitSyntax(v) => prefs.limit_syntax = v,
+            Self::LimitCompletion(v) => prefs.limit_completion = v,
+            Self::LimitHighlighting(v) => prefs.limit_highlighting = v,
             Self::Confirm(confirm) => prefs.confirm_save_all = confirm,
             Self::ReverseDate(reverse) => prefs.reverse_date = reverse,
             Self::BackupOnSave(enabled, simple) => {
@@ -405,7 +415,13 @@ impl Pad {
                 self.write_later(true, cx);
             }
         }
-        if old.large_limit_mib != prefs.large_limit_mib {
+        if old.recovery_seconds != prefs.recovery_seconds {
+            self.schedule(cx);
+        }
+        if old.large_limit_mib != prefs.large_limit_mib
+            || old.limit_syntax != prefs.limit_syntax
+            || old.limit_completion != prefs.limit_completion
+        {
             for tab in &self.tabs {
                 tab.refresh_language(&self.definitions, prefs, true, cx);
             }
@@ -1034,6 +1050,7 @@ impl Pad {
             Page::NewDocument => panel
                 .child(group("Format (Line ending)").child(row().children([("Unix (LF)",NewEnding::Lf),("Windows (CR LF)",NewEnding::Crlf),("Macintosh (CR)",NewEnding::Cr)].map(|(name,value)|option(name,prefs.new_ending==value,Change::NewEnding(value))))))
                 .when(cfg!(feature="syntax"), |p|p.child(group("Default language").child(row().child(self.language_preference(false,cx)))))
+                .child(check("Use the first line as the tab title for untitled documents",prefs.first_line_title,Change::FirstLineTitle(!prefs.first_line_title)))
                 .child(group("Line Wrap").child(check("Wrap new documents",prefs.new_wrap,Change::NewWrap(!prefs.new_wrap))))
                 .child(group("Encoding").child(
                     div().id("new-document-encoding").max_h(px(240.)).overflow_y_scroll()
@@ -1147,6 +1164,8 @@ impl Pad {
                 .child(self.desktop_page(page,colors,cx)),
             Page::Backup => panel.child(group("Session snapshot and periodic backup")
                 .child(self.recovery.label().to_owned())
+                .child(tr("Maximum interval during continuous editing"))
+                .child(row().children([(1,"1 s"),(5,"5 s"),(10,"10 s"),(30,"30 s"),(60,"60 s")].map(|(n,label)|option(label,prefs.recovery_seconds==n,Change::CheckpointInterval(n)))))
                 .child(row().child(button("Toggle local recovery…").on_click(cx.listener(|p,_,w,cx| p.toggle_recovery(w,cx))))))
                 .child(tr("Recovery stores unsaved text locally. Turning it off removes the saved session."))
                 .child(group("Backup on save")

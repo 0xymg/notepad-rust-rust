@@ -353,6 +353,48 @@ mod tests {
     }
 
     #[test]
+    fn recovery_restores_active_and_staged_large_ranges() {
+        use crate::document::EditJump;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.txt");
+        std::fs::write(&path, vec![b'x'; 10 * crate::files::PAGE]).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(129 << 20)
+            .unwrap();
+        let (file, _, _) = Source::open_editor(&path)
+            .unwrap()
+            .0
+            .edit_large_file()
+            .unwrap();
+        let second = file
+            .move_edit_window("first", EditJump::Next)
+            .unwrap()
+            .unwrap();
+        let mut session = sample("second");
+        session.tabs[1].file = Some(second.source);
+        let profile = dir.path().join("profile");
+        Store::open(profile.clone())
+            .unwrap()
+            .store
+            .checkpoint(1, session, false)
+            .unwrap();
+        let mut recovered = Store::open(profile).unwrap();
+        let tab = recovered.session.tabs.pop().unwrap();
+        assert_eq!(tab.draft.as_deref(), Some("second"));
+        let first = tab
+            .file
+            .unwrap()
+            .move_edit_window(&tab.draft.unwrap(), EditJump::Previous)
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.edited.as_deref(), Some("first"));
+        assert_eq!(first.source.pending_ranges(), 1);
+    }
+
+    #[test]
     fn split_and_clone_layouts_round_trip_without_duplicate_drafts() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
