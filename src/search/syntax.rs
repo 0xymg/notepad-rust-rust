@@ -172,6 +172,8 @@ enum Token {
     Text(String),
     Capture(usize),
     Case(char),
+    IfAbsent(usize, usize),
+    Jump(usize),
 }
 
 pub(super) struct Template(Vec<Token>);
@@ -187,9 +189,93 @@ impl Template {
             return Err("Replacement too long".into());
         }
         let mut tokens = Vec::new();
+        Self::branch(
+            regex,
+            &mut input.chars().peekable(),
+            &mut tokens,
+            strict,
+            0,
+            false,
+            false,
+        )?;
+        Ok(Self(tokens))
+    }
+
+    // Compile both alternatives before expanding any match. Branches jump over
+    // unselected tokens, preserving the active case conversion across groups.
+    fn branch(
+        regex: &Engine,
+        iter: &mut std::iter::Peekable<std::str::Chars<'_>>,
+        tokens: &mut Vec<Token>,
+        strict: bool,
+        depth: usize,
+        grouped: bool,
+        stop_colon: bool,
+    ) -> Result<(), String> {
+        if depth > 32 {
+            return Err("Replacement condition nesting exceeds 32".into());
+        }
         let mut text = String::new();
-        let mut iter = input.chars().peekable();
-        while let Some(c) = iter.next() {
+        while let Some(&c) = iter.peek() {
+            if (grouped && c == ')') || (stop_colon && c == ':') {
+                break;
+            }
+            iter.next();
+            let paren = c == '(' && iter.peek() == Some(&'?');
+            if paren || (c == '?' && matches!(iter.peek(), Some('0'..='9' | '{'))) {
+                if paren {
+                    iter.next();
+                }
+                let name: String = if iter.next_if_eq(&'{').is_some() {
+                    let mut name = String::new();
+                    loop {
+                        match iter.next() {
+                            Some('}') => break,
+                            Some(c) => name.push(c),
+                            None => return Err("Missing } in replacement condition".into()),
+                        }
+                    }
+                    name
+                } else {
+                    std::iter::from_fn(|| iter.next_if(char::is_ascii_digit)).collect()
+                };
+                let group = regex
+                    .capture_index(&name)
+                    .ok_or_else(|| format!("Unknown replacement condition “{name}”"))?;
+                if !text.is_empty() {
+                    tokens.push(Token::Text(std::mem::take(&mut text)));
+                }
+                let test = tokens.len();
+                tokens.push(Token::IfAbsent(group, 0));
+                Self::branch(
+                    regex,
+                    iter,
+                    tokens,
+                    strict,
+                    depth + 1,
+                    paren || grouped,
+                    true,
+                )?;
+                let end_yes = tokens.len();
+                tokens.push(Token::Jump(0));
+                tokens[test] = Token::IfAbsent(group, tokens.len());
+                if iter.next_if_eq(&':').is_some() {
+                    Self::branch(
+                        regex,
+                        iter,
+                        tokens,
+                        strict,
+                        depth + 1,
+                        paren || grouped,
+                        !paren && stop_colon,
+                    )?;
+                }
+                tokens[end_yes] = Token::Jump(tokens.len());
+                if paren && iter.next_if_eq(&')').is_none() {
+                    return Err("Missing ) in replacement condition".into());
+                }
+                continue;
+            }
             if !matches!(c, '$' | '\\') {
                 text.push(c);
                 continue;
@@ -233,7 +319,7 @@ impl Template {
                         'n' => text.push('\n'),
                         'r' => text.push('\r'),
                         't' => text.push('\t'),
-                        '\\' | '$' => text.push(ch),
+                        '\\' | '$' | ':' | '?' | '(' | ')' => text.push(ch),
                         'u' | 'l' | 'U' | 'L' | 'E' => {
                             if !text.is_empty() {
                                 tokens.push(Token::Text(std::mem::take(&mut text)));
@@ -269,14 +355,26 @@ impl Template {
         if !text.is_empty() {
             tokens.push(Token::Text(text));
         }
-        Ok(Self(tokens))
+        Ok(())
     }
 
     pub fn expand(&self, cap: &Captures<'_>, out: &mut String) -> Result<(), String> {
         let mut case = None;
         let mut once = None;
-        for token in &self.0 {
+        let mut pc = 0;
+        while let Some(token) = self.0.get(pc) {
+            pc += 1;
             let value = match token {
+                Token::IfAbsent(group, target) => {
+                    if !cap.participated(*group) {
+                        pc = *target;
+                    }
+                    continue;
+                }
+                Token::Jump(target) => {
+                    pc = *target;
+                    continue;
+                }
                 Token::Text(t) => t.as_str(),
                 Token::Capture(i) => cap.group(*i),
                 Token::Case(ch) => {
@@ -318,6 +416,54 @@ mod tests {
     use crate::search::{Mode, Query};
     fn regex(s: &str) -> Query {
         Query::new(s, Mode::Regex, true, false).unwrap()
+    }
+
+    #[test]
+    fn conditional_replacements() {
+        let q = regex(r"(?<first>a)|(b)");
+        for replacement in ["(?1X:Y)", "?{first}X:Y", "?1X:Y", "(?{1}X:(?2Y:Z))"] {
+            assert_eq!(q.replace("ab", replacement).unwrap(), ("XY".into(), 2));
+            assert_eq!(
+                q.replacement_at("ab", 1..2, replacement)
+                    .unwrap()
+                    .as_deref(),
+                Some("Y")
+            );
+        }
+        assert_eq!(
+            q.replace("ab", r"\U(?1$1\:\?\(\):$2)\E").unwrap().0,
+            "A:?()B"
+        );
+        assert_eq!(regex("()a").replace("a", "(?1yes:no)").unwrap().0, "yes");
+        assert_eq!(
+            regex("(?<=x)(a)?b")
+                .replace("xb xab", "(?1$1:Y)")
+                .unwrap()
+                .0,
+            "xY xa"
+        );
+        for bad in [
+            "(?3X:Y)",
+            "(?1X",
+            "(?{bad}x:y)",
+            "(?1X:(?9a:b))",
+            "(?{}x:y)",
+            "(?=X)",
+        ] {
+            assert!(q.replace("a", bad).is_err(), "{bad}");
+        }
+        assert!(
+            q.replace("a", &format!("{}x{}", "(?1".repeat(80), ")".repeat(80)))
+                .is_err()
+        );
+        assert_eq!(
+            Query::new("a", Mode::Literal, true, false)
+                .unwrap()
+                .replace("a", "(?1X:Y)")
+                .unwrap()
+                .0,
+            "(?1X:Y)"
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ struct Document {
     target: Target,
     label: String,
     stamp: Option<String>,
+    encoding_hint: Option<Encoding>,
     lines: HashSet<usize>,
     contents: Contents,
 }
@@ -36,7 +37,10 @@ impl Document {
                 let Target::Disk(path) = &self.target else {
                     unreachable!()
                 };
-                let (source, text) = Source::open_editor(path)?;
+                let (source, text) = Source::open_with_hint(
+                    path,
+                    self.encoding_hint.map(Encoding::label).unwrap_or_default(),
+                )?;
                 if Some(source.stamp()) != self.stamp.as_deref() {
                     return Err("File changed. Run the original search again.".into());
                 }
@@ -51,6 +55,7 @@ impl Document {
             .into_iter()
             .map(|mut hit| {
                 hit.stamp.clone_from(&self.stamp);
+                hit.encoding_hint = self.encoding_hint;
                 Row {
                     target: self.target.clone(),
                     label: self.label.clone(),
@@ -104,6 +109,7 @@ impl Results {
                 target: row.target.clone(),
                 label: row.label.clone(),
                 stamp,
+                encoding_hint: row.hit.encoding_hint,
                 lines: rows.iter().map(|row| row.hit.line).collect(),
                 contents,
             });
@@ -269,7 +275,13 @@ impl Pad {
                         } else {
                             ""
                         };
-                        let mut next = Results::build(rows, needle, limited, suffix, false);
+                        let mut next = Results::new(
+                            rows,
+                            needle,
+                            limited,
+                            suffix,
+                            pad.settings.prefs.one_result_per_line,
+                        );
                         next.limited |= pad.results.limited;
                         pad.results.push_search(next);
                         pad.restore_find_after_refine();
@@ -301,6 +313,7 @@ mod tests {
             target: Target::Disk(path.clone()),
             label: "a".into(),
             stamp: Some(source.stamp().into()),
+            encoding_hint: None,
             lines: [2].into(),
             contents: Contents::Disk,
         };
@@ -321,7 +334,7 @@ mod tests {
 
     #[test]
     fn bounded_nested_results_keep_the_parent_navigation() {
-        let make = |i: usize| Results::new(Vec::<Row>::new(), i.to_string(), false, "");
+        let make = |i: usize| Results::new(Vec::<Row>::new(), i.to_string(), false, "", true);
         let mut r = make(0);
         for i in 1..=12 {
             r.current = Some(i);

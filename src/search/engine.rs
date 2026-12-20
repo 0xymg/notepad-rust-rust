@@ -116,6 +116,13 @@ impl<'a> Captures<'a> {
         }
     }
 
+    pub fn participated(&self, index: usize) -> bool {
+        match self {
+            Self::Regular(c) => c.get(index).is_some(),
+            Self::Backtracking(c) => c.get(index).is_some(),
+        }
+    }
+
     pub fn group(&self, index: usize) -> &'a str {
         match self {
             Self::Regular(captures) => captures.get(index).map_or("", |m| m.as_str()),

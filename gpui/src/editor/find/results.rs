@@ -12,7 +12,7 @@ mod refine;
 enum Entry {
     Search,
     File(usize),
-    Hit(usize),
+    Hit(usize, usize),
 }
 
 struct Group {
@@ -24,6 +24,7 @@ struct Group {
 pub(in crate::editor) struct Results {
     pub(in crate::editor) visible: bool,
     rows: Vec<Row>,
+    one_per_line: bool,
     groups: Vec<Group>,
     view: Vec<Entry>,
     current: Option<usize>,
@@ -35,16 +36,12 @@ pub(in crate::editor) struct Results {
 }
 
 impl Results {
-    pub(super) fn new(rows: Vec<Row>, needle: String, limited: bool, scan_summary: &str) -> Self {
-        Self::build(rows, needle, limited, scan_summary, true)
-    }
-
-    fn build(
+    pub(super) fn new(
         rows: Vec<Row>,
         needle: String,
         limited: bool,
         scan_summary: &str,
-        original: bool,
+        one_per_line: bool,
     ) -> Self {
         let mut groups = Vec::new();
         let mut start = 0;
@@ -58,17 +55,7 @@ impl Results {
         }
         let count = rows.len();
         let files = groups.len();
-        let unit = if original && matches!(rows.first().map(|r| &r.target), Some(Target::Disk(_))) {
-            if count == 1 {
-                "matching line"
-            } else {
-                "matching lines"
-            }
-        } else if count == 1 {
-            "hit"
-        } else {
-            "hits"
-        };
+        let unit = if count == 1 { "hit" } else { "hits" };
         let more = if limited { " · limit reached" } else { "" };
         let suffix = if files == 1 { "" } else { "s" };
         let summary = format!(
@@ -77,6 +64,7 @@ impl Results {
         );
         let mut results = Self {
             rows,
+            one_per_line,
             groups,
             summary,
             limited,
@@ -93,7 +81,18 @@ impl Results {
             for (i, g) in self.groups.iter().enumerate() {
                 self.view.push(Entry::File(i));
                 if !g.folded {
-                    self.view.extend(g.range.clone().map(Entry::Hit));
+                    let mut start = g.range.start;
+                    while start < g.range.end {
+                        let mut end = start + 1;
+                        while self.one_per_line
+                            && end < g.range.end
+                            && self.rows[end].hit.line == self.rows[start].hit.line
+                        {
+                            end += 1;
+                        }
+                        self.view.push(Entry::Hit(start, end));
+                        start = end;
+                    }
                 }
             }
         }
@@ -120,7 +119,10 @@ impl Results {
             .find(|g| g.range.contains(&index))?
             .folded = false;
         self.rebuild();
-        let pos = self.view.iter().position(|v| *v == Entry::Hit(index))?;
+        let pos = self
+            .view
+            .iter()
+            .position(|&v| matches!(v,Entry::Hit(start,end) if (start..end).contains(&index)))?;
         self.scroll.scroll_to_item(pos, ScrollStrategy::Nearest);
         Some(row)
     }
@@ -176,9 +178,21 @@ impl Pad {
                     21.,
                 )
             }
-            Entry::Hit(index) => {
+            Entry::Hit(start, end) => {
+                let current = r.current.filter(|i| (start..end).contains(i));
+                let index = current.unwrap_or(start);
                 let row = &r.rows[index];
-                let selected = r.current == Some(index);
+                let selected = current.is_some();
+                let suffix = if end - start > 1 {
+                    format!(" ({}/{})", index - start + 1, end - start)
+                } else {
+                    String::new()
+                };
+                let next = if selected && index + 1 < end {
+                    index + 1
+                } else {
+                    start
+                };
                 return base
                     .pl(px(40.))
                     .font_family(self.settings.prefs.font.name())
@@ -188,7 +202,7 @@ impl Pad {
                     .child(
                         div()
                             .text_color(rgb(c.muted))
-                            .child(format!("Line {}: ", row.hit.line)),
+                            .child(format!("Line {}{suffix}: ", row.hit.line)),
                     )
                     .child(
                         div()
@@ -197,7 +211,7 @@ impl Pad {
                             .truncate()
                             .child(row.hit.preview.clone()),
                     )
-                    .on_click(cx.listener(move |p, _, w, cx| p.jump(index, w, cx)))
+                    .on_click(cx.listener(move |p, _, w, cx| p.jump(next, w, cx)))
                     .into_any_element();
             }
         };
@@ -354,6 +368,7 @@ mod tests {
                 preview: "x".into(),
                 stamp: None,
                 disk_offsets: false,
+                encoding_hint: None,
             },
         }
     }
@@ -364,6 +379,7 @@ mod tests {
             "x".into(),
             false,
             " · skipped 1 unreadable or changed",
+            true,
         );
         assert!(r.summary.contains("skipped 1 unreadable"));
         assert_eq!(r.groups.len(), 2);
@@ -373,10 +389,35 @@ mod tests {
         r.rebuild();
         assert_eq!(r.view, [Entry::Search]);
         assert!(r.select(2).is_some());
-        assert_eq!(r.view.last(), Some(&Entry::Hit(2)));
+        assert_eq!(r.view.last(), Some(&Entry::Hit(2, 3)));
         assert_eq!(r.adjacent(false), Some(0));
         r.select(0);
         assert_eq!(r.adjacent(true), Some(2));
+    }
+    #[test]
+    fn grouped_hits_preserve_forward_reverse_and_wrap() {
+        let mut rows = vec![hit("file"); 3];
+        for (i, row) in rows.iter_mut().enumerate() {
+            row.hit.range = i * 4..i * 4 + 3;
+        }
+        let mut r = Results::new(rows, "abc".into(), false, "", true);
+        assert_eq!(r.view.len(), 3);
+        for (back, i) in [
+            (false, 0),
+            (false, 1),
+            (false, 2),
+            (false, 0),
+            (true, 2),
+            (true, 1),
+        ] {
+            let at = r.adjacent(back).unwrap();
+            assert_eq!(r.select(at).unwrap().hit.range.start, i * 4);
+            assert_eq!(r.view.last(), Some(&Entry::Hit(0, 3)));
+        }
+        r.one_per_line = false;
+        r.rebuild();
+        assert_eq!(r.view.len(), 5);
+        assert_eq!(r.adjacent(true), Some(0));
     }
     #[test]
     fn no_hits_is_safe_in_either_direction() {

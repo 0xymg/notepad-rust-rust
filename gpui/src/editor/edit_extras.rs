@@ -102,15 +102,16 @@ fn path_list<'a>(
         .join("\n")
 }
 
-fn volatile_match(
+fn selection_match(
     text: &str,
     selected: Range<usize>,
     backward: bool,
+    (case, word, wrap): (bool, bool, bool),
 ) -> Result<Option<Range<usize>>, String> {
     let needle = text.get(selected.clone()).ok_or("Selection changed")?;
-    let query = Query::new(needle, Mode::Literal, false, false)?;
+    let query = Query::new(needle, Mode::Literal, case, word)?;
     Ok(query
-        .step(text, selected.clone(), backward, true, false, || false)?
+        .step(text, selected.clone(), backward, wrap, false, || false)?
         .filter(|m| *m != selected))
 }
 
@@ -185,21 +186,45 @@ impl Pad {
         cx.notify();
     }
 
-    pub(super) fn volatile_find(&mut self, backward: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let t = &self.tabs[self.active];
+    pub(super) fn find_selection(
+        &mut self,
+        backward: bool,
+        update: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(t) = self.tabs.get(self.active) else {
+            return;
+        };
         let state = t.editor.read(cx);
-        let selected = state.selected_range();
+        let original = state.selected_range();
+        let selected = if update && original.is_empty() {
+            find::seed_range(state.text(), original.clone(), state.cursor(), true, true)
+                .unwrap_or_default()
+        } else {
+            original.clone()
+        };
         if selected.is_empty() || selected.len() > 8192 || state.selections().len() != 1 {
-            self.status = "Select one text range of 1–8192 bytes to find".into();
+            self.status = i18n::labels(self.settings.prefs.turkish)(if update {
+                "Select text or place the caret on a word"
+            } else {
+                "Select one text range of 1–8192 bytes to find"
+            })
+            .into();
             cx.notify();
             return;
         }
         let editor = t.editor.clone();
         let revision = t.revision;
         let text = state.text().clone();
-        let original = selected.clone();
-        let job = cx
-            .background_spawn(async move { volatile_match(&text.to_string(), selected, backward) });
+        let options = if update {
+            self.set_selection_search(&text.slice(selected.clone()).to_string(), w, cx)
+        } else {
+            (false, false, true)
+        };
+        let job = cx.background_spawn(async move {
+            selection_match(&text.to_string(), selected, backward, options)
+        });
         cx.spawn_in(w, async move |view, cx| {
             let result = job.await;
             let _ = view.update_in(cx, |pad, w, cx| {
@@ -400,7 +425,7 @@ mod native {
 
 #[cfg(test)]
 mod tests {
-    use super::{Format, Path, Paths, decode_hex, paste_value, path_list, volatile_match};
+    use super::{Format, Path, Paths, decode_hex, paste_value, path_list, selection_match};
 
     #[test]
     fn path_commands_preserve_tab_order_spaces_and_equal_basenames() {
@@ -421,6 +446,8 @@ mod tests {
 
     #[test]
     fn volatile_search_wraps_both_directions_with_literal_case_insensitive_selection() {
+        let volatile_match =
+            |text: &str, r, back| selection_match(text, r, back, (false, false, true));
         let text = "a.* 🦀 A.*a.*";
         let step = |r, back| volatile_match(text, r, back).unwrap().unwrap();
         assert_eq!(step(0..3, false), 9..12);
@@ -432,6 +459,29 @@ mod tests {
         assert!(volatile_match("abc", 1..1, false).is_err());
     }
 
+    #[test]
+    fn select_find_skips_current_word_and_respects_direction_case_and_wrap() {
+        let text = "çay Çay çaylık çay";
+        let rope = super::input::Rope::from(text);
+        let range = super::find::seed_range(&rope, 2..2, 2, true, true).unwrap();
+        assert_eq!(&text[range.clone()], "çay");
+        let last = text.rfind("çay").unwrap();
+        let opts = (true, true, true);
+        for back in [false, true] {
+            assert_eq!(
+                selection_match(text, range.clone(), back, opts).unwrap(),
+                Some(last..text.len())
+            );
+        }
+        assert_eq!(
+            selection_match(text, range.clone(), true, (true, true, false)).unwrap(),
+            None
+        );
+        assert_eq!(
+            selection_match(text, range, false, (false, true, true)).unwrap(),
+            Some(5..9)
+        );
+    }
     #[test]
     fn markup_is_inserted_as_source_and_never_rendered() {
         for (f, s) in [

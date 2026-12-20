@@ -666,6 +666,31 @@ impl Pad {
             }
             fields = fields.child(list);
         }
+        if disk {
+            let mut encoding = div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .items_center()
+                .pl_1()
+                .mt_1()
+                .child(tr("Fallback encoding"));
+            for (name, value) in [
+                (tr("None"), None),
+                ("Windows-1254", Some(Encoding::Turkish)),
+                ("Windows-1252", Some(Encoding::Western)),
+            ] {
+                encoding = encoding.child(option(
+                    name,
+                    panel.fallback == value,
+                    true,
+                    colors,
+                    move |p| p.fallback = value,
+                    cx,
+                ));
+            }
+            fields = fields.child(encoding);
+        }
         let mut options = div()
             .flex()
             .flex_col()

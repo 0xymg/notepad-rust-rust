@@ -213,6 +213,7 @@ impl Source {
             line,
             stamp: Some(self.stamp.clone()),
             disk_offsets: true,
+            encoding_hint: None,
             preview: String::new(),
         })
     }

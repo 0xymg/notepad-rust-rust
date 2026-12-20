@@ -93,6 +93,8 @@ actions!(
         ToggleReadOnly,
         LockAllTabs,
         UnlockAllTabs,
+        SelectFindNext,
+        SelectFindPrevious,
         VolatileNext,
         VolatilePrevious,
         EditLargeFile,
@@ -240,6 +242,8 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("cmd-alt-j", ShowFunctionList, None),
         KeyBinding::new("cmd-alt-l", ChooseLanguage, None),
         KeyBinding::new("cmd-g", GoLine, None),
+        KeyBinding::new("ctrl-f3", SelectFindNext, None),
+        KeyBinding::new("ctrl-shift-f3", SelectFindPrevious, None),
         KeyBinding::new("ctrl-alt-f3", VolatileNext, None),
         KeyBinding::new("ctrl-alt-shift-f3", VolatilePrevious, None),
         KeyBinding::new("cmd-shift-o", RecentFiles, None),
@@ -569,6 +573,8 @@ fn document_menus(
                 MenuItem::action("Find", input::Search),
                 MenuItem::action("Replace", input::Replace),
                 MenuItem::action("Advanced Find…", AdvancedFind),
+                MenuItem::action("Select and Find Next", SelectFindNext),
+                MenuItem::action("Select and Find Previous", SelectFindPrevious),
                 MenuItem::action("Find (Volatile) Next", VolatileNext),
                 MenuItem::action("Find (Volatile) Previous", VolatilePrevious),
                 MenuItem::action("Incremental Search", find::IncrementalSearch),
@@ -768,6 +774,7 @@ pub struct Pad {
     recovery: session::Recovery,
     updates: updates::State,
     find: Option<find::Panel>,
+    selected_find: Option<String>,
     results: find::Results,
     smart: smart::State,
     projects: projects::Projects,
@@ -831,6 +838,7 @@ impl Pad {
             recovery: session::Recovery::default(),
             updates: updates::State::default(),
             find: None,
+            selected_find: None,
             results: Default::default(),
             smart: Default::default(),
             projects: projects::Projects::default(),
@@ -1977,12 +1985,18 @@ impl Render for Pad {
                     .on_action(
                         cx.listener(|p, _: &UnlockAllTabs, _, cx| p.all_read_only(false, cx)),
                     )
-                    .on_action(
-                        cx.listener(|p, _: &VolatileNext, w, cx| p.volatile_find(false, w, cx)),
-                    )
-                    .on_action(
-                        cx.listener(|p, _: &VolatilePrevious, w, cx| p.volatile_find(true, w, cx)),
-                    )
+                    .on_action(cx.listener(|p, _: &SelectFindNext, w, cx| {
+                        p.find_selection(false, true, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &SelectFindPrevious, w, cx| {
+                        p.find_selection(true, true, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &VolatileNext, w, cx| {
+                        p.find_selection(false, false, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &VolatilePrevious, w, cx| {
+                        p.find_selection(true, false, w, cx)
+                    }))
                     .on_action(cx.listener(|p, _: &EditLargeFile, w, cx| p.edit_large_file(w, cx)))
                     .on_action(cx.listener(|p, _: &ColumnEditor, w, cx| p.show_column(w, cx)))
                     .on_action(

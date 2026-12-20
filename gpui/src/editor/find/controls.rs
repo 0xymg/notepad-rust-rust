@@ -9,7 +9,7 @@ use gpui_kit::component::{
 use std::cell::RefCell;
 
 const HISTORY_LIMIT: usize = 20;
-const ENTRY_BYTES: usize = 4096;
+const ENTRY_BYTES: usize = 8192;
 
 #[derive(Clone, Copy)]
 pub(super) enum Field {

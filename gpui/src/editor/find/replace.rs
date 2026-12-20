@@ -7,6 +7,38 @@ pub(super) struct Edit {
     pub count: usize,
 }
 
+// Use the same gate before taking a snapshot and after the review dialog.
+pub(super) fn can_edit(read_only: bool, paged: bool, selections: usize) -> bool {
+    !read_only && !paged && selections == 1
+}
+
+impl Edit {
+    pub(super) fn prepare(
+        id: EntityId,
+        revision: u64,
+        query: &Query,
+        text: &str,
+        replacement: &str,
+        bytes: &mut usize,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Option<Self>, String> {
+        let (output, count) = query.replace_cancelled(text, replacement, cancelled)?;
+        if text == output {
+            return Ok(None);
+        }
+        *bytes += output.len();
+        if *bytes > 64 * 1024 * 1024 {
+            return Err("Over 64 MiB of output. Narrow your search.".into());
+        }
+        Ok(Some(Self {
+            id,
+            revision,
+            output,
+            count,
+        }))
+    }
+}
+
 pub(super) fn open_paths(pad: &Pad, cx: &App) -> Vec<PathBuf> {
     let mut paths = local_paths(&pad.tabs, &pad.projects);
     for peer in pad.peers(cx) {
@@ -179,9 +211,11 @@ impl Pad {
                                 && t.revision == edit.revision
                                 && !t.saving
                                 && !t.reading
-                                && !t.read_only
-                                && t.file.as_ref().and_then(Source::page).is_none()
-                                && t.editor.read(cx).selections().len() == 1
+                                && can_edit(
+                                    t.read_only,
+                                    t.file.as_ref().and_then(Source::page).is_some(),
+                                    t.editor.read(cx).selections().len(),
+                                )
                         })
                     })
                     .collect::<Option<Vec<_>>>();
@@ -208,5 +242,34 @@ impl Pad {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Edit, EntityId, Mode, Query, can_edit};
+    #[test]
+    fn open_tab_plans_keep_independent_revisions_and_reject_invalid_edits() {
+        assert!(!can_edit(true, false, 1));
+        assert!(!can_edit(false, true, 1));
+        assert!(!can_edit(false, false, 2));
+        assert!(can_edit(false, false, 1));
+        let q = Query::new("(a)|(b)", Mode::Regex, true, false).unwrap();
+        let mut bytes = 0;
+        for (i, text, expected) in [(1u64, "ab", "İY"), (2, "ba", "Yİ")] {
+            let id = EntityId::from(i);
+            let plan = Edit::prepare(id, i, &q, text, "(?1İ:Y)", &mut bytes, || false)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (plan.id, plan.revision, plan.count, plan.output.as_str()),
+                (id, i, 2, expected)
+            );
+        }
+        assert_eq!(bytes, 6);
+        let id = EntityId::from(1u64);
+        assert!(Edit::prepare(id, 1, &q, "a", "(?1X:(?9X:Y))", &mut bytes, || false).is_err());
+        assert!(Edit::prepare(id, 1, &q, "a", "x", &mut bytes, || true).is_err());
+        assert_eq!(bytes, 6);
     }
 }

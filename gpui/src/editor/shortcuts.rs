@@ -649,6 +649,10 @@ mod tests {
                 .id
         };
         assert_ne!(
+            id("Search › Select and Find Next"),
+            id("Search › Select and Find Previous")
+        );
+        assert_ne!(
             id("Search › Jump Up › 1st Style"),
             id("Search › Jump Down › 1st Style")
         );

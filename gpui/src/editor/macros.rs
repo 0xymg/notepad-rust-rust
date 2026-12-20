@@ -626,6 +626,23 @@ mod tests {
     }
 
     #[test]
+    fn conditional_and_extended_macros_respect_selection_and_abort_bad_replacements() {
+        let text = Rope::from("ab ab");
+        let mut step = search(SearchOperation::ReplaceAll, "(a)|(b)", "(?1X:Y)");
+        step.in_selection = true;
+        let apply = |s| simulate(&text, 3..5, &[Step::Search { search: s }], Repeat::Count(1));
+        let patch = apply(step.clone()).unwrap();
+        assert_eq!((patch.range, patch.replacement), (3..5, "XY".into()));
+        step.replacement = "(?9X:Y)".into();
+        assert!(apply(step).is_none());
+        let mut extended = search(SearchOperation::ReplaceAll, r"\x61", r"\u0130");
+        extended.mode = SearchMode::Escaped;
+        let patch = apply(extended).unwrap();
+        let mut result = text.to_string();
+        result.replace_range(patch.range, &patch.replacement);
+        assert_eq!(result, "İb İb");
+    }
+    #[test]
     fn recorded_commands_use_current_text_and_never_edit_after_a_failed_find() {
         use rspad::recovery::macros::TextCommand;
         let commands = [

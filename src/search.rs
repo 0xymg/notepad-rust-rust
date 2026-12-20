@@ -10,10 +10,84 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use syntax::Template;
 static CURRENT: AtomicU64 = AtomicU64::new(0);
 
-fn escaped(s: &str) -> String {
-    s.replace("\\n", "\n")
-        .replace("\\r", "\r")
-        .replace("\\t", "\t")
+#[test]
+fn extended_decoder_preserves_literals_and_decodes_once() {
+    for s in [r"\x41", r"\u0041", r"\b01000001", r"\o101", r"\d065"] {
+        let q = Query::new(s, Mode::Escaped, true, false).unwrap();
+        assert_eq!(
+            q.replace("A", r"\u0130\r\n\t\\n").unwrap(),
+            ("İ\r\n\t\\n".into(), 1)
+        );
+    }
+    for value in [r"\x4", r"\b012", r"\o899", r"\d2Ş", r"\u004", r"\q", "\\"] {
+        assert_eq!(escaped(value), value);
+    }
+    assert_eq!(escaped(r"\0\uD83E\uDD80"), "\0🦀");
+    assert_eq!(escaped(r"\\x41\\n"), r"\x41\n");
+}
+// Extended mode reads fixed-width numbers. Leave malformed and incomplete
+// escapes intact, and do not interpret a decoded backslash a second time.
+fn escaped(mut s: &str) -> String {
+    fn number(s: &str, width: usize, radix: u32) -> Option<u32> {
+        let digits = s.get(..width)?;
+        digits
+            .chars()
+            .all(|c| c.is_digit(radix))
+            .then(|| u32::from_str_radix(digits, radix).ok())
+            .flatten()
+    }
+    let mut out = String::with_capacity(s.len());
+    while let Some((before, rest)) = s.split_once('\\') {
+        out.push_str(before);
+        let Some(c) = rest.chars().next() else {
+            out.push('\\');
+            return out;
+        };
+        s = &rest[c.len_utf8()..];
+        let (width, radix) = match c {
+            'b' => (8, 2),
+            'o' => (3, 8),
+            'd' => (3, 10),
+            'x' => (2, 16),
+            'u' => (4, 16),
+            _ => {
+                let ch = match c {
+                    'n' => '\n',
+                    'r' => '\r',
+                    't' => '\t',
+                    '0' => '\0',
+                    '\\' => '\\',
+                    _ => {
+                        out.push('\\');
+                        c
+                    }
+                };
+                out.push(ch);
+                continue;
+            }
+        };
+        if let Some(mut value) = number(s, width, radix) {
+            let mut used = width;
+            if (0xd800..=0xdbff).contains(&value)
+                && let Some(low) = s[width..]
+                    .strip_prefix(r"\u")
+                    .and_then(|tail| number(tail, 4, 16))
+                && (0xdc00..=0xdfff).contains(&low)
+            {
+                value = 0x10000 + ((value - 0xd800) << 10) + (low - 0xdc00);
+                used += 6;
+            }
+            if let Some(ch) = char::from_u32(value) {
+                out.push(ch);
+                s = &s[used..];
+                continue;
+            }
+        }
+        out.push('\\');
+        out.push(c);
+    }
+    out.push_str(s);
+    out
 }
 fn pattern(
     needle: &str,
@@ -99,6 +173,7 @@ fn folder(
         filters: filters.into(),
         recursive,
         hidden: false,
+        fallback: None,
     }
     .search(pat, batch::DEFAULT_ROWS, cancelled)
 }
@@ -209,6 +284,7 @@ pub struct Hit {
     pub preview: String,
     pub stamp: Option<String>,
     pub disk_offsets: bool,
+    pub encoding_hint: Option<crate::encoding::Encoding>,
 }
 
 impl Query {
@@ -305,6 +381,7 @@ impl Query {
                     preview: preview.trim().to_owned(),
                     stamp: None,
                     disk_offsets: false,
+                    encoding_hint: None,
                 })
             })
             .collect()
@@ -392,6 +469,7 @@ impl Query {
         if text.get(range.clone()).is_none() {
             return Err("Invalid selection".into());
         }
+        let template = self.template(replacement)?;
         let Some(cap) = self.regex.captures_at(text, range.start)? else {
             return Ok(None);
         };
@@ -402,7 +480,7 @@ impl Query {
             return Err("Replacement too long".into());
         }
         let mut out = String::new();
-        self.template(replacement)?.expand(&cap, &mut out)?;
+        template.expand(&cap, &mut out)?;
         Ok(Some(out))
     }
 

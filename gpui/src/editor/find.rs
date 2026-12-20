@@ -69,6 +69,7 @@ pub(super) struct Panel {
     purge: bool,
     bookmark_lines: bool,
     recursive: bool,
+    fallback: Option<Encoding>,
     filters: Entity<InputState>,
     backward: bool,
     wrap: bool,
@@ -174,7 +175,7 @@ fn after_replace(
     query.step(&text, cursor..cursor, backward, wrap, empty, cancelled)
 }
 
-fn seed_range(
+pub(super) fn seed_range(
     text: &input::Rope,
     selection: Range<usize>,
     cursor: usize,
@@ -225,6 +226,30 @@ fn search_seed(
 }
 
 impl Pad {
+    pub(super) fn set_selection_search(
+        &mut self,
+        needle: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (bool, bool, bool) {
+        self.restore_find_after_refine();
+        if self.find.as_ref().is_some_and(|p| p.tab.is_extra()) {
+            self.close_search(cx);
+        }
+        Field::Find.remember(needle);
+        if let Some(panel) = self.find.as_mut() {
+            panel.reset();
+            panel.mode = Mode::Literal;
+            panel
+                .needle
+                .update(cx, |field, cx| field.set_value(needle.to_owned(), w, cx));
+            (panel.case, panel.word, panel.wrap)
+        } else {
+            self.selected_find = Some(needle.to_owned());
+            (false, false, true)
+        }
+    }
+
     pub(super) fn show_find(&mut self, tab: TabKind, w: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.is_empty() {
             return;
@@ -252,6 +277,11 @@ impl Pad {
                 prefs.find_selection,
                 prefs.find_word,
             );
+            let seed = if tab.is_extra() || tab == TabKind::Results {
+                seed
+            } else {
+                self.selected_find.take().unwrap_or(seed)
+            };
             let needle = cx.new(|cx| {
                 InputState::new(w, cx).placeholder("Find").default_value(
                     if tab == TabKind::CharacterRange {
@@ -333,6 +363,7 @@ impl Pad {
                 word: false,
                 folder,
                 hidden: false,
+                fallback: None,
                 projects: std::array::from_fn(|i| !self.projects.slots[i].is_empty()),
                 extra: extras::Extra::new(tab, &self.tabs[self.active], cx),
                 job: None,
@@ -527,6 +558,7 @@ impl Pad {
             filters: panel.filters.read(cx).value().to_string(),
             recursive: projects || panel.recursive,
             hidden: !projects && panel.hidden,
+            fallback: panel.fallback,
         };
         if matches!(
             action,
@@ -634,7 +666,7 @@ impl Pad {
                     .and_then(Source::page)
                     .map(|p| (p.index, p.extra_pages));
                 if action == SearchAction::ReplaceTabs
-                    && (page.is_some() || t.read_only || state.selections().len() != 1)
+                    && !replace::can_edit(t.read_only, page.is_some(), state.selections().len())
                 {
                     skipped += 1;
                     continue;
@@ -754,21 +786,16 @@ impl Pad {
                     }
                     let text = rope.to_string();
                     if action == SearchAction::ReplaceTabs {
-                        let (output, count) =
-                            query.replace_cancelled(&text, &replacement, || {
-                                check.load(Ordering::Relaxed)
-                            })?;
-                        if text != output {
-                            bytes += output.len();
-                            if bytes > 64 * 1024 * 1024 {
-                                return Err("Over 64 MiB of output. Narrow your search.".into());
-                            }
-                            edits.push(replace::Edit {
-                                id,
-                                revision,
-                                output,
-                                count,
-                            });
+                        if let Some(edit) = replace::Edit::prepare(
+                            id,
+                            revision,
+                            &query,
+                            &text,
+                            &replacement,
+                            &mut bytes,
+                            || check.load(Ordering::Relaxed),
+                        )? {
+                            edits.push(edit);
                         }
                         continue;
                     }
@@ -909,17 +936,13 @@ impl Pad {
                             panel.needle.read(cx).value().to_string(),
                             limited || count == result_limit,
                             &scan_summary,
+                            pad.settings.prefs.one_result_per_line,
                         );
                         panel.collapsed = count > 0 && !pad.settings.prefs.find_stay_open;
                         if panel.collapsed {
                             pad.tabs[pad.active].editor.focus_handle(cx).focus(w, cx);
                         }
-                        let unit = match (scope, count) {
-                            (Scope::Folder, 1) => "matching line",
-                            (Scope::Folder, _) => "matching lines",
-                            (_, 1) => "match",
-                            _ => "matches",
-                        };
+                        let unit = if count == 1 { "match" } else { "matches" };
                         format!(
                             "{count} {unit}{}{scan_summary}",
                             if limited || count == result_limit {
@@ -1080,7 +1103,17 @@ impl Pad {
                 {
                     Some(i)
                 } else {
-                    self.open_at(path, Some(row.hit), w, cx);
+                    self.load_file(
+                        path,
+                        row.hit
+                            .encoding_hint
+                            .map(Encoding::label)
+                            .unwrap_or_default()
+                            .into(),
+                        Some(row.hit),
+                        w,
+                        cx,
+                    );
                     return;
                 }
             }
@@ -1098,7 +1131,13 @@ impl Pad {
         let t = &self.tabs[self.active];
         let text = t.editor.read(cx).text();
         if let Some(stamp) = &hit.stamp
-            && (t.dirty() || t.file.as_ref().is_none_or(|file| file.stamp() != stamp))
+            && (t.dirty()
+                || t.file.as_ref().is_none_or(|file| {
+                    file.stamp() != stamp
+                        || hit
+                            .encoding_hint
+                            .is_some_and(|e| file.encoding() != e.label())
+                }))
         {
             self.status = "File changed. Search the open tab again.".into();
             cx.notify();

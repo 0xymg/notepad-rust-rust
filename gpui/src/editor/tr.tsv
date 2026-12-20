@@ -811,3 +811,9 @@ Allow editing this document	Bu belgeyi düzenlemeye izin ver
 Wrap on	Kaydırma açık
 Wrap off	Kaydırma kapalı
 Classic Mac output or first line ending in the loaded text	Klasik Mac çıktısı veya yüklü metindeki ilk satır sonu
+Select and Find Next	Seç ve Sonrakini Bul
+Select and Find Previous	Seç ve Öncekini Bul
+Show one entry per matching line	Her eşleşen satır için tek sonuç göster
+Fallback encoding	Yedek kodlama
+Select text or place the caret on a word	Metin seçin veya imleci bir sözcüğün üzerine getirin
+Select one text range of 1–8192 bytes to find	Aramak için 1–8192 baytlık bir metin seçin

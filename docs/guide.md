@@ -368,6 +368,8 @@ Use **Begin/End Select in Column Mode** to select a rectangle in either directio
 
 **Edit → Insert** offers short and long local timestamps and a customized format. Try `yyyy-MM-dd HH:mm:ss` or `yyyy-MM-dd'T'HH:mm:ssZZZZZ`. The custom field uses macOS date patterns and remembers the last successful format. Cancelling leaves the selection alone.
 
+**Search → Select and Find Next** (⌃F3) and **Select and Find Previous** (⌃⇧F3) use one selection of up to 8,192 bytes or the word under the caret (up to 1,024 bytes). They update Find history and the search text, use Normal mode and honor the open dialog’s case, whole-word and wrap choices. Without an open dialog they wrap and ignore case. Both shortcuts can be reassigned in Shortcut Mapper.
+
 **Search → Find (Volatile) Next** (⌃⌥F3) searches for one selected range of up to 8,192 bytes as literal text. Add Shift for **Previous**. Both commands ignore case, wrap at the end or beginning of the document and preserve the Find dialog. For paged files the scope is the loaded page.
 
 **Edit → Read-Only in NotepadRR** can lock or unlock every eligible tab in the current window. Tabs that are saving, loading, monitoring a log or displaying a read-only page are skipped. The commands leave permissions on disk and other windows unchanged.
@@ -439,7 +441,7 @@ Click a header to sort ascending, click again for descending and a third time to
 
 Press **⌘F** for Find, **⌥⌘F** for Replace or **⇧⌘F** for Advanced Find. All three open the same movable panel. Switch tabs to keep the current search text. Drag its title bar to reveal the match underneath. Escape closes the panel.
 
-The arrows beside Find, Replace, Filters and Directory recall up to 20 entries per field, each up to 4 KiB. History is shared between windows in memory and cleared when you quit. Use the transfer menu to swap the fields or copy text in either direction. Turn on **Two find buttons** for separate backward and forward buttons. With **Transparency** enabled, set opacity from 20% to 100%.
+The arrows beside Find, Replace, Filters and Directory recall up to 20 entries per field, each up to 8 KiB. History is shared between windows in memory and cleared when you quit. Use the transfer menu to swap the fields or copy text in either direction. Turn on **Two find buttons** for separate backward and forward buttons. With **Transparency** enabled, set opacity from 20% to 100%.
 
 | Tab | How to use it |
 | --- | --- |
@@ -449,7 +451,7 @@ The arrows beside Find, Replace, Filters and Directory recall up to 20 entries p
 | Find in Projects | Use **+** to add files and folders to a panel. Check one or more panels on the right, then choose **Find All**. |
 | Mark | Mark All colors matching text. Check Bookmark line to also bookmark matching lines. Purge for each search replaces the previous marks and, when selected, the bookmarks. |
 
-Choose Normal for literal text, Extended for escaped line endings and tabs, or Regular expression for Rust regex. Regex replacements accept capture groups such as `$1`. The **. matches newline** option also lets a dot match line breaks. **In selection** limits bulk operations to the current selection. Stop cancels a pending search.
+Choose Normal for literal text, Extended for escaped characters and numeric codes, or Regular expression for Rust regex. Regex replacements accept capture groups such as `$1`. The **. matches newline** option also lets a dot match line breaks. **In selection** limits bulk operations to the current selection. Stop cancels a pending search.
 
 | Regular expression | Meaning |
 | --- | --- |
@@ -461,6 +463,14 @@ Choose Normal for literal text, Extended for escaped line endings and tabs, or R
 | `\U…\E`, `\L…\E` in Replace | Uppercase or lowercase the enclosed text. Use `\u` or `\l` for one character. |
 
 For example, find `^(\w+)\h+(\w+)$` and replace with `\U\2\E, \1` to turn *Ada Lovelace* into *LOVELACE, Ada*. Unknown capture references stop replacement. In loaded text, use positive or negative lookahead, fixed-length lookbehind and numbered or named backreferences. For example, `(?<=user=)\w+` matches the value after `user=`, and `(\w+)\h+\1` finds a repeated word. Patterns that exceed the backtracking limit stop with an error.
+
+### Search encoding and results
+
+**Conditional replacement.** For a regex with a group named `first`, use `(?{first}yes:no)` to choose text by whether the group participated. A captured empty string counts as participation. Both `(?1yes:no)` and `?{1}yes:no` test group 1. Parentheses delimit a condition within a longer replacement. Nest conditions up to 32 levels. Escape literal punctuation with `\?`, `\:`, `\(` and `\)`. Unknown conditions and malformed groups stop the edit. Use Normal mode to replace with literal control syntax. This covers a subset of Boost replacement syntax.
+
+**Extended mode.** Find and Replace decode `\r`, `\n`, `\t`, `\0` and `\\` in one pass. Each of `\b01000001`, `\o101`, `\d065`, `\x41` and `\u0041` means `A`. Adjacent UTF-16 surrogate escapes can represent a supplementary character. Incomplete and unknown escapes stay literal. `\\n` searches for a backslash followed by n. The text writer still rejects embedded NUL.
+
+**Result grouping.** The **Show one entry per matching line** preference under **Searching** applies to new searches. With grouping enabled, a counter such as **2/3** shows the current hit within the line. Click the row again to advance or use F4 and ⇧F4. With grouping disabled each hit gets its own row. The result limit counts matches in either view.
 
 **Search results.** Find All groups matches by file in the bottom panel. Click the search heading or a file heading to collapse or expand it. Click a line to jump to the match. **F4** moves to the next hit and **⇧F4** to the previous one, reopening folded groups as needed. Both commands wrap around. **Search → Search Results Window** hides or shows the last result set. It stays in memory until another Find All or the end of the session.
 
@@ -506,13 +516,13 @@ Folders restored from 0.9.6 carry a **↗** marker. They continue to search the 
 
 **Project panels.** Open [a workspace](#project-panels-and-workspace-xml) or choose **+** on the Find in Projects tab to add files and folders to the first project in a panel. A new panel starts with a project named Project. The checkboxes on the right determine the search scope. Collapsing a folder leaves its files in scope.
 
-**Files on disk.** Find in Files and Find in Projects use the version on disk. **Find All** shows the first match starting on each line, up to the configured result limit. **Replace in Files** and **Replace in Projects** count every match, including repeated matches on the same line. Overlapping folders are scanned once. Open files, loaded workspace XML files and protected files are skipped during disk replacement. To change open files, use the Replace tab.
+**Files on disk.** Find in Files and Find in Projects use the version on disk. **Find All** keeps individual matches up to the configured result limit. **Replace in Files** and **Replace in Projects** count every match, including repeated matches on the same line. Overlapping folders are scanned once. Open files, loaded workspace XML files and protected files are skipped during disk replacement. To change open files, use the Replace tab.
 
 Review the count and sample paths in the confirmation dialog. **Cancel** leaves every file untouched. **Replace** saves directly to disk and cannot be undone in the editor. The app checks all file versions before starting, then checks each again during its individual atomic save. If a later save fails, earlier saves stay in place. The error reports how many files were saved.
 
 Folder scans exclude symlinks, hidden files, common build folders and simple per-directory `.gitignore` matches. **In hidden folders** includes hidden subfolders in Find in Files. Version control folders remain excluded during traversal.
 
-**Find in Files** and **Find in Projects** read UTF-8 and BOM-marked UTF-16. At 10 MiB and above, they use the same streaming and whole-file rules as All Pages. For example, use `ERROR.{0,80}` to limit the match. Results show the first match per line. Click a result to load its page. The status and results header report skipped files, including unsupported data, changed or unreadable files and patterns too wide for streaming. Hover over the summary to read the full text.
+**Find in Files** and **Find in Projects** read UTF-8 and BOM-marked UTF-16. Set **Fallback encoding** to **Windows-1254** or **Windows-1252** for legacy text. The default is **None**. The fallback applies only to invalid UTF-8 without a BOM, below 10 MiB with every line under 256 KiB. Choose the code page that matches the folder. Both can decode the same bytes differently. Valid UTF-8 and files with a BOM retain their own encoding. Files must round-trip exactly before a fallback edit, and unencodable replacements abort the plan. At 10 MiB and above, they use the same streaming and whole-file rules as All Pages. For example, use `ERROR.{0,80}` to limit the match. Click a result to load its page. The status and results header report skipped files, including unsupported data, changed or unreadable files and patterns too wide for streaming. Hover over the summary to read the full text.
 
 **Replace in Files** and **Replace in Projects** report and skip input files over 32 MiB. Replacement preserves encoding and untouched line endings. Each file has a 50,000-match limit and a 16 MiB expansion budget.
 

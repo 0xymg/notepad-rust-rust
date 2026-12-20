@@ -34,6 +34,14 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.37
+
+- Use numbered and named conditions in regex replacements. For example, find `(a)|(b)` and replace with `(?1X:Y)` to turn `ab` into `XY`.
+- Extended mode understands binary, octal, decimal, hexadecimal and Unicode escapes. Search for `\x41` or `\u0041` to find `A`.
+- F4 and ⇧F4 step through every match, even on a single result line. Choose one row per line or per hit in **Preferences → Searching**.
+- Find in Files and Find in Projects offer Windows-1254 and Windows-1252 fallback decoding for non-paged files. See [search limits and byte preservation](docs/guide.md#search-encoding-and-results).
+- Use **Search → Select and Find Next** (⌃F3) or **Previous** (⌃⇧F3) to reuse the selection or the word at the caret.
+
 ## What's new in 0.9.36
 
 - Moving through long lines now uses the text index to calculate the cursor column. [See the benchmark](PERFORMANCE.md).

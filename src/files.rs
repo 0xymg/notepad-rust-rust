@@ -8,7 +8,7 @@ pub const PAGE: usize = 65536;
 pub(crate) const LONG_LINE: usize = 256 * 1024;
 pub const LIMIT: u64 = 100 * 1024 * 1024;
 
-fn detect<'a>(bytes: &[u8], hint: &'a str) -> (&'a str, usize) {
+pub(crate) fn detect<'a>(bytes: &[u8], hint: &'a str) -> (&'a str, usize) {
     if bytes.starts_with(b"\xef\xbb\xbf") {
         ("UTF-8 BOM", 3)
     } else if bytes.starts_with(b"\xff\xfe") {

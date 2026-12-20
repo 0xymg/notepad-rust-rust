@@ -6,6 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
 use crate::document::{PAGED_THRESHOLD, Source};
+use crate::encoding::Encoding;
 
 const MAX_REPLACE_FILE: u64 = 32 * 1024 * 1024;
 const MAX_ENTRIES: usize = 50_000;
@@ -17,6 +18,7 @@ pub struct FileScope {
     pub filters: String,
     pub recursive: bool,
     pub hidden: bool,
+    pub fallback: Option<Encoding>,
 }
 
 #[derive(Default, Debug, Clone, Copy, serde::Serialize)]
@@ -57,10 +59,16 @@ struct Document {
     path: PathBuf,
     text: String,
     encoding: String,
+    encoding_hint: Option<Encoding>,
     meta: fs::Metadata,
 }
 
-fn read_document(path: PathBuf, meta: fs::Metadata, skipped: &mut ScanSkips) -> Option<Document> {
+fn read_document(
+    path: PathBuf,
+    meta: fs::Metadata,
+    skipped: &mut ScanSkips,
+    fallback: Option<Encoding>,
+) -> Option<Document> {
     let read = || -> std::io::Result<Vec<u8>> {
         let file = fs::File::open(&path)?;
         let mut bytes = Vec::with_capacity(meta.len() as usize);
@@ -78,12 +86,38 @@ fn read_document(path: PathBuf, meta: fs::Metadata, skipped: &mut ScanSkips) -> 
         skipped.unreadable += 1;
         return None;
     };
-    let Ok((text, encoding)) = files::decode(&bytes, "") else {
-        skipped.unsupported += 1;
-        return None;
+    let mut encoding_hint = None;
+    let (text, encoding) = match files::decode(&bytes, "") {
+        Ok(decoded) => decoded,
+        Err(_) => {
+            // Never reinterpret a malformed BOM file, binary NULs or paged data.
+            let decoded = fallback
+                .filter(|e| matches!(e, Encoding::Turkish | Encoding::Western))
+                .filter(|_| {
+                    files::detect(&bytes, "").1 == 0
+                        && meta.len() < PAGED_THRESHOLD
+                        && !bytes
+                            .split(|b| matches!(b, b'\r' | b'\n'))
+                            .any(|l| l.len() >= files::LONG_LINE)
+                })
+                .and_then(|e| {
+                    let decoded = files::decode(&bytes, e.label()).ok()?;
+                    if files::encode(&decoded.0, e.label()).ok()? != bytes {
+                        return None;
+                    }
+                    encoding_hint = Some(e);
+                    Some(decoded)
+                });
+            let Some(decoded) = decoded else {
+                skipped.unsupported += 1;
+                return None;
+            };
+            decoded
+        }
     };
     Some(Document {
         path,
+        encoding_hint,
         text,
         encoding,
         meta,
@@ -233,7 +267,7 @@ impl FileScope {
                         if source.stamp() != stamp {
                             return Err("File changed".into());
                         }
-                        query.scan_pages(&source, limit - rows.len(), width, true, &cancelled)
+                        query.scan_pages(&source, limit - rows.len(), width, &cancelled)
                     });
                 match hits {
                     Ok(hits) => rows.extend(hits.into_iter().map(|hit| (path.clone(), hit))),
@@ -244,7 +278,7 @@ impl FileScope {
                 }
                 return Ok(rows.len() == limit);
             }
-            let Some(doc) = read_document(path, meta, skipped) else {
+            let Some(doc) = read_document(path, meta, skipped, self.fallback) else {
                 return Ok(false);
             };
             // A very long line also selects the paged viewer. Its byte offsets
@@ -264,23 +298,26 @@ impl FileScope {
             } else {
                 0
             };
-            let paged = doc.text.split(['\r', '\n']).enumerate().any(|(i, line)| {
-                disk_width(line) + if i == 0 { bom } else { 0 } >= files::LONG_LINE
-            });
+            let paged = doc.encoding_hint.is_none()
+                && doc.text.split(['\r', '\n']).enumerate().any(|(i, line)| {
+                    disk_width(line) + if i == 0 { bom } else { 0 } >= files::LONG_LINE
+                });
             let mut disk = bom;
             let mut text_end = 0;
             let mut line = 1;
             let mut offset = 0;
-            let mut last_line = 0;
             for m in checked(query.regex.find_iter(&doc.text), &cancelled) {
                 let m = m?;
                 line += memchr::memchr_iter(b'\n', &doc.text.as_bytes()[offset..m.start]).count();
                 offset = m.start;
-                if line == last_line {
-                    continue;
-                }
-                last_line = line;
-                let start = doc.text[..offset].rfind('\n').map_or(0, |p| p + 1);
+                let left = doc.text[..offset]
+                    .chars()
+                    .rev()
+                    .take(45)
+                    .take_while(|&c| c != '\n')
+                    .map(char::len_utf8)
+                    .sum::<usize>();
+                let start = offset - left;
                 let preview = doc.text[start..]
                     .chars()
                     .take_while(|c| *c != '\n')
@@ -302,6 +339,7 @@ impl FileScope {
                         preview: preview.trim().to_owned(),
                         stamp: Some(stamp.clone()),
                         disk_offsets: paged,
+                        encoding_hint: doc.encoding_hint,
                     },
                 ));
                 if rows.len() == limit {
@@ -387,6 +425,7 @@ impl Query {
         open: &[PathBuf],
         cancelled: impl Fn() -> bool,
     ) -> std::result::Result<ReplacementPlan, String> {
+        self.template(replacement)?;
         let protected = open
             .iter()
             .filter_map(|p| fs::metadata(p).ok())
@@ -400,7 +439,7 @@ impl Query {
                     skipped.oversized += 1;
                     return Ok(false);
                 }
-                let Some(doc) = read_document(path, meta, skipped) else {
+                let Some(doc) = read_document(path, meta, skipped, scope.fallback) else {
                     return Ok(false);
                 };
                 if checked(self.regex.find_iter(&doc.text), &cancelled)
@@ -454,6 +493,7 @@ mod tests {
             filters: "*.txt;*.rs".into(),
             recursive: true,
             hidden: false,
+            fallback: None,
         }
     }
     fn query() -> Query {
@@ -527,7 +567,119 @@ mod tests {
     }
 
     #[test]
-    fn folder_search_streams_large_files_once_per_line_and_reopens_a_cross_page_hit() {
+    fn repeated_matches_and_zero_width_offsets_survive_disk_search() {
+        let d = tempdir().unwrap();
+        fs::write(d.path().join("f.txt"), "abc abc abc\n").unwrap();
+        let files = scope(d.path());
+        for pattern in ["abc", "(?=abc)"] {
+            let q = Query::new(pattern, Mode::Regex, true, false).unwrap();
+            let found = q.search_in(&files, || false).unwrap();
+            assert_eq!(
+                found
+                    .rows
+                    .iter()
+                    .map(|(_, h)| h.range.start)
+                    .collect::<Vec<_>>(),
+                [0, 4, 8]
+            );
+            assert_eq!(
+                q.plan_replacement(&files, "X", &[], || false)
+                    .unwrap()
+                    .matches(),
+                3
+            );
+            let limited = q.search_in_with_limit(&files, 2, || false).unwrap();
+            assert_eq!(limited.rows.len(), 2);
+            assert!(limited.limited);
+        }
+    }
+
+    #[test]
+    fn fallback_preserves_legacy_mixed_folders_and_refuses_lossy_output() {
+        let d = tempdir().unwrap();
+        let legacy = d.path().join("legacy.txt");
+        let utf8 = d.path().join("utf8.txt");
+        let bom = d.path().join("bom.txt");
+        let bad = d.path().join("invalid.txt");
+        fs::write(&legacy, b"\xfd abc\r\n").unwrap();
+        fs::write(&utf8, "ı abc\n").unwrap();
+        fs::write(&bom, files::encode("ı abc\n", "UTF-16 LE").unwrap()).unwrap();
+        fs::write(&bad, b"\xef\xbb\xbf\xfd abc").unwrap();
+        let mut files = scope(d.path());
+        let q = Query::new("abc", Mode::Literal, true, false).unwrap();
+        assert_eq!(
+            q.search_in(&files, || false).unwrap().skipped.unsupported,
+            2
+        );
+        files.fallback = Some(Encoding::Turkish);
+        let found = q.search_in(&files, || false).unwrap();
+        assert_eq!(found.skipped.unsupported, 1);
+        assert_eq!(found.rows.len(), 3);
+        for (path, h) in found.rows {
+            let hint = h.encoding_hint.map(Encoding::label).unwrap_or("");
+            let (_, text) = Source::open_with_hint(&path, hint).unwrap();
+            assert_eq!(&text[h.range], "abc");
+            assert!(text.starts_with("ı "));
+        }
+        let count = |needle| {
+            Query::new(needle, Mode::Literal, true, false)
+                .unwrap()
+                .search_in(&files, || false)
+                .unwrap()
+                .rows
+                .len()
+        };
+        assert_eq!(count("ı"), 3);
+        assert!(q.plan_replacement(&files, "🦀", &[], || false).is_err());
+        assert_eq!(fs::read(&legacy).unwrap(), b"\xfd abc\r\n");
+        assert_eq!(fs::read_to_string(&utf8).unwrap(), "ı abc\n");
+        let plan = q.plan_replacement(&files, "X", &[], || false).unwrap();
+        assert_eq!(plan.matches(), 3);
+        plan.apply().unwrap();
+        assert_eq!(fs::read(&legacy).unwrap(), b"\xfd X\r\n");
+        assert_eq!(
+            fs::read(&bom).unwrap(),
+            files::encode("ı X\n", "UTF-16 LE").unwrap()
+        );
+        assert_eq!(fs::read(&bad).unwrap(), b"\xef\xbb\xbf\xfd abc");
+        files.fallback = Some(Encoding::Western);
+        let western = Query::new("ý", Mode::Literal, true, false).unwrap();
+        assert_eq!(western.search_in(&files, || false).unwrap().rows.len(), 1);
+        western
+            .plan_replacement(&files, "é", &[], || false)
+            .unwrap()
+            .apply()
+            .unwrap();
+        assert_eq!(fs::read(legacy).unwrap(), b"\xe9 X\r\n");
+    }
+
+    #[test]
+    fn conditional_disk_plan_validates_before_any_write() {
+        let d = tempdir().unwrap();
+        let path = d.path().join("a.txt");
+        let files = scope(d.path());
+        let q = Query::new("(a)|(b)", Mode::Regex, true, false).unwrap();
+        assert!(
+            q.plan_replacement(&files, "(?9X:Y)", &[], || false)
+                .is_err()
+        );
+        fs::write(&path, "ab").unwrap();
+        assert!(
+            q.plan_replacement(&files, "(?1X:(?9X:Y))", &[], || false)
+                .is_err()
+        );
+        assert!(q.plan_replacement(&files, "(?1X:Y)", &[], || true).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "ab");
+        let plan = q
+            .plan_replacement(&files, "(?1X:Y)", &[], || false)
+            .unwrap();
+        assert_eq!(plan.matches(), 2);
+        plan.apply().unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), "XY");
+    }
+
+    #[test]
+    fn folder_search_preserves_repeated_hits_and_reopens_a_cross_page_hit() {
         let d = tempdir().unwrap();
         let path = d.path().join("large.txt");
         let mut body = "a".repeat(PAGED_THRESHOLD as usize - 1);
@@ -536,11 +688,11 @@ mod tests {
         let scope = scope(d.path());
         let hits = query().search_in(&scope, || false).unwrap();
         assert_eq!(hits.skipped.summary(), "");
-        assert_eq!(hits.rows.len(), 2);
+        assert_eq!(hits.rows.len(), 3);
         let source = Source::open_editor(&path).unwrap().0;
-        for (i, expected) in ["x1", "x3"].into_iter().enumerate() {
+        for (i, expected) in ["x1", "x2", "x3"].into_iter().enumerate() {
             let hit = &hits.rows[i].1;
-            assert_eq!(hit.line, i + 1);
+            assert_eq!(hit.line, [1, 1, 2][i]);
             let page = source.read_match(hit).unwrap();
             assert_eq!(&page.text[page.range], expected);
         }
@@ -613,19 +765,19 @@ mod tests {
         let default = q.search_in(&scope, || false).unwrap();
         assert_eq!(default.rows.len(), DEFAULT_ROWS);
         assert!(default.limited);
-        let custom = q.search_in_with_limit(&scope, 600, || false).unwrap();
-        assert_eq!(custom.rows.len(), 600);
+        let custom = q.search_in_with_limit(&scope, 900, || false).unwrap();
+        assert_eq!(custom.rows.len(), 900);
         assert_eq!(
             custom
                 .rows
                 .iter()
                 .filter(|(path, _)| path == &large)
                 .count(),
-            300
+            600
         );
         assert!(custom.limited);
         assert!(
-            !q.search_in_with_limit(&scope, 700, || false)
+            !q.search_in_with_limit(&scope, 1400, || false)
                 .unwrap()
                 .limited
         );
@@ -663,8 +815,9 @@ mod tests {
         let mut s = scope(d.path());
         s.paths.extend([sub, p.clone()]);
         let hits = query().search_in(&s, || false).unwrap();
-        assert_eq!(hits.rows.len(), 2);
-        assert_eq!(hits.rows[1].1.line, 2);
+        assert_eq!(hits.rows.len(), 3);
+        assert_eq!(hits.rows[1].1.line, 1);
+        assert_eq!(hits.rows[2].1.line, 2);
         let q = Query::new("x2\\nx3", Mode::Escaped, true, false).unwrap();
         assert_eq!(q.search_in(&s, || false).unwrap().rows[0].1.range, 7..12);
         let plan = query().plan_replacement(&s, "Z$1", &[], || false).unwrap();

@@ -2,7 +2,7 @@
 
 Track open work, acceptance cases and completion evidence in the [release plan](../ROADMAP.md). This document preserves the comparison and regression scenarios for each build.
 
-Reference snapshot for NotepadRR 0.9.36, build 56, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.37, build 57, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -15,6 +15,13 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Compatibility checks for 0.9.37
+
+- Run the [reproduction cases](../ROADMAP.md#reproduction-cases) with Replace, Replace All, a selection and a saved macro. Check an invalid group in the unused branch before allowing a batch write.
+- Search a folder and a project with UTF-8, BOM-marked UTF-16 and separate Windows-1254 and Windows-1252 fixtures. Test both fallback choices, follow a match, refine the results and compare bytes after saving. Paged legacy text remains unsupported.
+- Check every repeated match in grouped and expanded views using F4 and ⇧F4. Try Select and Find with a word, a selection and wrap disabled. Check that Volatile Find leaves the active search alone.
+- On a graphical Mac, change two editable tabs plus a read-only tab, undo in each editable tab and close the dialog. Check the encoding controls in both languages and at minimum width.
 
 ### Compatibility checks for 0.9.36
 

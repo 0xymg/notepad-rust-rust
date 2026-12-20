@@ -136,6 +136,7 @@ pub(super) enum Change {
     KeepFind(bool),
     ResultLimit(usize),
     MonoFind(bool),
+    GroupHits(bool),
     Sources(bool, bool),
 
     Reset,
@@ -212,6 +213,7 @@ impl Change {
             Self::KeepFind(v) => prefs.find_stay_open = v,
             Self::ResultLimit(v) => prefs.result_limit = v,
             Self::MonoFind(v) => prefs.find_mono = v,
+            Self::GroupHits(v) => prefs.one_result_per_line = v,
             Self::Sources(keywords, words) => {
                 prefs.completion_keywords = keywords;
                 prefs.completion_words = words;
@@ -1017,6 +1019,7 @@ impl Pad {
                 .child(check("Use word under caret when nothing is selected",prefs.find_word,Change::SeedWord(!prefs.find_word))))
                 .child(check("Use monospaced font in Find dialog",prefs.find_mono,Change::MonoFind(!prefs.find_mono)))
                 .child(check("Keep Find dialog open after Find All",prefs.find_stay_open,Change::KeepFind(!prefs.find_stay_open)))
+                .child(check("Show one entry per matching line",prefs.one_result_per_line,Change::GroupHits(!prefs.one_result_per_line)))
                 .child(group("Maximum Find All results")
                     .child(row().children([100,500,1000,5000].map(|n|option(match n {100=>"100",500=>"500",1000=>"1,000",_=>"5,000"},prefs.result_limit==n,Change::ResultLimit(n)))))),
             Page::Completion => panel.child(group("Auto-Completion")

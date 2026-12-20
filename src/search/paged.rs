@@ -4,7 +4,7 @@ use crate::{
     document::{SEARCH_BUFFER_LIMIT, Source},
     files::{self, PAGE, Utf16, version},
 };
-use std::{borrow::Cow, cell::Cell, io::Read};
+use std::{borrow::Cow, io::Read};
 
 // Directory search skips unreadable files, but should never silently
 // suppress a failing pattern or count it as a file decoding problem.
@@ -110,7 +110,7 @@ impl Query {
         include: impl Fn(usize) -> bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<Hit>, String> {
-        self.scan_pages_where(source, limit, self.paged_width(), false, include, cancelled)
+        self.scan_pages_where(source, limit, self.paged_width(), include, cancelled)
             .map_err(|error| match error {
                 ScanError::File(e) | ScanError::Pattern(e) => e,
                 ScanError::NeedsStream => NEEDS_STREAM.into(),
@@ -137,10 +137,9 @@ impl Query {
         source: &Source,
         limit: usize,
         width: Option<usize>,
-        one_per_line: bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<Hit>, ScanError> {
-        self.scan_pages_where(source, limit, width, one_per_line, |_| true, cancelled)
+        self.scan_pages_where(source, limit, width, |_| true, cancelled)
     }
 
     fn buffered_hits(
@@ -148,7 +147,6 @@ impl Query {
         source: &Source,
         raw: Vec<u8>,
         limit: usize,
-        one_per_line: bool,
         include: impl Fn(usize) -> bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<Hit>, ScanError> {
@@ -157,15 +155,8 @@ impl Query {
         if let Some(normalized) = files::page_lines(&text) {
             text = normalized;
         }
-        let last = Cell::new(0);
         let mut hits = self
-            .try_hits_where(
-                &text,
-                0..text.len(),
-                limit,
-                |line| include(line) && (!one_per_line || last.replace(line) != line),
-                &cancelled,
-            )
+            .try_hits_where(&text, 0..text.len(), limit, include, &cancelled)
             .map_err(ScanError::Pattern)?;
         let mut previous = 0;
         let mut disk = source.content_start();
@@ -197,7 +188,6 @@ impl Query {
         source: &Source,
         limit: usize,
         width: Option<usize>,
-        one_per_line: bool,
         include: impl Fn(usize) -> bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<Vec<Hit>, ScanError> {
@@ -234,7 +224,7 @@ impl Query {
                 }
                 file.read_exact(chunk).map_err(|e| e.to_string())?;
             }
-            let hits = self.buffered_hits(source, raw, limit, one_per_line, include, cancelled)?;
+            let hits = self.buffered_hits(source, raw, limit, include, cancelled)?;
             files::verify_open(&file, source.path(), source.stamp(), changed)
                 .map_err(|e| e.to_string())?;
             return Ok(hits);
@@ -284,9 +274,7 @@ impl Query {
                 line += memchr::memchr_iter(b'\n', &text.as_bytes()[scanned..m.start()]).count();
                 scanned = m.start();
                 last_end = Some(end);
-                if !include(line)
-                    || (one_per_line && hits.last().is_some_and(|h: &Hit| h.line == line))
-                {
+                if !include(line) {
                     continue;
                 }
                 let from = text.ceil_char_boundary(m.start().saturating_sub(45));
@@ -302,6 +290,7 @@ impl Query {
                     preview: preview.trim().to_owned(),
                     stamp: Some(source.stamp().into()),
                     disk_offsets: true,
+                    encoding_hint: None,
                 });
             }
             if eof || hits.len() >= limit {
@@ -514,7 +503,7 @@ mod tests {
             let both = look.paged(&source, 2, || false).unwrap();
             assert_eq!(both.len(), 2);
             assert_eq!(both[1].range.start, start);
-            let calls = Cell::new(0);
+            let calls = std::cell::Cell::new(0);
             assert!(
                 query
                     .paged(&source, 10, || {
@@ -555,6 +544,7 @@ mod tests {
             filters: String::new(),
             recursive: false,
             hidden: false,
+            fallback: None,
         };
         let report = query.search_in(&scope, || false).unwrap();
         assert_eq!(report.skipped.unbounded, 1);
