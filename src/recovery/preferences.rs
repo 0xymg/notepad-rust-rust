@@ -47,7 +47,9 @@ impl Typeface {
 pub use crate::encoding::Encoding as NewEncoding;
 
 mod editor;
+mod printing;
 pub use editor::{Indentation, Language, LanguageIndents, NewEnding, TabLayout};
+pub use printing::{PrintField, PrintSettings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -70,6 +72,8 @@ pub struct Preferences {
     pub tag_attributes: bool,
     pub toolbar: bool,
     pub backup_on_save: bool,
+    pub simple_backup: bool,
+    pub printing: PrintSettings,
     pub large_icons: bool,
     pub status_bar: bool,
     pub hide_single: bool,
@@ -137,6 +141,8 @@ impl Default for Preferences {
             tag_attributes: false,
             toolbar: true,
             backup_on_save: false,
+            simple_backup: false,
+            printing: PrintSettings::default(),
             large_icons: false,
             status_bar: true,
             hide_single: false,
@@ -197,7 +203,8 @@ impl Preferences {
     }
 
     fn validate(self) -> io::Result<Self> {
-        if !(1..=4).contains(&self.caret_width)
+        if !self.printing.is_valid()
+            || !(1..=4).contains(&self.caret_width)
             || !matches!(self.blink_ms, 0 | 250 | 500 | 750 | 1000)
             || self.edge_column > 512
             || self.auto_pairs & !63 != 0

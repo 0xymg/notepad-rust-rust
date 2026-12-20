@@ -761,3 +761,38 @@ Comma	Virgül
 Both	İkisi de
 Numbers	Sayılar
 Separate number tokens with spaces.	Sayı kurallarındaki öğeleri boşlukla ayırın.
+Print	Yazdırma
+Print Settings…	Yazdırma Ayarları…
+Export Selection as PDF…	Seçimi PDF Olarak Dışa Aktar…
+Print Selection…	Seçimi Yazdır…
+Page layout	Sayfa düzeni
+Letter	Letter
+Portrait	Dikey
+Landscape	Yatay
+Print line numbers	Satır numaralarını yazdır
+Margins (mm)	Kenar boşlukları (mm)
+Top	Üst
+Bottom	Alt
+Left	Sol
+Right	Sağ
+Center	Orta
+Header	Üstbilgi
+Footer	Altbilgi
+File name	Dosya adı
+Full path	Tam yol
+Date	Tarih
+Time	Saat
+Page number	Sayfa numarası
+Page / total	Sayfa / toplam
+Total pages	Toplam sayfa
+Reset print settings	Yazdırma ayarlarını sıfırla
+These settings also apply to PDF export.	Bu ayarlar PDF çıktısına da uygulanır.
+Simple backup	Basit yedekleme
+Verbose backup	Sürümlü yedekleme
+Simple keeps the previous version. Verbose keeps a dated copy on every save.	Basit yedekleme önceki sürümü saklar. Sürümlü yedekleme her kayıtta tarihli bir kopya oluşturur.
+Save and Save All use a private folder on this Mac.	Kaydet ve Tümünü Kaydet bu Mac’te özel bir klasör kullanır.
+Open Containing Folder	Dosyanın Klasörünü Aç
+Reveal in Finder	Finder’da Göster
+Open Folder in Finder	Klasörü Finder’da Aç
+Show Backups for This File	Bu Dosyanın Yedeklerini Göster
+Open as Workspace	Çalışma Alanı Olarak Aç

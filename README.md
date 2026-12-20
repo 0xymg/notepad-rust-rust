@@ -33,6 +33,14 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.35
+
+- Use **File → Print Settings…** for paper size, orientation, margins, line numbers and three fields each in the header and footer. Printing and PDF export share the layout. Both can output just your selection.
+- Choose **Simple backup** for the last version or **Verbose backup** for a dated copy on each save. Existing backup users keep their version history.
+- **File → Open Containing Folder** reveals the document in Finder, opens its folder as a workspace or shows that document’s backups.
+
+See [saving, renaming and printing](docs/guide.md#saving-renaming-and-printing) for details.
+
 ## What's new in 0.9.34
 
 - Run saved macros directly from **Macro**. In **Saved Macros…**, rename a recording to keep its shortcut or duplicate it under a new name.

@@ -11,8 +11,19 @@ pub(super) enum SaveMode {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Output {
     Pdf,
+    PdfSelection,
     Print,
+    PrintSelection,
     Immediate,
+}
+
+#[derive(Action, Clone, Copy, Debug, PartialEq)]
+#[action(namespace=rspad,no_json)]
+pub(super) enum Location {
+    Finder,
+    Folder,
+    Workspace,
+    Backups,
 }
 
 pub(super) enum SaveResult {
@@ -84,6 +95,8 @@ mod native {
         fn nrr_make_pdf(
             bytes: *const u8,
             len: usize,
+            path: *const c_char,
+            settings: *const u8,
             context: *mut c_void,
             reply: extern "C" fn(*mut c_void, *const u8, usize),
         );
@@ -121,7 +134,13 @@ mod native {
         receiver
     }
 
-    pub fn pdf(text: &str) -> Result<Vec<u8>, String> {
+    pub fn pdf(
+        text: &str,
+        path: &str,
+        settings: rspad::recovery::preferences::PrintSettings,
+    ) -> Result<Vec<u8>, String> {
+        let path = CString::new(path).map_err(|_| "Invalid document path")?;
+        let options = settings.render_options();
         extern "C" fn reply(context: *mut c_void, bytes: *const u8, count: usize) {
             if !bytes.is_null() && count > 0 {
                 // SAFETY: synchronous callback with the original vector and live NSData.
@@ -137,6 +156,8 @@ mod native {
             nrr_make_pdf(
                 text.as_ptr(),
                 text.len(),
+                path.as_ptr(),
+                options.as_ptr(),
                 std::ptr::from_mut(&mut data).cast(),
                 reply,
             )
@@ -296,9 +317,33 @@ impl Pad {
             return;
         }
         let editor = tab.editor.clone();
-        let snapshot = editor.read(cx).text().clone();
+        let state = editor.read(cx);
+        let snapshot = state.text().clone();
+        let selections = if matches!(output, Output::PdfSelection | Output::PrintSelection) {
+            let mut selected: Vec<_> = state
+                .selections()
+                .into_iter()
+                .map(|(r, _)| r)
+                .filter(|r| !r.is_empty())
+                .collect();
+            if selected.is_empty() {
+                self.status = "Select text to print or export".into();
+                cx.notify();
+                return;
+            }
+            selected.sort_by_key(|r| r.start);
+            Some(selected)
+        } else {
+            None
+        };
         let title = tab.title.clone();
-        let dialog = (output == Output::Pdf).then(|| {
+        let document_path = tab
+            .file
+            .as_ref()
+            .map(|file| file.path().display().to_string())
+            .unwrap_or_else(|| title.clone());
+        let printing = self.settings.prefs.printing;
+        let dialog = matches!(output, Output::Pdf | Output::PdfSelection).then(|| {
             let name = Path::new(&title).with_extension("pdf");
             cx.prompt_for_new_path(&tab.output_folder(), name.to_str())
         });
@@ -325,7 +370,8 @@ impl Pad {
             let result = match target {
                 Ok(path) => {
                     cx.background_spawn(async move {
-                        let bytes = native::pdf(&snapshot.to_string()).map_err(Some)?;
+                        let text = output_text(&snapshot, selections);
+                        let bytes = native::pdf(&text, &document_path, printing).map_err(Some)?;
                         if let Some(path) = path {
                             rspad::document::write_new_export(&path, &bytes).map_err(Some)?;
                             Ok(None)
@@ -384,10 +430,67 @@ impl Pad {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn output_text(text: &input::Rope, selection: Option<Vec<std::ops::Range<usize>>>) -> String {
+    use std::fmt::Write;
+    let Some(ranges) = selection else {
+        return text.to_string();
+    };
+    let mut output = String::new();
+    for range in ranges {
+        if !output.is_empty() && !output.ends_with(['\r', '\n']) {
+            output.push('\n');
+        }
+        write!(output, "{}", text.slice(range)).unwrap();
+    }
+    output
+}
+
 impl Pad {
+    pub(super) fn file_location(&mut self, location: Location, cx: &mut Context<Self>) {
+        let Some(file) = self.tabs.get(self.active).and_then(|tab| tab.file.as_ref()) else {
+            self.status = "Save this document first".into();
+            cx.notify();
+            return;
+        };
+        let path = file.path().to_owned();
+        match location {
+            Location::Finder => cx.reveal_path(&path),
+            Location::Folder => {
+                if let Some(folder) = path.parent() {
+                    cx.open_with_system(folder);
+                }
+            }
+            Location::Workspace => self.show_containing_folder(path, cx),
+            Location::Backups => {
+                let Some(store) = self.recovery.store.clone() else {
+                    self.status = "Backup folder unavailable".into();
+                    cx.notify();
+                    return;
+                };
+                let task = cx.background_spawn(async move { store.document_backup_folder(&path) });
+                cx.spawn(async move |view, cx| {
+                    let result = task.await;
+                    let _ = view.update(cx, |p, cx| match result {
+                        Ok(folder) => cx.open_with_system(&folder),
+                        Err(error) => {
+                            p.status = if error.kind() == std::io::ErrorKind::NotFound {
+                                "No backups for this file yet".into()
+                            } else {
+                                format!("Could not open backups · {error}")
+                            };
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
     pub(super) fn show_backups(&mut self, cx: &mut Context<Self>) {
         match self.recovery.store.as_ref().map(|s| s.backup_folder()) {
-            Some(Ok(path)) => cx.reveal_path(&path),
+            Some(Ok(path)) => cx.open_with_system(&path),
             Some(Err(e)) => self.status = format!("Could not open backups · {e}"),
             None => self.status = "Backup folder unavailable".into(),
         }
@@ -632,8 +735,17 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
+    fn output_does_not_leak_unselected_text() {
+        let text = super::input::Rope::from("aİzmir\r\nskip🦀 end");
+        let selected = super::output_text(&text, Some(vec![1..9, 13..17, 18..21]));
+        assert_eq!(selected, "İzmir\r\n🦀\nend");
+        assert_eq!(super::output_text(&text, None), text.to_string());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn creates_pdf_from_unsaved_text() {
-        let data = native::pdf("İstanbul 🦀\nnew text").unwrap();
+        let data = native::pdf("İstanbul 🦀\nnew text", "test.txt", Default::default()).unwrap();
         assert!(data.starts_with(b"%PDF-"));
     }
 }

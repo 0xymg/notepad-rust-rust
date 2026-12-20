@@ -10,7 +10,8 @@ static void receivePDF(void *context, const uint8_t *bytes, size_t count) {
 static PDFDocument *check(NSString *input) {
     NSData *utf8 = [input dataUsingEncoding:NSUTF8StringEncoding];
     NSMutableData *result = [NSMutableData data];
-    nrr_make_pdf(utf8.bytes, utf8.length, (__bridge void *)result, receivePDF);
+    const uint8_t opts[] = {0,0,0,10,15,15,17,17,0,0,0,0,5,0};
+    nrr_make_pdf(utf8.bytes, utf8.length, "/private/hidden.txt", opts, (__bridge void *)result, receivePDF);
     PDFDocument *doc = [[PDFDocument alloc] initWithData:result];
     assert(doc && doc.pageCount > 0);
     return doc;
@@ -100,6 +101,38 @@ int main(void) {
         NSString *longLine = [@"" stringByPaddingToLength:20000 withString:@"x" startingAtIndex:0];
         PDFDocument *wrapped = check([longLine stringByAppendingString:@"\nENDMARK"]);
         assert(wrapped.pageCount > 1 && [wrapped.string containsString:@"ENDMARK"]);
+        assert(![rendered containsString:@"hidden.txt"]);
+        uint8_t settings[] = {1,1,1,16,12,16,15,18,FileNameField,0,PageOfField,0,0,TotalField};
+        PDFDocument *custom = [[PDFDocument alloc] initWithData:renderPDF(lines,@"/private/İzmir.md",settings)];
+        assert(custom.pageCount > multi.pageCount);
+        for (NSUInteger i=0;i<custom.pageCount;i++) {
+            PDFPage *p=[custom pageAtIndex:i];
+            CGRect rect=[p boundsForBox:kPDFDisplayBoxMediaBox];
+            assert(rect.size.width==792 && rect.size.height==612);
+            assert([p.string containsString:@"İzmir.md"] && ![p.string containsString:@"/private/"]);
+            NSString *counter=[NSString stringWithFormat:@"%lu / %lu",(unsigned long)i+1,(unsigned long)custom.pageCount];
+            assert([p.string containsString:counter]);
+        }
+        assert([custom.string containsString:@"row-249-end"]);
+        settings[Header]=PathField;
+        settings[Header+2]=0;
+        settings[Footer+2]=0;
+        PDFDocument *numbered=[[PDFDocument alloc] initWithData:renderPDF(@"abc\r\ndef\nghi",@"/tmp/test.md",settings)];
+        assert([numbered.string containsString:@"/tmp/test.md"]);
+        for (NSString *label in @[@"1",@"2",@"3"]) {
+            assert([numbered.string componentsSeparatedByString:label].count == 2);
+        }
+        settings[Header]=0;
+        NSString *continued=[longLine stringByAppendingString:@"\r\nend"];
+        PDFDocument *logical=[[PDFDocument alloc] initWithData:renderPDF(continued,@"hidden.txt",settings)];
+        assert(logical.pageCount > 1);
+        assert([logical.string componentsSeparatedByString:@"1"].count == 2);
+        assert([logical.string componentsSeparatedByString:@"2"].count == 2);
+        assert(![logical.string containsString:@"3"]);
+        assert(![logical.string containsString:@"hidden.txt"]);
+        settings[LeftMM]=90;
+        assert(renderPDF(@"text",@"bad.txt",settings)==nil);
+        NSLog(@"Letter landscape, header, footer, line numbers and page totals passed");
         NSData *bytes = multi.dataRepresentation;
         NSPrintOperation *job = printJob(bytes.bytes, bytes.length, "Document.txt", NO);
         assert(job && job.showsPrintPanel && [job.jobTitle isEqual:@"Document.txt"]);

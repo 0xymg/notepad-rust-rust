@@ -161,13 +161,28 @@ impl Pad {
             self.scan_folders(false, None, cx)
         }
     }
+    pub(super) fn show_containing_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(parent) = path.parent() else {
+            return;
+        };
+        if !self.folders.locate(&path) {
+            self.folders.add(parent.to_owned());
+            self.folders.locate(&path);
+        }
+        self.display_folders(Some(path), cx);
+        self.schedule(cx);
+    }
     pub(super) fn show_folders(&mut self, cx: &mut Context<Self>) {
+        self.display_folders(None, cx);
+    }
+
+    fn display_folders(&mut self, locate: Option<PathBuf>, cx: &mut Context<Self>) {
         self.reveal_panels();
         self.frame.dirty = true;
         self.projects.hide();
         self.documents.visible = false;
         self.folders.visible = true;
-        self.scan_folders(false, None, cx);
+        self.scan_folders(false, locate, cx);
     }
 
     pub(super) fn toggle_folders(&mut self, cx: &mut Context<Self>) {

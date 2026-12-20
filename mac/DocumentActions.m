@@ -31,24 +31,109 @@ void nrr_rename_dialog(const char *title, void *context, void (*reply)(void *, c
     field.currentEditor.selectedRange = NSMakeRange(0, field.stringValue.stringByDeletingPathExtension.length);
 }
 
-// Use one paginated, searchable document for both PDF export and the print
-// panel. This runs on a worker and never reads the source file from disk.
-static NSData *renderPDF(NSString *text) {
-    CGRect paper = CGRectMake(0, 0, 595.28, 841.89); // A4 in points
-    CGRect body = CGRectInset(paper, 42, 48);
-    CTFontRef font = CTFontCreateWithName(CFSTR("Menlo-Regular"), 10, NULL);
+// PrintSettings::render_options supplies fourteen bytes. Keep the text
+// layout independent of AppKit windows and printer availability.
+enum { Letter, Landscape, LineNumbers, PointSize, LeftMM, RightMM, TopMM, BottomMM, Header, Footer=11 };
+enum { NoField, FileNameField, PathField, DateField, TimeField, PageField, PageOfField, TotalField };
+
+static void drawLabel(CGContextRef pdf, NSString *value, NSDictionary *attributes,
+                      CGFloat x, CGFloat y, CGFloat width, CGFloat alignment) {
+    if (!value.length) return;
+    NSAttributedString *string = [[NSAttributedString alloc] initWithString:value attributes:attributes];
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)string);
+    if (CTLineGetTypographicBounds(line, NULL, NULL, NULL) > width) {
+        NSAttributedString *ellipsis = [[NSAttributedString alloc] initWithString:@"…" attributes:attributes];
+        CTLineRef token = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)ellipsis);
+        CTLineRef clipped = CTLineCreateTruncatedLine(line, width, kCTLineTruncationMiddle, token);
+        CFRelease(token);
+        CFRelease(line);
+        line = clipped;
+        if (!line) return;
+    }
+    CGFloat start = x + CTLineGetPenOffsetForFlush(line, alignment, width);
+    CGContextSetTextPosition(pdf, start, y);
+    CTLineDraw(line, pdf);
+    CFRelease(line);
+}
+
+static void drawFields(CGContextRef pdf, const uint8_t *fields, NSArray<NSString *> *labels,
+                       NSDictionary *attributes, CGRect area, CGFloat y) {
+    int used = !!fields[0] + !!fields[1] + !!fields[2];
+    if (!used) return;
+    CGFloat width = area.size.width / (used == 1 ? 1 : (fields[1] ? 3 : 2));
+    for (int i=0; i<3; i++) {
+        if (!fields[i] || fields[i] >= labels.count) continue;
+        CGFloat x = area.origin.x + (area.size.width - width) * (i / 2.0);
+        drawLabel(pdf, labels[fields[i]], attributes, x, y, width, i / 2.0);
+    }
+}
+
+static NSUInteger countPages(CTFramesetterRef setter, CGPathRef bounds, CFIndex length) {
+    CFIndex offset = 0;
+    NSUInteger pages = 0;
+    do {
+        CTFrameRef frame = CTFramesetterCreateFrame(setter, CFRangeMake(offset, 0), bounds, NULL);
+        CFRange range = CTFrameGetVisibleStringRange(frame);
+        CFRelease(frame);
+        if (!range.length && length) return 0;
+        offset += range.length;
+        pages++;
+    } while (offset < length);
+    return pages;
+}
+
+static void drawLineNumbers(CGContextRef pdf, CTFrameRef frame, NSString *text, NSDictionary *attributes,
+                            CGRect body, CGFloat gutter, NSUInteger *number) {
+    CFArrayRef lines = CTFrameGetLines(frame);
+    CFIndex count = CFArrayGetCount(lines);
+    for (CFIndex i=0; i<count; i++) {
+        CTLineRef line = CFArrayGetValueAtIndex(lines, i);
+        CFIndex start = CTLineGetStringRange(line).location;
+        if (start < 0 || start > (CFIndex)text.length) continue;
+        if (start > 0) {
+            unichar prev = [text characterAtIndex:start-1];
+            if (prev != '\n' && prev != '\r') continue; // continuation of a wrapped line
+            if (prev == '\r' && start < (CFIndex)text.length && [text characterAtIndex:start]=='\n') continue;
+        }
+        CGPoint origin;
+        CTFrameGetLineOrigins(frame, CFRangeMake(i,1), &origin);
+        drawLabel(pdf, [@((*number)++) stringValue], attributes, body.origin.x - gutter,
+                  body.origin.y + origin.y, gutter - 7, 1);
+    }
+}
+
+static NSData *renderPDF(NSString *text, NSString *path, const uint8_t *opts) {
+    if (opts[PointSize]<6 || opts[PointSize]>24) return nil;
+    for (int i=LeftMM; i<=BottomMM; i++) if (opts[i]<10 || opts[i]>50) return nil;
+    CGFloat width = opts[Letter] ? 612 : 595.28, height = opts[Letter] ? 792 : 841.89;
+    CGRect paper = opts[Landscape] ? CGRectMake(0,0,height,width) : CGRectMake(0,0,width,height);
+    CGFloat mm = 72.0 / 25.4;
+    CGRect area = CGRectMake(opts[LeftMM]*mm, opts[BottomMM]*mm,
+        paper.size.width - (opts[LeftMM]+opts[RightMM])*mm,
+        paper.size.height - (opts[TopMM]+opts[BottomMM])*mm);
+    CGFloat gutter = opts[LineNumbers] ? 54 : 0;
+    CGRect body = CGRectMake(area.origin.x+gutter, area.origin.y, area.size.width-gutter, area.size.height);
+    CTFontRef font = CTFontCreateWithName(CFSTR("Menlo-Regular"), opts[PointSize], NULL);
     NSDictionary *attributes = @{(__bridge NSString *)kCTFontAttributeName: (__bridge id)font};
     CFRelease(font);
+    CTFontRef small = CTFontCreateWithName(CFSTR("Menlo-Regular"), 8, NULL);
+    NSDictionary *labels = @{(__bridge NSString *)kCTFontAttributeName: (__bridge id)small};
+    CFRelease(small);
+    NSDate *now = NSDate.date;
+    NSString *date = [NSDateFormatter localizedStringFromDate:now dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterNoStyle];
+    NSString *time = [NSDateFormatter localizedStringFromDate:now dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle];
     NSAttributedString *input = [[NSAttributedString alloc] initWithString:text attributes:attributes];
     CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)input);
     CGPathRef bounds = CGPathCreateWithRect(body, NULL);
+    BOOL needCount = memchr(opts+Header,PageOfField,6) || memchr(opts+Header,TotalField,6);
+    NSUInteger total = needCount ? countPages(setter,bounds,input.length) : 0;
     NSMutableData *data = [NSMutableData data];
     CGDataConsumerRef sink = CGDataConsumerCreateWithCFData((__bridge CFMutableDataRef)data);
     CGContextRef pdf = CGPDFContextCreate(sink, &paper, NULL);
     CGDataConsumerRelease(sink);
-    BOOL ok = pdf != NULL;
+    BOOL ok = pdf != NULL && (!needCount || total);
     CFIndex offset = 0;
-    NSUInteger page = 0;
+    NSUInteger page = 0, number = 1;
     while (ok && (page == 0 || offset < (CFIndex)input.length)) {
         @autoreleasepool {
             CTFrameRef frame = CTFramesetterCreateFrame(setter, CFRangeMake(offset, 0), bounds, NULL);
@@ -60,14 +145,14 @@ static NSData *renderPDF(NSString *text) {
             }
             CGPDFContextBeginPage(pdf, NULL);
             CGContextSetTextMatrix(pdf, CGAffineTransformIdentity);
+            page++;
+            NSString *counter = [NSString stringWithFormat:@"%lu / %lu", (unsigned long)page, (unsigned long)total];
+            NSArray *values = @[@"", path.lastPathComponent, path, date, time, @(page).stringValue, counter, @(total).stringValue];
+            drawFields(pdf, opts+Header, values, labels, area, CGRectGetMaxY(area)+opts[TopMM]*mm/2-3);
             CTFrameDraw(frame, pdf);
+            if (gutter) drawLineNumbers(pdf,frame,text,labels,body,gutter,&number);
             CFRelease(frame);
-            NSString *number = [NSString stringWithFormat:@"%lu", (unsigned long)++page];
-            NSAttributedString *footer = [[NSAttributedString alloc] initWithString:number attributes:attributes];
-            CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)footer);
-            CGContextSetTextPosition(pdf, (paper.size.width - CTLineGetTypographicBounds(line, NULL, NULL, NULL)) / 2, 23);
-            CTLineDraw(line, pdf);
-            CFRelease(line);
+            drawFields(pdf, opts+Footer, values, labels, area, area.origin.y/2-3);
             CGPDFContextEndPage(pdf);
             offset += range.length;
         }
@@ -81,11 +166,11 @@ static NSData *renderPDF(NSString *text) {
     return ok ? data : nil;
 }
 
-void nrr_make_pdf(const uint8_t *bytes, size_t count, void *context,
-                  void (*reply)(void *, const uint8_t *, size_t)) {
+void nrr_make_pdf(const uint8_t *bytes, size_t count, const char *path, const uint8_t *opts,
+                  void *context, void (*reply)(void *, const uint8_t *, size_t)) {
     @autoreleasepool {
         NSString *text = [[NSString alloc] initWithBytes:bytes length:count encoding:NSUTF8StringEncoding];
-        NSData *data = text ? renderPDF(text) : nil;
+        NSData *data = text ? renderPDF(text, [NSString stringWithUTF8String:path], opts) : nil;
         reply(context, data.bytes, data.length);
     }
 }

@@ -72,7 +72,11 @@ Double-click the empty part of the tab bar, including on the welcome screen, to 
 | **Save a Copy As…** | Writes the current text and encoding to an unused filename. The original tab keeps its path and unsaved changes. |
 | **Save All** (⌥⌘S) | Saves modified, editable tabs in tab order. Untitled drafts prompt for a location. Both split panes stay in place. |
 | **Rename…** | Renames the file in its current directory. Any unsaved changes remain in the editor. An untitled tab opens Save As instead. |
-| **Export as PDF…** | Writes a new PDF with selectable text and page numbers. |
+| **Open Containing Folder** | Reveal the document, open its parent in Finder or as a workspace, or show the document’s backup folder. |
+| **Export as PDF…** | Writes a new PDF with selectable text and your print layout. |
+| **Export Selection as PDF…** | Writes a PDF containing only the selected ranges and configured page labels. |
+| **Print Settings…** | Opens the Print section of Preferences. |
+| **Print Selection…** | Opens the system print panel for the selected text. |
 | **Print…** (⌘P) | Opens the system print panel for the same document layout. |
 | **Print Now** | Sends all pages to the default printer in a single copy without a confirmation dialog. |
 
@@ -80,13 +84,17 @@ Save All skips untouched blank tabs, locked tabs and read-only pages. Cancelling
 
 **Edit → Read-Only in NotepadRR → Read-Only on Current Document** locks editing in this tab without changing permissions on disk. Unlock it to save changes to the original. **Save a Copy As…** is available for a locked, fully loaded document. **Search → Change History** jumps forward or backward through up to 8,192 changed lines in this tab, grouped by whether a save covered the edit. Reloading resets this list.
 
-Enable **Preferences → Backup → Keep a copy of the previous version** to copy the original bytes before overwriting an existing document. This option starts off. If the copy fails, the save stops. Use **Show Backups in Finder** to inspect or remove these copies. They can contain sensitive data and remain until you delete them, independently of draft recovery.
+**Preferences → Backup** controls what happens before Save or Save All overwrites a file. **None** is the default. **Simple backup** keeps the previous disk bytes in `latest.bak`. **Verbose backup** keeps a timestamped copy per save. Existing profiles with backup enabled keep verbose mode. Switching modes leaves existing backups in place. If copying fails, the save stops. A failed save does not replace the previous simple backup. An interrupted save or failed rotation can leave an additional timestamped copy.
+
+Copies are private to the local profile and organized by source path. Each folder includes a hidden `.source` file identifying the original path. Use **File → Open Containing Folder → Show Backups for This File** to inspect copies for the current path. **Show Backups in Finder** under Backup opens the full collection, including older versions created before 0.9.35 and files saved under previous names. Open the backup in a separate tab and use **Save a Copy As…** to recover it to another path. Copies can contain sensitive data and are independent of draft recovery.
 
 **File → Move to Trash…** asks for confirmation on a saved, unlocked file. Stop monitoring first. A changed file or an unsafe link cancels the move. Use Finder to recover a file from the Trash.
 
 Rename checks for external edits and refuses linked or protected files and existing destinations. It updates recent files and references in open project panels. Save the affected project workspace to persist its new path. Both Rename and Save a Copy As are also in the Document List context menu.
 
-Printing and PDF export use the full editable buffer at the moment you invoke the command, including unsaved text. Pages use A4 paper, 10-point Menlo and wrapped lines. The print panel can scale the output for your printer. These actions are unavailable for paged files to avoid exporting only the visible page.
+Printing and PDF export capture the current text, including unsaved edits. The selection commands require at least one nonempty selection. They join separate ranges in document order with a line break when needed. Line numbers start at 1 in the output and skip wrapped continuations. Paged files cannot be printed or exported until opened in editable mode.
+
+**Preferences → Print** defaults to A4 portrait, 10-point Menlo, wrapped lines, 15 mm side margins, 17 mm top and bottom margins and a centered page number in the footer. Choose A4 or US Letter, portrait or landscape, 6–24 pt text and 10–50 mm for each margin. The left, center and right fields in each header and footer can show the filename, full path, date, time, page number, page count or current page and total. Leave a field blank to omit it. Long labels are shortened to fit. The full path is opt-in and may reveal private folder names. The system print panel can scale the layout to fit a printer. **Reset print settings** leaves all other editor preferences alone.
 
 ## Updates
 

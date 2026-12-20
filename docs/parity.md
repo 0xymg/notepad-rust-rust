@@ -1,6 +1,6 @@
 # Notepad++ compatibility checklist
 
-Reference snapshot for NotepadRR 0.9.34, build 54, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.35, build 55, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -13,6 +13,13 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Compatibility checks for 0.9.35
+
+- Compare Print and Export as PDF on A4 portrait and Letter landscape. Change margins, text size, line numbers and all six header and footer positions. Check the last page number and total. For multiple selections, verify that intervening text stays out of the PDF.
+- Save two files with the same name in different directories. In Simple mode check the previous bytes, then try an unencodable edit. Verify that the previous backup survives. Switch to Verbose, save twice and inspect both copies.
+- Reveal a saved tab in Finder, open its parent as a workspace and inspect the file-specific backup folder. Check a file with no backups and an untitled tab.
+- The print renderer uses monochrome Menlo and preset fields. Custom header text, arbitrary fonts, syntax colors and custom backup directories remain outside this build.
 
 ### Compatibility checks for 0.9.34
 

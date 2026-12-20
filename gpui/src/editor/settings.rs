@@ -8,7 +8,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::component::{Theme, ThemeMode};
 use rspad::recovery::preferences::{
-    Appearance, Indentation, Language, NewEncoding, NewEnding, Preferences, TabLayout, Typeface,
+    Appearance, Indentation, Language, NewEncoding, NewEnding, Preferences, PrintField,
+    PrintSettings as PrintPrefs, TabLayout, Typeface,
 };
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +30,7 @@ pub(super) enum Page {
     Highlighting,
     Searching,
     Backup,
+    Print,
     Completion,
     FileStatus,
     Style,
@@ -50,6 +52,7 @@ const PAGES: &[(Page, &str)] = &[
     (Page::Highlighting, "Highlighting"),
     (Page::Searching, "Searching"),
     (Page::Backup, "Backup"),
+    (Page::Print, "Print"),
     (Page::Completion, "Auto-Completion"),
     (Page::FileStatus, "File Status"),
     (Page::Style, "Style Configurator"),
@@ -101,7 +104,8 @@ pub(super) enum Change {
     MatchTags(bool),
     TagAttributes(bool),
     Toolbar(bool),
-    BackupOnSave(bool),
+    BackupOnSave(bool, bool),
+    Printing(PrintPrefs),
     Large(bool),
     Status(bool),
     HideSingle(bool),
@@ -173,7 +177,11 @@ impl Change {
             Self::MatchTags(v) => prefs.match_tags = v,
             Self::TagAttributes(v) => prefs.tag_attributes = v,
             Self::Toolbar(v) => prefs.toolbar = v,
-            Self::BackupOnSave(v) => prefs.backup_on_save = v,
+            Self::BackupOnSave(enabled, simple) => {
+                prefs.backup_on_save = enabled;
+                prefs.simple_backup = simple;
+            }
+            Self::Printing(options) => prefs.printing = options,
             Self::Large(v) => prefs.large_icons = v,
             Self::Status(v) => prefs.status_bar = v,
             Self::HideSingle(v) => prefs.hide_single = v,
@@ -631,6 +639,61 @@ impl Pad {
         .into_any_element()
     }
 
+    fn print_field(&self, index: usize, cx: &Context<Self>) -> AnyElement {
+        use PrintField::*;
+        let tr = i18n::labels(self.settings.prefs.turkish);
+        let selected = self.settings.prefs.printing.fields[index];
+        let choices = [
+            (Blank, "None"),
+            (Filename, "File name"),
+            (Path, "Full path"),
+            (Date, "Date"),
+            (Time, "Time"),
+            (Page, "Page number"),
+            (PageOf, "Page / total"),
+            (Count, "Total pages"),
+        ];
+        let pad = cx.weak_entity();
+        let position = tr(["Left", "Center", "Right"][index % 3]);
+        let name = tr(choices[selected as usize].1);
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .flex_1()
+            .min_w(px(125.))
+            .child(position)
+            .child(
+                Button::new(("print-field", index))
+                    .small()
+                    .label(format!("{name}  ▾"))
+                    .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                        choices.into_iter().fold(
+                            menu.min_w(px(155.)).max_h(px(240.)).scrollable(true),
+                            |m, (field, label)| {
+                                let pad = pad.clone();
+                                m.item(
+                                    PopupMenuItem::new(tr(label))
+                                        .checked(field == selected)
+                                        .on_click(move |_, w, cx| {
+                                            let _ = pad.update(cx, |p, cx| {
+                                                let mut settings = p.settings.prefs.printing;
+                                                settings.fields[index] = field;
+                                                p.change_settings(
+                                                    Change::Printing(settings),
+                                                    w,
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                )
+                            },
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn settings_panel(
         &self,
         colors: chrome::Colors,
@@ -966,9 +1029,40 @@ impl Pad {
                 .child(row().child(button("Toggle local recovery…").on_click(cx.listener(|p,_,w,cx| p.toggle_recovery(w,cx))))))
                 .child(tr("Recovery stores unsaved text locally. Turning it off removes the saved session."))
                 .child(group("Backup on save")
-                    .child(check("Keep a copy of the previous version", prefs.backup_on_save, Change::BackupOnSave(!prefs.backup_on_save)))
-                    .child(tr("Applies to Save and Save All. Copies stay on this Mac until you delete them."))
+                    .child(radio("None", !prefs.backup_on_save, Change::BackupOnSave(false,false)))
+                    .child(radio("Simple backup",prefs.backup_on_save && prefs.simple_backup,Change::BackupOnSave(true,true)))
+                    .child(radio("Verbose backup",prefs.backup_on_save && !prefs.simple_backup,Change::BackupOnSave(true,false)))
+                    .child(tr("Simple keeps the previous version. Verbose keeps a dated copy on every save."))
+                    .child(tr("Save and Save All use a private folder on this Mac."))
                     .child(row().child(button("Show Backups in Finder").on_click(cx.listener(|p,_,_,cx|p.show_backups(cx)))))),
+            Page::Print => {
+                let print=prefs.printing;
+                let update=Change::Printing;
+                let font=|step:i8|update(PrintPrefs{font_size:print.font_size.saturating_add_signed(step).clamp(6,24),..print});
+                let margin=|i:usize,step:i8|{
+                    let mut next=print;
+                    next.margins[i]=next.margins[i].saturating_add_signed(step).clamp(10,50);
+                    update(next)
+                };
+                panel.child(group("Page layout")
+                    .child(row().child(option("A4",!print.letter,update(PrintPrefs{letter:false,..print})))
+                        .child(option("Letter",print.letter,update(PrintPrefs{letter:true,..print})))
+                        .child(option("Portrait",!print.landscape,update(PrintPrefs{landscape:false,..print})))
+                        .child(option("Landscape",print.landscape,update(PrintPrefs{landscape:true,..print}))))
+                    .child(row().child(tr("Font size")).child(option("−",false,font(-1)))
+                        .child(div().w(px(42.)).text_center().child(format!("{} pt",print.font_size)))
+                        .child(option("+",false,font(1))))
+                    .child(check("Print line numbers",print.line_numbers,update(PrintPrefs{line_numbers:!print.line_numbers,..print}))))
+                    .child(group("Margins (mm)").children([[0,1],[2,3]].map(|pair|
+                        row().children(pair.map(|i|row().id(("print-margin",i)).flex_1().min_w(px(180.))
+                            .child(div().w(px(62.)).child(tr(["Left","Right","Top","Bottom"][i])))
+                            .child(option("−",false,margin(i,-1)))
+                            .child(div().w(px(24.)).text_center().child(print.margins[i].to_string()))
+                            .child(option("+",false,margin(i,1))))))))
+                    .children([("Header",0),("Footer",3)].map(|(name,start)|group(name).child(row().children((start..start+3).map(|i|self.print_field(i,cx))))))
+                    .child(row().child(option("Reset print settings",false,update(PrintPrefs::default()))))
+                    .child(tr("These settings also apply to PDF export."))
+            }
             Page::Style => panel
                 .child(row().child(themes()).child(fonts()).child(size()))
                 .child(self.token_panel(colors,cx)),

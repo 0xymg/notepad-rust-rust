@@ -177,6 +177,9 @@ actions!(
         SaveCopy,
         RenameFile,
         PrintDocument,
+        PrintSelection,
+        ExportSelectionPdf,
+        PrintSettings,
         PrintNow,
         AboutNotepad,
         DebugInfo,
@@ -476,10 +479,22 @@ fn file_menu(has_document: bool, paged: bool) -> Menu {
             MenuItem::action("Save Session…", SaveSession),
             MenuItem::action("Export Notepad++ Session…", ExportNppSession),
             MenuItem::action("Rename…", RenameFile),
+            MenuItem::submenu(Menu::new("Open Containing Folder").items([
+                MenuItem::action("Reveal in Finder", file_actions::Location::Finder),
+                MenuItem::action("Open Folder in Finder", file_actions::Location::Folder),
+                MenuItem::action("Open as Workspace", file_actions::Location::Workspace),
+                MenuItem::action(
+                    "Show Backups for This File",
+                    file_actions::Location::Backups,
+                ),
+            ])),
             MenuItem::action("Move to Trash…", MoveToTrash),
             MenuItem::Separator,
             MenuItem::action("Export as PDF…", ExportPdf),
+            MenuItem::action("Export Selection as PDF…", ExportSelectionPdf),
+            MenuItem::action("Print Settings…", PrintSettings),
             MenuItem::action("Print…", PrintDocument),
+            MenuItem::action("Print Selection…", PrintSelection),
             MenuItem::action("Print Now", PrintNow),
             MenuItem::Separator,
             MenuItem::action("Close Tab", CloseTab),
@@ -1340,6 +1355,7 @@ impl Pad {
         let revision = t.revision;
         let snapshot = buffer.read(cx).text().clone();
         let existing = t.file.clone().filter(|_| mode == SaveMode::Save);
+        let simple_backup = self.settings.prefs.simple_backup;
         let backup = self.settings.prefs.backup_on_save
             && existing.as_ref().is_some_and(|s| !s.stamp().is_empty());
         let store = self.recovery.store.clone();
@@ -1365,18 +1381,21 @@ impl Pad {
                     };
                     target.map(|file| {
                         file.and_then(|source| {
+                            let write = |source| {
+                                mode.write(
+                                    source,
+                                    &endings::for_disk(snapshot.to_string(), classic_mac),
+                                    &encoding,
+                                )
+                            };
                             if backup {
                                 store
                                     .as_ref()
                                     .ok_or("Backup folder unavailable")?
-                                    .backup_before_save(&source)
-                                    .map_err(|e| format!("Backup failed · {e}"))?;
+                                    .with_backup(source, simple_backup, write)
+                            } else {
+                                write(source)
                             }
-                            mode.write(
-                                source,
-                                &endings::for_disk(snapshot.to_string(), classic_mac),
-                                &encoding,
-                            )
                         })
                     })
                 })
@@ -1982,6 +2001,18 @@ impl Render for Pad {
                     .on_action(
                         cx.listener(|p, _: &find::CharacterRange, w, cx| p.character_range(w, cx)),
                     )
+                    .on_action(cx.listener(|p, location: &file_actions::Location, _, cx| {
+                        p.file_location(*location, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &PrintSettings, w, cx| {
+                        p.open_settings(settings::Page::Print, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &PrintSelection, w, cx| {
+                        p.output_document(Output::PrintSelection, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &ExportSelectionPdf, w, cx| {
+                        p.output_document(Output::PdfSelection, w, cx)
+                    }))
                     .on_action(cx.listener(|p, _: &PrintDocument, w, cx| {
                         p.output_document(Output::Print, w, cx)
                     }))
