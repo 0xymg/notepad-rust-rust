@@ -4,6 +4,21 @@ Local MacBook Pro, Apple M3 Pro, 18 GB RAM, arm64, macOS 27.3 (26C62), SDK 26.1,
 
 80d2b40d302e3c377e64b32e5a2c12a57a419d1a2dd28c91bf9dbcf7876539da  dist/rustpad.app/Contents/MacOS/rustpad
 
+## 1 GiB log benchmark, 2026-12-20
+
+The [benchmark program](examples/log_bench.rs) ran against the [0.9.36 core](https://github.com/0xymg/notepadrr/commit/7d6447ded38ab28f154810ce49de8090cb818ed4) and [0.9.39](https://github.com/0xymg/notepadrr/commit/a779269b0cbe0457d891ffce5ce1a32ec73dc315). Both used the same locked dependencies and arm64 release configuration. The source and manifests for the earlier version matched GitHub. Verify the two builds in separate Cargo target directories. Copy the example into the older checkout before building.
+
+The file contains 1 GiB of repeated 16-byte UTF-8 lines. Each process reads the last 64 KiB 1,000 times and polls the unchanged file 10,000 times. It then searches for an absent literal 21 times, requesting cancellation at check 129. The cancellation value includes scanning the first 128 windows and returning the cancellation error. It measures elapsed time to that checkpoint, not a GUI response time.
+
+| Core | CPU for 1,000 snapshots | CPU for 10,000 idle polls | Time to cancellation | Peak process RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 0.9.36 | 41.56 ms | 19.28 ms | 1.806 ms | 2.984 MiB |
+| 0.9.39 | 42.93 ms | 20.66 ms | 1.776 ms | 3.039 MiB |
+
+Compared with 0.9.36, snapshot CPU rose by about 1.4 µs per open and idle polling by 0.14 µs per check. Peak RSS increased by 56 KiB. Time to the cancellation checkpoint fell by 0.030 ms. The two distributions overlap, so these small differences do not establish an overall speed improvement.
+
+Each column reports the median of ten process runs per build, alternating in groups of 0.9.36, 0.9.39, 0.9.39, 0.9.36. CPU includes user and system time from `getrusage`. The file was warm. RSS includes the benchmark process and excludes the graphical editor. The test does not measure storage throughput, a full-file scan or rendering. Repeat locally with `cargo run --release --locked --example log_bench -- /tmp/nrr-bench-1g.log` using a new disposable path for the first run and the same file for subsequent runs.
+
 ## GPUI 0.9.36 cursor position benchmark, 2026-12-20
 
 In a release build, the benchmark looks up 100 positions near the end of one 4,200,000-byte line of repeated `İ🦀a`. It times the previous prefix scan and the indexed byte-to-character conversion against the same rope, then checks every result for equality.
