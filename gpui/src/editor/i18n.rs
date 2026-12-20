@@ -154,6 +154,26 @@ pub(super) fn message(label: &str, turkish: bool) -> String {
     if let Some(v) = translated(label, turkish) {
         return v.to_owned();
     }
+    // Only interpolate numeric limits from our own prompts. Never translate
+    // a user-provided path, search term or the tail of a diagnostic.
+    for template in [
+        "Enter a page from 1 to {}",
+        "Enter a byte offset from 0 to {}",
+        "Enter a line from 1 to {}",
+        "Looking for line {}…",
+    ] {
+        if let Some((before, after)) = template.split_once("{}")
+            && let Some(n) = label
+                .strip_prefix(before)
+                .and_then(|v| v.strip_suffix(after))
+            && !n.is_empty()
+            && n.bytes().all(|b| b.is_ascii_digit())
+            && let Some(local) = translated(template, turkish)
+            && local.matches("{}").count() == 1
+        {
+            return local.replacen("{}", n, 1);
+        }
+    }
     if let Some((prefix, detail)) = label.split_once(" · ")
         && let Some(v) = translated(prefix, turkish)
     {
@@ -235,6 +255,59 @@ mod tests {
     use crate::editor::{NewTab, ViewChecks, document_menus, languages, syntax};
     use std::collections::HashSet;
 
+    #[test]
+    fn dialog_and_status_translations_preserve_user_values() {
+        for label in [
+            "You are here:",
+            "Close dialog",
+            "Edit large file",
+            "Sort Tabs",
+            "Enter a valid UTF-8 byte offset outside a CRLF pair",
+            "No matching language",
+            "Save cancelled",
+            "The active document is read-only",
+            "Macro name",
+        ] {
+            assert_ne!(super::message(label, true), label, "{label}");
+        }
+        assert_eq!(
+            super::message("Moved to Trash · new edits kept in this tab", true),
+            "Çöp Sepeti’ne taşındı · yeni düzenlemeler bu sekmede korundu"
+        );
+        assert_eq!(
+            super::message("Moved to Trash · /tmp/Open · Windows.txt", true),
+            "Çöp Sepeti’ne taşındı · /tmp/Open · Windows.txt"
+        );
+        assert_eq!(
+            super::message("Enter a page from 1 to 54321", true),
+            "1 ile 54321 arasında bir sayfa girin"
+        );
+        assert_eq!(
+            super::message("Enter a page from 1 to notes.txt", true),
+            "Enter a page from 1 to notes.txt"
+        );
+    }
+    #[test]
+    fn numeric_prompts_keep_the_limit_in_an_imported_language() {
+        super::install(
+            "Enter a page from 1 to {}\tSeite von 1 bis {}\nEnter a line from 1 to {}\tZeile",
+        )
+        .unwrap();
+        super::activate(true);
+        assert_eq!(
+            super::message("Enter a page from 1 to 25", false),
+            "Seite von 1 bis 25"
+        );
+        assert_eq!(
+            super::message("Enter a line from 1 to 25", false),
+            "Enter a line from 1 to 25"
+        );
+        assert_eq!(
+            super::message("Enter a byte offset from 0 to 4096", false),
+            "Enter a byte offset from 0 to 4096"
+        );
+        super::activate(false);
+    }
     #[test]
     fn custom_pack_fallback_hotkeys_and_dynamic_names() {
         let raw = include_str!("../../../docs/examples/de.tsv");

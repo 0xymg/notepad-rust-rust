@@ -1,4 +1,5 @@
 use super::*;
+use crate::editor::i18n;
 use chrome::Colors;
 use gpui_kit::assets::IconName as I;
 use gpui_kit::component::{
@@ -312,6 +313,7 @@ impl Pad {
         w: &Window,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let index = self.projects.visible?;
         let slot = &self.projects.slots[index];
         let Colors {
@@ -334,13 +336,15 @@ impl Pad {
                     .flex_1()
                     .font_weight(FontWeight::MEDIUM)
                     .truncate()
-                    .child(NAMES[index]),
+                    .child(tr(NAMES[index])),
             )
             .child(
                 div()
                     .id("close-project")
                     .role(Role::Button)
-                    .aria_label("Close project panel")
+                    .aria_label(i18n::labels(self.settings.prefs.turkish)(
+                        "Close project panel",
+                    ))
                     .cursor_pointer()
                     .px_1()
                     .rounded_sm()
@@ -389,7 +393,9 @@ impl Pad {
                 .child(
                     div().min_w_0().flex_1().child(
                         Input::new(&edit.field)
-                            .aria_label("Project or folder name")
+                            .aria_label(i18n::labels(self.settings.prefs.turkish)(
+                                "Project or folder name",
+                            ))
                             .small(),
                     ),
                 )
@@ -397,7 +403,7 @@ impl Pad {
                     div()
                         .id("commit-name")
                         .role(Role::Button)
-                        .aria_label("Confirm name")
+                        .aria_label(i18n::labels(self.settings.prefs.turkish)("Confirm name"))
                         .cursor_pointer()
                         .px_1()
                         .child("✓")
@@ -427,7 +433,7 @@ impl Pad {
                 div()
                     .id(("project-tab", i))
                     .role(Role::Tab)
-                    .aria_label(name)
+                    .aria_label(tr(name))
                     .aria_selected(i == index)
                     .px_2()
                     .h_full()
@@ -439,7 +445,7 @@ impl Pad {
                     })
                     .when(i != index, |d| d.hover(move |s| s.bg(rgb(line))))
                     .child(if i == index {
-                        name.to_owned()
+                        tr(name).to_owned()
                     } else {
                         (i + 1).to_string()
                     })

@@ -465,6 +465,7 @@ impl Pad {
             muted,
             line,
         } = colors;
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let sort = manager.sort;
         let count = manager.selected.len();
         let single = manager.selected.first().copied().filter(|_| count == 1);
@@ -484,13 +485,14 @@ impl Pad {
                 div()
                     .id(label)
                     .role(Role::Button)
-                    .aria_label(label)
+                    .aria_label(tr(label))
                     .cursor_pointer()
                     .px_2()
                     .w(px(width))
                     .font_weight(FontWeight::MEDIUM)
                     .child(format!(
-                        "{label} {}",
+                        "{} {}",
+                        tr(label),
                         current.map_or("↕", |s| if s.1 { "↓" } else { "↑" })
                     ))
                     .on_click(cx.listener(move |p, _, _, cx| {
@@ -557,7 +559,7 @@ impl Pad {
             div()
                 .id(label)
                 .role(Role::Button)
-                .aria_label(label)
+                .aria_label(tr(label))
                 .cursor_pointer()
                 .rounded_md()
                 .border_1()
@@ -565,7 +567,7 @@ impl Pad {
                 .px_3()
                 .py_1()
                 .hover(move |s| s.bg(rgb(line)))
-                .child(label)
+                .child(tr(label))
         };
         let card = div()
             .w_full()
@@ -591,13 +593,14 @@ impl Pad {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(15.))
-                            .child("Windows"),
+                            .child(tr("Windows")),
                     )
-                    .child(
-                        div()
-                            .text_color(rgb(muted))
-                            .child(format!("{count} selected · {} open", self.tabs.len())),
-                    ),
+                    .child(div().text_color(rgb(muted)).child(format!(
+                        "{count} {} · {} {}",
+                        tr("selected"),
+                        self.tabs.len(),
+                        tr("open")
+                    ))),
             )
             .child(
                 div()

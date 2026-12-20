@@ -200,7 +200,11 @@ impl Pad {
         self.panels.open = if self.panels.characters_visible() {
             None
         } else {
-            let input = cx.new(|cx| InputState::new(w, cx).placeholder("U+1F980 or 129408"));
+            let input = cx.new(|cx| {
+                InputState::new(w, cx).placeholder(i18n::labels(self.settings.prefs.turkish)(
+                    "U+1F980 or 129408",
+                ))
+            });
             let _input_subscription =
                 cx.subscribe_in(&input, w, |pad, _, event: &InputEvent, w, cx| {
                     if matches!(event, InputEvent::PressEnter { .. }) {

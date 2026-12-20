@@ -279,7 +279,10 @@ impl Pad {
             if self.panes.comparing() {
                 self.exit_review(w, cx);
             }
-            let filter = cx.new(|cx| InputState::new(w, cx).placeholder("Filter symbols"));
+            let filter = cx.new(|cx| {
+                InputState::new(w, cx)
+                    .placeholder(i18n::labels(self.settings.prefs.turkish)("Filter symbols"))
+            });
             let sub = cx.subscribe_in(&filter, w, |p, _, ev: &InputEvent, w, cx| {
                 if let Some(panel) = &p.outline {
                     if matches!(ev, InputEvent::PressEnter { .. })
@@ -429,7 +432,7 @@ impl Pad {
                     .flex_1()
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Function List"),
+                    .child(i18n::labels(self.settings.prefs.turkish)("Function List")),
             )
             .child(
                 button(if panel.alphabetical { "A–Z" } else { "1–9" }).on_click(cx.listener(
@@ -444,7 +447,9 @@ impl Pad {
             )
             .child(
                 button("×")
-                    .aria_label("Close function list")
+                    .aria_label(i18n::labels(self.settings.prefs.turkish)(
+                        "Close function list",
+                    ))
                     .on_click(cx.listener(|p, _, w, cx| p.toggle_outline(w, cx))),
             );
         let note = if items.is_empty() && !panel.symbols.is_empty() {
@@ -501,7 +506,11 @@ impl Pad {
                     div()
                         .px_2()
                         .pb_2()
-                        .child(Input::new(&panel.filter).aria_label("Filter symbols")),
+                        .child(Input::new(&panel.filter).aria_label(i18n::labels(
+                            self.settings.prefs.turkish,
+                        )(
+                            "Filter symbols"
+                        ))),
                 )
                 .child(list)
                 .child(

@@ -1,6 +1,6 @@
 //! Live folder roots are separate from a project's virtual groups. Only
 //! expanded directories are read or watched, and only while the dock is open.
-use super::{Pad, PathBuf, chrome::Colors};
+use super::{Pad, PathBuf, chrome::Colors, i18n};
 use gpui_kit::assets::IconName as I;
 use gpui_kit::component::{
     Icon,
@@ -474,6 +474,7 @@ impl Pad {
         w: &Window,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let f = &self.folders;
         if !f.visible {
             return None;
@@ -498,13 +499,15 @@ impl Pad {
                     .flex_1()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(TITLE),
+                    .child(i18n::labels(self.settings.prefs.turkish)(TITLE)),
             )
             .child(
                 div()
                     .id("close-folder-panel")
                     .role(Role::Button)
-                    .aria_label("Close folder panel")
+                    .aria_label(i18n::labels(self.settings.prefs.turkish)(
+                        "Close folder panel",
+                    ))
                     .cursor_pointer()
                     .px_1()
                     .rounded_sm()
@@ -533,7 +536,7 @@ impl Pad {
                     div()
                         .id(name)
                         .role(Role::Button)
-                        .aria_label(name)
+                        .aria_label(tr(name))
                         .size(px(23.))
                         .rounded_sm()
                         .flex()
@@ -541,7 +544,7 @@ impl Pad {
                         .items_center()
                         .cursor_pointer()
                         .hover(move |d| d.bg(rgb(line)))
-                        .tooltip(move |w, cx| Tooltip::new(name).build(w, cx))
+                        .tooltip(move |w, cx| Tooltip::new(tr(name)).build(w, cx))
                         .child(Icon::new(icon).size(px(15.)))
                         .on_click(
                             cx.listener(move |p, _, w, cx| p.folder_action(name, None, w, cx)),
@@ -577,22 +580,23 @@ impl Pad {
                         div()
                             .id("add-folder")
                             .role(Role::Button)
-                            .aria_label("Open Folder as Workspace")
+                            .aria_label(i18n::labels(self.settings.prefs.turkish)(
+                                "Open Folder as Workspace",
+                            ))
                             .p_3()
                             .text_color(rgb(muted))
                             .cursor_pointer()
-                            .child("Add a folder…")
+                            .child(i18n::labels(self.settings.prefs.turkish)("Add a folder…"))
                             .on_click(cx.listener(|p, _, w, cx| p.choose_folders(w, cx))),
                     )
                 })
                 .child(list)
                 .when(f.limited, |d| {
-                    d.child(
-                        div()
-                            .p_1()
-                            .text_color(rgb(muted))
-                            .child("Tree limit reached · collapse folders"),
-                    )
+                    d.child(div().p_1().text_color(rgb(muted)).child(i18n::labels(
+                        self.settings.prefs.turkish,
+                    )(
+                        "Tree limit reached · collapse folders",
+                    )))
                 })
                 .into_any_element(),
         )

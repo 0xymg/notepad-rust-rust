@@ -437,7 +437,18 @@ impl Pad {
     }
 
     pub(super) fn hide_find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.restore_find_after_refine() {
+        if self.restore_find_after_refine() {
+            if let Some(panel) = self.find.as_ref().filter(|p| !p.collapsed) {
+                panel.needle.focus_handle(cx).focus(w, cx);
+                cx.notify();
+                return;
+            }
+            if self.results.visible {
+                self.results_focus.focus(w, cx);
+                cx.notify();
+                return;
+            }
+        } else {
             if self.find.as_ref().is_some_and(|s| s.collapsed) {
                 self.results.visible = false;
             }

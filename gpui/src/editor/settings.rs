@@ -596,12 +596,18 @@ impl Pad {
                     .border_b_1()
                     .border_color(rgb(line))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(i18n::labels(self.settings.prefs.turkish)(title))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(i18n::labels(self.settings.prefs.turkish)(title)),
+                    )
                     .child(
                         div()
                             .id("close-tool")
                             .role(Role::Button)
-                            .aria_label("Close dialog")
+                            .aria_label(i18n::labels(self.settings.prefs.turkish)("Close dialog"))
                             .cursor_pointer()
                             .px_1()
                             .rounded_sm()
@@ -866,7 +872,9 @@ impl Pad {
                 .aria_label(tr(label))
                 .cursor_pointer()
                 .rounded_md()
-                .h(px(27.))
+                .min_h(px(27.))
+                .max_w_full()
+                .whitespace_normal()
                 .px_3()
                 .flex()
                 .items_center()
@@ -922,7 +930,7 @@ impl Pad {
                         .border_color(rgb(if active { ink } else { muted }))
                         .when(active, |s| s.bg(rgb(ink)).text_color(rgb(bg)).child("✓")),
                 )
-                .child(tr(label))
+                .child(div().min_w_0().whitespace_normal().child(tr(label)))
                 .on_click(cx.listener(move |p, _, w, cx| p.change_settings(change, w, cx)))
         };
         let fonts = || {
@@ -979,7 +987,7 @@ impl Pad {
                             s.child(div().rounded_full().size(px(8.)).bg(rgb(ink)))
                         }),
                 )
-                .child(tr(label))
+                .child(div().min_w_0().whitespace_normal().child(tr(label)))
                 .on_click(cx.listener(move |p, _, w, cx| p.change_settings(change, w, cx)))
         };
         let pair = || row().items_start().gap_3();
@@ -1263,7 +1271,9 @@ impl Pad {
                                 .aria_selected(page == id)
                                 .cursor_pointer()
                                 .px_2()
-                                .h(px(23.))
+                                .min_h(px(23.))
+                                .flex_shrink_0()
+                                .whitespace_normal()
                                 .flex()
                                 .items_center()
                                 .rounded_sm()

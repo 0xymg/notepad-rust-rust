@@ -193,13 +193,15 @@ impl Pad {
                     .flex_1()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Document Map"),
+                    .child(i18n::labels(self.settings.prefs.turkish)("Document Map")),
             )
             .child(
                 div()
                     .id("close-document-map")
                     .role(Role::Button)
-                    .aria_label("Close Document Map")
+                    .aria_label(i18n::labels(self.settings.prefs.turkish)(
+                        "Close Document Map",
+                    ))
                     .cursor_pointer()
                     .px_1()
                     .rounded_sm()

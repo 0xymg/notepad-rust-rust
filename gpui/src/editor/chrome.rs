@@ -324,7 +324,7 @@ impl Pad {
                             div()
                                 .id(("close", i))
                                 .role(Role::Button)
-                                .aria_label("Close tab")
+                                .aria_label(tr("Close tab"))
                                 .size(px(18.))
                                 .rounded_md()
                                 .flex()
@@ -567,14 +567,7 @@ impl Pad {
                 format!(
                     "{} {} / {}",
                     tr("Byte"),
-                    page.start
-                        + if matches!(tab.encoding(), "UTF-16 LE" | "UTF-16 BE") {
-                            text.byte_to_utf16_idx(state.cursor()) as u64 * 2
-                        } else if matches!(tab.encoding(), "Windows-1252" | "Windows-1254") {
-                            text.byte_to_char_idx(state.cursor()) as u64
-                        } else {
-                            state.cursor() as u64
-                        },
+                    page_status::disk_position(text, state.cursor(), tab.encoding(), page.start),
                     page.size
                 )
             } else {

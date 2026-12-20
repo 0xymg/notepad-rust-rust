@@ -11,7 +11,7 @@ use std::cell::RefCell;
 const HISTORY_LIMIT: usize = 20;
 const ENTRY_BYTES: usize = 8192;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Field {
     Find,
     Replace,
@@ -52,7 +52,7 @@ impl Field {
         }
     }
 
-    fn input(self, panel: &Panel) -> &Entity<InputState> {
+    pub(super) fn input(self, panel: &Panel) -> &Entity<InputState> {
         match self {
             Self::Find => &panel.needle,
             Self::Replace => &panel.replacement,

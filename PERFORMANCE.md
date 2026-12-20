@@ -4,6 +4,19 @@ Local MacBook Pro, Apple M3 Pro, 18 GB RAM, arm64, macOS 27.3 (26C62), SDK 26.1,
 
 80d2b40d302e3c377e64b32e5a2c12a57a419d1a2dd28c91bf9dbcf7876539da  dist/rustpad.app/Contents/MacOS/rustpad
 
+## 0.9.46 release regression, 2026-12-20
+
+The [log benchmark](examples/log_bench.rs) ran against the saved 0.9.36 baseline and the 0.9.46 candidate on the same Mac. Each column reports the median of ten process runs per build on a warm 1 GiB file of repeated 16-byte lines. Run order alternated in groups of baseline, candidate, candidate, baseline.
+
+| Core | CPU for 1,000 snapshots | CPU for 10,000 idle polls | Time to cancellation checkpoint 129 | Peak process RSS |
+| --- | ---: | ---: | ---: | ---: |
+| 0.9.36 | 28.770 ms | 17.755 ms | 1.680 ms | 2.977 MiB |
+| 0.9.46 | 30.805 ms | 18.010 ms | 0.764 ms | 2.844 MiB |
+
+The candidate used about 2.04 µs more CPU per snapshot and 0.026 µs more per idle poll. Search checks for cancellation more frequently now, so the two builds can process different amounts of data before check 129. These timings cannot establish a change in search throughput or keyboard response.
+
+In the release editor benchmark, 100 position lookups on a single 4,200,000-byte line took 35.875 µs with the index and 471.97 ms with the reference scan. The language menu median was 7.459 µs. Warm lexer and Syntect medians were 4.834 µs and 56.834 µs respectively. Quick Look's read and decode medians were 0.014 ms for a warm 4 KiB file and 0.027 ms for the bounded preview of a warm sparse 1 GiB file. Graphical startup, first input, typing, scrolling, cancellation and whole-editor memory still require a desktop session.
+
 ## 1 GiB log benchmark, 2026-12-20
 
 The [benchmark program](examples/log_bench.rs) ran against the [0.9.36 core](https://github.com/0xymg/notepadrr/commit/7d6447ded38ab28f154810ce49de8090cb818ed4) and [0.9.39](https://github.com/0xymg/notepadrr/commit/a779269b0cbe0457d891ffce5ce1a32ec73dc315). Both used the same locked dependencies and arm64 release configuration. The source and manifests for the earlier version matched GitHub. Verify the two builds in separate Cargo target directories. Copy the example into the older checkout before building.

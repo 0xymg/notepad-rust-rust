@@ -34,6 +34,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.46
+
+- Find and Replace give the input fields a full row in narrow windows. Tab and Shift-Tab move between the visible search fields.
+- Go To now reports the same byte position as the status bar in the paged viewer, including UTF-16 files with emoji.
+- The Turkish interface has 180 more translations for dialogs, controls and status messages. Long preference labels can wrap.
+
 ## What's new in 0.9.45
 
 - Enable **Preferences → Editing 1 → Enable virtual space** to place a caret past the end of a line. Click or press Right, then type or paste. The editor adds the spaces and your text in one edit.

@@ -1019,3 +1019,183 @@ Apply restrictions at this size	Bu boyuttan itibaren kısıtlamaları uygula
 Disable syntax highlighting	Sözdizimi vurgulamayı devre dışı bırak
 Disable completion and automatic pairs	Otomatik tamamlama ve eşlemeyi devre dışı bırak
 Disable smart highlighting and tag matching	Akıllı vurgulamayı ve etiket eşlemeyi devre dışı bırak
+Activate	Etkinleştir
+Add a folder…	Klasör ekle…
+Backup folder unavailable	Yedek klasörüne erişilemiyor
+Bookmarks cleared	Yer imleri temizlendi
+Bookmarks require an editable document	Yer imleri için düzenlenebilir bir belge gerekiyor
+Change history cleared	Değişiklik geçmişi temizlendi
+Choose Edit → Modify File Path to link this file on Mac	Dosyayı Mac’te bağlamak için Düzen → Dosya Yolunu Değiştir’i seçin
+Choose a name of 1–512 bytes	1–512 bayt uzunluğunda bir ad seçin
+Choose an editable document	Düzenlenebilir bir belge seçin
+Cleared marked text	Metindeki işaretler temizlendi
+Close Document List	Belge listesini kapat
+Close Document Map	Belge haritasını kapat
+Close dialog	İletişim kutusunu kapat
+Close folder panel	Klasör panelini kapat
+Close function list	İşlev listesini kapat
+Close project panel	Proje panelini kapat
+Close tab	Sekmeyi kapat
+Close the workspace XML tab before saving or choose Save As	Kaydetmeden önce çalışma alanının XML sekmesini kapatın veya Farklı Kaydet’i seçin
+Column Editor requires an editable document	Sütun düzenleyicisi için düzenlenebilir bir belge gerekiyor
+Comparison requires two editable tabs	Karşılaştırmak için iki düzenlenebilir sekme gerekiyor
+Confirm name	Adı onayla
+Could not open another window · tabs restored here	Yeni pencere açılamadı · sekmeler bu pencerede geri yüklendi
+Could not read custom shortcuts	Özel kısayollar okunamadı
+Could not read settings · using defaults	Ayarlar okunamadı · varsayılanlar kullanılıyor
+Could not read syntax styles	Sözdizimi stilleri okunamadı
+Current file is outside the workspace	Geçerli dosya çalışma alanının dışında
+Date and time inserted	Tarih ve saat eklendi
+Document or bookmarks changed. Try again.	Belge veya yer imleri değişti. Yeniden deneyin.
+Document or selection changed. Insert the date again.	Belge veya seçim değişti. Tarihi yeniden ekleyin.
+Document or selection changed. Try again.	Belge veya seçim değişti. Yeniden deneyin.
+Edit large file	Büyük dosyayı düzenle
+Enter a Unicode code point, such as U+1F980 or 129408	U+1F980 veya 129408 gibi bir Unicode kod noktası girin
+Enter a count from 1 to 10,000	1 ile 10.000 arasında bir sayı girin
+Enter a positive line number	Pozitif bir satır numarası girin
+Enter a valid UTF-8 byte offset outside a CRLF pair	CRLF çiftini bölmeyen geçerli bir UTF-8 bayt konumu girin
+File changed. Search the open tab again.	Dosya değişti. Açık sekmede yeniden arayın.
+File is hidden or unavailable in this folder	Dosya gizli veya bu klasörde yok
+Filter symbols	Simgeleri filtrele
+Finding occurrences…	Eşleşmeler aranıyor…
+Finish file operations and close Compare before moving a tab	Sekmeyi taşımadan önce dosya işlemlerini tamamlayıp karşılaştırmayı kapatın
+Finish file operations and close Compare before replacing	Değiştirmeden önce dosya işlemlerini tamamlayıp karşılaştırmayı kapatın
+Finish file operations and close Compare first	Önce dosya işlemlerini tamamlayıp karşılaştırmayı kapatın
+Go to page	Sayfaya git
+I'm going nowhere	Vazgeç
+Invalid date and time format	Tarih ve saat biçimi geçersiz
+Language, extension or file name	Dil, uzantı veya dosya adı
+Line outside the file	Satır dosya sınırlarının dışında
+Loading session…	Oturum yükleniyor…
+Local profile unavailable. Reopen this panel after startup.	Yerel profil kullanılamıyor. Başlatma tamamlanınca paneli yeniden açın.
+Macro cleared	Makro temizlendi
+Macro list changed in another window	Makro listesi başka bir pencerede değişti
+Macro name	Makro adı
+Macro stopped. Edit or recording too large.	Düzenleme veya kayıt çok büyük olduğu için makro durduruldu.
+Macro stopped. Recording too large.	Kayıt çok büyük olduğu için makro durduruldu.
+Macros are being updated in another window	Makrolar başka bir pencerede güncelleniyor
+Move cancelled because the document changed	Belge değiştiği için taşıma iptal edildi
+Moved to Trash	Çöp Sepeti’ne taşındı
+Moved to Trash · new edits kept in this tab	Çöp Sepeti’ne taşındı · yeni düzenlemeler bu sekmede korundu
+No changes to save	Kaydedilecek değişiklik yok
+No closed files to reopen	Yeniden açılacak kapalı dosya yok
+No matching language	Eşleşen dil yok
+No matching tabs to close	Kapatılacak eşleşen sekme yok
+No other match for this selection	Seçimle eşleşen başka metin yok
+No styled text to copy	Kopyalanacak stilli metin yok
+No text with this style	Bu stilde metin yok
+Number of repetitions	Tekrar sayısı
+Open	Aç
+Open Folder as Workspace	Klasörü çalışma alanı olarak aç
+Open two tabs to compare	Karşılaştırmak için iki sekme açın
+Opening editable buffer…	Belge düzenleme için açılıyor…
+PDF exported	PDF dışa aktarıldı
+Paged files are read-only	Sayfalı dosyalar salt okunur
+Preparing document…	Belge hazırlanıyor…
+Press an unused Command or Control combination, or Escape	Kullanılmayan bir Command veya Control kısayoluna ya da Escape tuşuna basın
+Printing and PDF export require an editable document	Yazdırma ve PDF dışa aktarma için düzenlenebilir bir belge gerekiyor
+Project or folder name	Proje veya klasör adı
+Record a macro first	Önce bir makro kaydedin
+Record and stop a macro first	Önce bir makro kaydedip kaydı durdurun
+Recovered an earlier checkpoint	Önceki kurtarma noktası geri yüklendi
+Reload cancelled because the tab changed	Sekme değiştiği için yeniden yükleme iptal edildi
+Remove this definition from every tab?	Bu tanım tüm sekmelerden kaldırılsın mı?
+Result changed. Run the search again.	Sonuç değişti. Aramayı tekrarlayın.
+Result moved or outside the current page	Sonuç taşındı veya geçerli sayfanın dışında
+Review the imported language and save it to enable its rules.	İçe aktarılan dili inceleyip kuralları etkinleştirmek için kaydedin.
+Save a copy or discard your edits before reloading	Yeniden yüklemeden önce bir kopya kaydedin veya değişiklikleri silin
+Save a document before copying its path	Yolu kopyalamadan önce belgeyi kaydedin
+Save cancelled	Kaydetme iptal edildi
+Save changes and finish file operations before monitoring	İzlemeye başlamadan önce değişiklikleri kaydedip dosya işlemlerini tamamlayın
+Save edits, unlock the tab and finish file operations first	Önce değişiklikleri kaydedin, sekmenin kilidini açın ve dosya işlemlerini tamamlayın
+Save this document first	Önce bu belgeyi kaydedin
+Save this tab before monitoring	İzlemeye başlamadan önce bu sekmeyi kaydedin
+Save this tab first	Önce bu sekmeyi kaydedin
+Select an editable document to insert text	Metin eklemek için düzenlenebilir bir belge seçin
+Select text first	Önce metin seçin
+Select text or place the caret in a word	Metni seçin veya imleci bir sözcüğün içine yerleştirin
+Select text to print or export	Yazdırmak veya dışa aktarmak için metin seçin
+Selection changed. Try again.	Seçim değişti. Yeniden deneyin.
+Session cancelled during replacement	Değiştirme sırasında oturum iptal edildi
+Settings apply to this window only	Ayarlar yalnızca bu pencere için geçerli
+Show all recent files	Tüm son dosyaları göster
+Skipped invalid or conflicting shortcuts	Geçersiz veya çakışan kısayollar atlandı
+Sort Tabs	Sekmeleri sırala
+Stop monitoring and finish file operations before changing modes	Modu değiştirmeden önce izlemeyi durdurup dosya işlemlerini tamamlayın
+Stop monitoring before renaming	Yeniden adlandırmadan önce izlemeyi durdurun
+Stopped because the document changed during save	Kaydetme sırasında belge değiştiği için işlem durduruldu
+Syntax highlighting requires an editable tab and the syntax build	Sözdizimi renklendirmesi için düzenlenebilir bir sekme ve sözdizimi destekli sürüm gerekiyor
+Tabs changed. Compare again.	Sekmeler değişti. Yeniden karşılaştırın.
+Text styles require a fully loaded document	Metin stilleri için belgenin tamamı yüklenmiş olmalı
+The active document is read-only	Etkin belge salt okunur
+The document changed. Reopen Column Editor to update its selection.	Belge değişti. Seçimi güncellemek için sütun düzenleyicisini yeniden açın.
+The tab changed while opening the editable buffer	Belge düzenleme için açılırken sekme değişti
+This document is read-only	Bu belge salt okunur
+This tab has no file on disk	Bu sekmenin diskte bir dosyası yok
+Tree limit reached · collapse folders	Ağaç sınırına ulaşıldı · klasörleri daraltın
+U+1F980 or 129408	U+1F980 veya 129408
+Unlock this tab before renaming	Yeniden adlandırmadan önce sekmenin kilidini açın
+Unlock this tab before saving, or use Save a Copy As	Kaydetmeden önce sekmenin kilidini açın veya Kopyasını Farklı Kaydet’i kullanın
+Use Find All or Replace All in a selection	Seçim içinde Tümünü Bul veya Tümünü Değiştir’i kullanın
+Use Find All to search all pages	Tüm sayfalarda aramak için Tümünü Bul’u kullanın
+Use Save to write the edited range to the original file	Düzenlenen aralığı asıl dosyaya yazmak için Kaydet’i kullanın
+Use an editable document after file operations finish	Dosya işlemleri bitince düzenlenebilir bir belge kullanın
+Use an editable document to redact text	Metni gizlemek için düzenlenebilir bir belge kullanın
+Use an editable tab after file operations finish	Dosya işlemleri bitince düzenlenebilir bir sekme kullanın
+Use one selection in an editable document	Düzenlenebilir bir belgede tek bir seçim yapın
+Wait for file operations to finish	Dosya işlemlerinin bitmesini bekleyin
+Wait for replacement to finish	Değiştirmenin bitmesini bekleyin
+Wait for saving to finish	Kaydetmenin bitmesini bekleyin
+Wait for session restore to finish	Oturumun geri yüklenmesini bekleyin
+Wait for settings to load	Ayarların yüklenmesini bekleyin
+Wait for settings to load and stop macro recording first	Önce ayarların yüklenmesini bekleyin ve makro kaydını durdurun
+Wait for startup or replacement to finish	Başlatma veya değiştirme işleminin bitmesini bekleyin
+Wait for the current page	Geçerli sayfayı bekleyin
+Windows	Pencereler
+Workspace limit reached	Çalışma alanı sınırına ulaşıldı
+Workspace ready	Çalışma alanı hazır
+Name:	Adı:
+times	kez
+Path	Yol
+Modified (UTC)	Değişiklik (UTC)
+Close Tabs	Sekmeleri kapat
+Go To…	Git…
+You are here:	Şu anki konum:
+You want to go to:	Hedef konum:
+You can’t go further than:	Son konum:
+Line number	Satır numarası
+Byte offset	Bayt konumu
+Paged file	Sayfalı dosya
+Scanned on demand	Gerektiğinde taranır
+No recent files	Son dosya yok
+Recent files	Son dosyalar
+selected	seçili
+open	açık
+projects	proje
+Enter a page from 1 to {}	1 ile {} arasında bir sayfa girin
+Enter a byte offset from 0 to {}	0 ile {} arasında bir bayt konumu girin
+Enter a line from 1 to {}	1 ile {} arasında bir satır girin
+Collapse	Daralt
+Expand	Genişlet
+First	İlk
+Last	Son
+Tail	Sondan izle
+Editing range	Aralık düzenleniyor
+Edit range	Aralığı düzenle
+other unsaved ranges	diğer kaydedilmemiş aralık
+pages	sayfa
+Expand all folders	Tüm klasörleri genişlet
+Collapse all folders	Tüm klasörleri daralt
+Looking for line {}…	{}. satır aranıyor…
+Large-file editing is enabled	Büyük dosya düzenleme etkin
+Save All finished. New changes remain unsaved	Tümünü Kaydet tamamlandı. Yeni değişiklikler henüz kaydedilmedi
+All changes saved	Tüm değişiklikler kaydedildi
+The file changed on disk. Reload before editing.	Dosya diskte değişti. Düzenlemeden önce yeniden yükleyin.
+Search cancelled	Arama iptal edildi
+This pattern needs the whole file (limit 64 MiB) or a line exceeds the 8 MiB scan window. Use a bounded pattern or search the current page.	Bu desen dosyanın tamamını gerektiriyor (sınır 64 MiB) veya bir satır 8 MiB tarama sınırını aşıyor. Uzunluğu sınırlı bir desen kullanın ya da geçerli sayfada arayın.
+Ext.	Uzt.
+Locate current file	Geçerli dosyayı bul
+Add to	Ekle
+New search	Yeni arama
+Open files	Açık dosyalar
+Saved	Kaydedildi

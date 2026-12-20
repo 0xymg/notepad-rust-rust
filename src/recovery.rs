@@ -523,6 +523,82 @@ mod tests {
     }
 
     #[test]
+    fn killed_after_large_range_checkpoint() {
+        use crate::document::EditJump;
+        use std::os::unix::fs::FileExt;
+        const KEY: &str = "NRR_TEST_RANGE_CHILD";
+        const FIRST: &str = "İzmir 🦀\r\n";
+        const SECOND: &str = "東京\n";
+        if let Some(dir) = std::env::var_os(KEY) {
+            let root = PathBuf::from(dir);
+            let store = Store::open(root.join("profile")).unwrap().store;
+            let file = Source::open_editor(&root.join("log.txt")).unwrap().0;
+            let (start, _, _) = file.edit_large_file().unwrap();
+            let next = start
+                .move_edit_window(FIRST, EditJump::Next)
+                .unwrap()
+                .unwrap();
+            let mut session = sample(SECOND);
+            session.tabs[1].file = Some(next.source);
+            store.checkpoint(2, session, false).unwrap();
+            // The test child has completed an atomic checkpoint but never closes its profile.
+            unsafe {
+                libc::raise(libc::SIGKILL);
+            }
+            panic!("test child did not exit");
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("profile");
+        Store::open(profile.clone())
+            .unwrap()
+            .store
+            .checkpoint(1, sample("previous"), false)
+            .unwrap();
+        let path = tmp.path().join("log.txt");
+        let fixture = fs::File::create_new(&path).unwrap();
+        fixture
+            .write_all_at(&vec![b'x'; 10 * crate::files::PAGE], 0)
+            .unwrap();
+        fixture.set_len(129 << 20).unwrap();
+        drop(fixture);
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "recovery::tests::killed_after_large_range_checkpoint",
+            ])
+            .env(KEY, tmp.path())
+            .status()
+            .unwrap();
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
+        let mut recovered = Store::open(profile.clone()).unwrap();
+        assert_eq!(
+            read(&profile.join(PREVIOUS)).unwrap().tabs[1]
+                .draft
+                .as_deref(),
+            Some("previous")
+        );
+        let tab = recovered.session.tabs.pop().unwrap();
+        let mut file = tab.file.unwrap();
+        assert_eq!(file.pending_ranges(), 1);
+        assert_eq!(tab.draft.as_deref(), Some(SECOND));
+        let end = file.editing_window_end().unwrap();
+        let mut prefix = vec![0; FIRST.len() + SECOND.len() + 1];
+        fs::File::open(&path)
+            .unwrap()
+            .read_exact_at(&mut prefix, 0)
+            .unwrap();
+        assert!(prefix.iter().all(|&b| b == b'x'));
+        file.save_as_encoding(&tab.draft.unwrap(), "UTF-8").unwrap();
+        let saved = fs::File::open(path).unwrap();
+        saved.read_exact_at(&mut prefix, 0).unwrap();
+        assert_eq!(prefix, format!("{FIRST}{SECOND}x").as_bytes());
+        assert_eq!(
+            saved.metadata().unwrap().len(),
+            (129 << 20) - end + (FIRST.len() + SECOND.len()) as u64
+        );
+    }
+
+    #[test]
     fn killed_after_checkpoint() {
         const KEY: &str = "RSPAD_TEST_CHILD_TEMP";
         const BODY: &str = "İzmir\r\n🦀e\u{301}";

@@ -258,7 +258,7 @@ Double-click a row or press Return on a single selection to activate it. Use ⌘
 
 Choose **Settings → Preferences → General → Interface language → Türkçe** to switch the main menus, toolbar tips, welcome screen, core preferences and search controls to Turkish. Return through **Ayarlar → Tercihler → Genel → Arayüz dili → English**. This changes neither syntax mode nor encoding. Some secondary dialogs, system prompts and status text remain in English.
 
-**Import language TSV…** installs one custom interface language. Start with the [German sample](examples/de.tsv). Each UTF-8 line contains an English label, a tab and its translation. Preserve any shortcut suffix. Each label or translation can occupy up to 1,024 bytes and the complete file up to 256 KiB. Missing keys display in English. Duplicate keys and invalid rows abort the import. Switch back to **Custom** after trying a built-in language. Importing another file replaces the custom language.
+**Import language TSV…** installs one custom interface language. Keep one literal `{}` in translated prompts such as `Enter a page from 1 to {}`. The editor inserts the current limit there and falls back to English if the placeholder is missing or repeated. Start with the [German sample](examples/de.tsv). Each UTF-8 line contains an English label, a tab and its translation. Preserve any shortcut suffix. Each label or translation can occupy up to 1,024 bytes and the complete file up to 256 KiB. Missing keys display in English. Duplicate keys and invalid rows abort the import. Switch back to **Custom** after trying a built-in language. Importing another file replaces the custom language.
 
 Open Settings → Preferences… (⌘,) or click the toolbar gear. Drag the title bar to move Preferences within the editor. Each window remembers the position until it closes. Select a category on the left or use the category menu at the top in narrow windows. Most changes apply immediately. **New Document** sets the language, line ending, encoding and word wrap for future blank tabs. It leaves open files and restored drafts alone. Click Close or press Escape to return. **General → Reset preferences** restores the defaults, including the recent file limit. Reducing the limit trims the list immediately. Recovery and custom shortcuts are managed separately.
 
@@ -460,7 +460,7 @@ Binary input is limited to 16 MiB. A Base64 URL can be longer. Hex output is lim
 
 Drag a tab onto a different tab to move it to that position while keeping the same active document. Recent Files shows up to 20 paths by default. Change the limit under **Preferences → Recent Files History**. Set it to zero to stop keeping a recent list. Local recovery saves these paths in the session checkpoint. With recovery off, history stays in memory. Reopen Closed Tab reads the latest disk content from up to 32 recently closed paths in this process. Discarded edits and untitled drafts cannot be reopened. Clear history clears both lists and leaves open tabs alone.
 
-Go To accepts line numbers starting at 1. In editable tabs, Offset accepts zero-based byte positions in the UTF-8 editor buffer. A position inside a multibyte character or a CRLF pair is invalid. In the read-only viewer the editor scans LF boundaries from the start of the file in a background task. Escape cancels the scan. The gutter still shows page-local lines.
+Go To accepts line numbers starting at 1. In editable tabs, Offset accepts zero-based byte positions in the UTF-8 editor buffer. A position inside a multibyte character or a CRLF pair is invalid. In the paged viewer, the current offset in Go To uses the original file bytes, including any byte order mark, just like the status bar. For line jumps the read-only viewer scans LF boundaries from the start of the file in a background task. Escape cancels the scan. The gutter still shows page-local lines.
 
 Use Lines for ascending or descending text and numeric sorting, removing duplicate lines and removing whitespace-only lines. These commands use complete selected lines, or the entire document when the selection is empty. A selection ending at the start of another line excludes that line. Text sort is case-sensitive and uses Unicode order. Numeric sort reads the first whitespace-delimited field as a floating-point number and keeps nonnumeric rows at the end. Duplicate removal keeps the first exact occurrence.
 
@@ -497,6 +497,8 @@ Use GB2312 for the original Simplified Chinese character set and TIS-620 for Tha
 Click a header to sort ascending, click again for descending and a third time to return to tab order. Sorting the list leaves the tab strip unchanged. Right-click the header to toggle **Ext.** or **Path**. The same choices appear in **Preferences → General**.
 
 ### Advanced Find and editing
+
+In windows narrower than 600 points, the search fields sit above the options and action buttons. In wider windows the buttons stay on the right. Use Tab or Shift-Tab to move between search inputs. In Find in Files the order is Find what, Replace with, Filters and Directory. Find in Projects skips Directory. Replace cycles between the two text fields.
 
 Press **⌘F** for Find, **⌥⌘F** for Replace or **⇧⌘F** for Advanced Find. All three open the same movable panel. Switch tabs to keep the current search text. Drag its title bar to reveal the match underneath. Escape closes the panel.
 

@@ -215,7 +215,9 @@ impl Pad {
         self.close_search(cx);
         self.library.close();
         self.dismiss_tools();
-        let field = cx.new(|cx| InputState::new(w, cx).placeholder("Number"));
+        let field = cx.new(|cx| {
+            InputState::new(w, cx).placeholder(i18n::labels(self.settings.prefs.turkish)("Number"))
+        });
         let sub = cx.subscribe_in(&field, w, |pad, _, event: &InputEvent, w, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 pad.jump_to_line(w, cx);
@@ -562,11 +564,12 @@ impl Pad {
         if !self.workspace.visible() {
             return None;
         }
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let button = |title: &'static str| {
             div()
                 .id(title)
                 .role(Role::Button)
-                .aria_label(title)
+                .aria_label(tr(title))
                 .border_1()
                 .border_color(rgb(line))
                 .text_center()
@@ -575,7 +578,7 @@ impl Pad {
                 .cursor_pointer()
                 .rounded_md()
                 .hover(move |s| s.bg(rgb(line)))
-                .child(title)
+                .child(tr(title))
         };
         let mut row = div().flex().items_center().gap_2();
         let mut panel = div()
@@ -594,13 +597,17 @@ impl Pad {
             let (here, limit) = match (jump.mode, page) {
                 (JumpMode::Page, Some(p)) => ((p.index + 1).to_string(), p.count.to_string()),
                 (JumpMode::Offset, Some(p)) => (
-                    (p.start + state.cursor() as u64).to_string(),
+                    page_status::disk_position(state.text(), state.cursor(), t.encoding(), p.start)
+                        .to_string(),
                     p.size.to_string(),
                 ),
                 (JumpMode::Offset, None) => {
                     (state.cursor().to_string(), state.text().len().to_string())
                 }
-                (_, Some(_)) => ("Paged file".to_owned(), "Scanned on demand".to_owned()),
+                (_, Some(_)) => (
+                    tr("Paged file").to_owned(),
+                    tr("Scanned on demand").to_owned(),
+                ),
                 (_, None) => (
                     (state.cursor_position().line + 1).to_string(),
                     state.text().lines_len().to_string(),
@@ -610,13 +617,15 @@ impl Pad {
                 div()
                     .id(label)
                     .role(Role::Button)
-                    .aria_label(label)
+                    .aria_label(tr(label))
                     .aria_selected(value == jump.mode)
-                    .w(px(126.))
+                    .flex_1()
+                    .min_w_0()
                     .cursor_pointer()
                     .child(format!(
-                        "{}  {label}",
-                        if jump.mode == value { "◉" } else { "○" }
+                        "{}  {}",
+                        if jump.mode == value { "◉" } else { "○" },
+                        tr(label)
                     ))
                     .on_click(cx.listener(move |p, _, w, cx| {
                         if let Some(j) = &mut p.workspace.jump {
@@ -633,7 +642,13 @@ impl Pad {
                         }
                     }))
             };
-            let label = |s: &'static str| div().w(px(162.)).flex_shrink_0().child(s);
+            let label = |s: &'static str| {
+                div()
+                    .w(px(128.))
+                    .flex_shrink_0()
+                    .whitespace_normal()
+                    .child(tr(s))
+            };
             let row = || div().flex().items_center().min_h(px(29.)).gap_2();
             let body =
                 div()
@@ -652,15 +667,16 @@ impl Pad {
                         row()
                             .child(label("You want to go to:"))
                             .child(div().flex_1().min_w_0().child(
-                                Input::new(&jump.field).aria_label(match jump.mode {
+                                Input::new(&jump.field).aria_label(tr(match jump.mode {
                                     JumpMode::Line => "Line number",
                                     JumpMode::Offset => "Byte offset",
                                     JumpMode::Page => "Page number",
-                                }),
+                                })),
                             ))
                             .child(
                                 button("Go")
-                                    .w(px(130.))
+                                    .w(px(114.))
+                                    .flex_shrink_0()
                                     .bg(rgb(ink))
                                     .text_color(rgb(soft))
                                     .hover(move |s| s.bg(rgb(ink)).opacity(0.85))
@@ -673,19 +689,26 @@ impl Pad {
                             .child(div().flex_1().truncate().child(limit))
                             .child(
                                 button("I'm going nowhere")
-                                    .w(px(130.))
+                                    .w(px(114.))
+                                    .flex_shrink_0()
                                     .on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
                             ),
                     )
-                    .when(!jump.message.is_empty(), |s| s.child(jump.message.clone()));
+                    .when(!jump.message.is_empty(), |s| {
+                        s.child(i18n::message(&jump.message, self.settings.prefs.turkish))
+                    });
             return Some(self.tool_card("Go To…", 495., body, cx));
         } else {
             row = row
-                .child(div().flex_1().child(if self.workspace.recent.is_empty() {
-                    "No recent files"
-                } else {
-                    "Recent files"
-                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(tr(if self.workspace.recent.is_empty() {
+                            "No recent files"
+                        } else {
+                            "Recent files"
+                        })),
+                )
                 .child(button("Clear history").on_click(cx.listener(|p, _, _, cx| {
                     p.workspace.recent.clear();
                     p.workspace.closed.clear();

@@ -127,7 +127,9 @@ impl Pad {
                                 div()
                                     .id("welcome-history")
                                     .role(Role::Button)
-                                    .aria_label("Show all recent files")
+                                    .aria_label(i18n::labels(self.settings.prefs.turkish)(
+                                        "Show all recent files",
+                                    ))
                                     .text_size(px(12.))
                                     .text_color(rgb(muted))
                                     .cursor_pointer()

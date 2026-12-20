@@ -254,8 +254,11 @@ impl Pad {
         self.dismiss_tools();
         self.library.close();
         self.close_search(cx);
-        let field =
-            cx.new(|cx| InputState::new(w, cx).placeholder("Language, extension or file name"));
+        let field = cx.new(|cx| {
+            InputState::new(w, cx).placeholder(i18n::labels(self.settings.prefs.turkish)(
+                "Language, extension or file name",
+            ))
+        });
         let sub = cx.subscribe_in(&field, w, |p, f, event: &InputEvent, w, cx| match event {
             InputEvent::PressEnter { .. } => {
                 let query = f.read(cx).value();
@@ -325,7 +328,11 @@ impl Pad {
                 .flex_col()
                 .p_2()
                 .gap_1()
-                .child(Input::new(&picker.field).aria_label("Language, extension or file name"))
+                .child(Input::new(&picker.field).aria_label(i18n::labels(
+                    self.settings.prefs.turkish,
+                )(
+                    "Language, extension or file name"
+                )))
                 .child(
                     div()
                         .id("language-results")
@@ -336,7 +343,11 @@ impl Pad {
                                 .flex()
                                 .flex_col()
                                 .when(empty, |s| {
-                                    s.child(div().px_2().py_2().child("No matching language"))
+                                    s.child(div().px_2().py_2().child(i18n::labels(
+                                        self.settings.prefs.turkish,
+                                    )(
+                                        "No matching language"
+                                    )))
                                 })
                                 .children(modes.into_iter().enumerate().map(|(i, item)| {
                                     let (id, label) = item;

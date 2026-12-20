@@ -21,6 +21,31 @@ impl TabKind {
     }
 }
 
+impl TabKind {
+    fn fields(self) -> &'static [Field] {
+        use Field::{Directory, Filters, Find as Needle, Replace as Replacement};
+        match self {
+            Replace | Self::CharacterRange => &[Needle, Replacement],
+            Files => &[Needle, Replacement, Filters, Directory],
+            Projects => &[Needle, Replacement, Filters],
+            Find | Mark | Incremental | Self::Results => &[Needle],
+        }
+    }
+
+    fn next_field(self, focused: Field, reverse: bool) -> Option<Field> {
+        let fields = self.fields();
+        let i = fields.iter().position(|f| *f == focused)?;
+        let step = if reverse { fields.len() - 1 } else { 1 };
+        (fields.len() > 1).then(|| fields[(i + step) % fields.len()])
+    }
+}
+
+fn stack_fields(width: Pixels) -> bool {
+    // At smaller widths a history menu and the directory buttons would
+    // leave too little room for typing alongside the action column.
+    width < px(584.)
+}
+
 impl Panel {
     fn bounds(&self, w: &Window) -> Bounds<Pixels> {
         let viewport = w.viewport_size();
@@ -44,9 +69,9 @@ impl Panel {
         }
         let width = px(656.).min((viewport.width - px(16.)).max(px(0.)));
         let height = px(match self.tab {
-            Projects => 466.,
             TabKind::Results => 326.,
-            _ => 438.,
+            _ if stack_fields(width) => 568.,
+            _ => 466.,
         })
         .min((viewport.height - px(16.)).max(px(0.)));
         let max_x = (viewport.width - width - px(8.)).max(px(8.));
@@ -146,6 +171,8 @@ fn option(
         .items_center()
         .gap_2()
         .min_h(px(21.))
+        .min_w_0()
+        .max_w_full()
         .cursor_pointer()
         .hover(move |s| s.bg(rgb(line)))
         .child(
@@ -166,7 +193,7 @@ fn option(
                     s.bg(rgb(ink)).text_color(rgb(bg)).child("✓")
                 }),
         )
-        .child(label)
+        .child(div().min_w_0().whitespace_normal().child(label))
         .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
         .on_click(cx.listener(move |pad, _, w, cx| {
             if let Some(panel) = &mut pad.find {
@@ -226,6 +253,7 @@ fn field(label: &'static str, input: impl IntoElement, narrow: bool) -> Div {
             div()
                 .flex_shrink_0()
                 .w(label_width(narrow))
+                .whitespace_normal()
                 .text_right()
                 .child(label),
         )
@@ -233,6 +261,27 @@ fn field(label: &'static str, input: impl IntoElement, narrow: bool) -> Div {
 }
 
 impl Pad {
+    fn cycle_find_field(&mut self, reverse: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = self.find.as_ref() else {
+            return;
+        };
+        let Some(next) = panel
+            .tab
+            .fields()
+            .iter()
+            .find(|f| f.input(panel).focus_handle(cx).is_focused(w))
+            .and_then(|field| panel.tab.next_field(*field, reverse))
+        else {
+            return;
+        };
+        next.input(panel).update(cx, |field, cx| {
+            field.focus(w, cx);
+            field.select_all(w, cx);
+        });
+        w.prevent_default();
+        cx.stop_propagation();
+    }
+
     fn extra_panel(
         &self,
         panel: &Panel,
@@ -244,6 +293,12 @@ impl Pad {
         let tr = i18n::labels(self.settings.prefs.turkish);
         let frame = div()
             .id("extra-search")
+            .capture_action(
+                cx.listener(|p, _: &input::IndentInline, w, cx| p.cycle_find_field(false, w, cx)),
+            )
+            .capture_action(
+                cx.listener(|p, _: &input::OutdentInline, w, cx| p.cycle_find_field(true, w, cx)),
+            )
             .track_focus(extra.focus())
             .role(Role::Dialog)
             .aria_label(tr(panel.tab.title()))
@@ -498,6 +553,8 @@ impl Pad {
             );
         let tabs = div()
             .id("find-tabs")
+            .max_h(px(82.))
+            .overflow_y_scroll()
             .role(Role::TabList)
             .flex()
             .flex_wrap()
@@ -514,6 +571,8 @@ impl Pad {
                         div()
                             .id(kind.title())
                             .role(Role::Tab)
+                            .max_w_full()
+                            .whitespace_normal()
                             .flex_shrink_0()
                             .aria_label(tr(kind.title()))
                             .aria_selected(active)
@@ -565,7 +624,7 @@ impl Pad {
                 narrow,
             ));
         }
-        let mut fields = div().flex().flex_col().gap_1().child(
+        let mut fields = div().flex().flex_col().flex_shrink_0().gap_1().child(
             div()
                 .flex()
                 .items_center()
@@ -635,10 +694,10 @@ impl Pad {
                 {
                     name.clone()
                 } else {
-                    "Add files or folders…".into()
+                    tr("Add files or folders…").into()
                 };
                 let extra = if slot.workspace.items.len() > 1 {
-                    format!("{} projects", slot.workspace.items.len())
+                    format!("{} {}", slot.workspace.items.len(), tr("projects"))
                 } else {
                     String::new()
                 };
@@ -658,7 +717,11 @@ impl Pad {
                             div()
                                 .id(("project-source", i))
                                 .role(Role::Button)
-                                .aria_label(format!("Add to {}", projects::NAMES[i]))
+                                .aria_label(format!(
+                                    "{} · {}",
+                                    tr("Add to"),
+                                    tr(projects::NAMES[i])
+                                ))
                                 .flex_1()
                                 .min_w_0()
                                 .cursor_pointer()
@@ -885,12 +948,14 @@ impl Pad {
         }
         let mut checks = Some(checks);
         let side_checks = if disk { checks.take() } else { None };
+        let stacked = stack_fields(bounds.size.width) && !refining;
+        let mut fields = Some(fields);
         let left = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
-            .child(fields)
+            .children(if stacked { None } else { fields.take() })
             .child(
                 div()
                     .flex()
@@ -1147,12 +1212,30 @@ impl Pad {
                     .min_h(px(if refining { 250. } else { 311. }))
                     .p(form_spacing(bounds.size.width))
                     .gap(form_spacing(bounds.size.width))
-                    .child(left)
-                    .child(right),
+                    .flex_col()
+                    .children(fields)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .gap(form_spacing(bounds.size.width))
+                            .child(left)
+                            .child(right),
+                    ),
             );
         Some(
             div()
                 .id("search-dialog")
+                .capture_action(
+                    cx.listener(|p, _: &input::IndentInline, w, cx| {
+                        p.cycle_find_field(false, w, cx)
+                    }),
+                )
+                .capture_action(
+                    cx.listener(|p, _: &input::OutdentInline, w, cx| {
+                        p.cycle_find_field(true, w, cx)
+                    }),
+                )
                 .when(fade, |s| {
                     s.opacity(panel.opacity.read(cx).value().start() / 100.)
                 })
@@ -1222,17 +1305,57 @@ impl Pad {
 
 #[cfg(test)]
 mod layout_tests {
-    use super::{action_width, form_spacing, label_width, px};
+    use super::{
+        Field, TabKind, TabKind::*, action_width, form_spacing, label_width, px, stack_fields,
+    };
+    #[test]
+    fn tab_order_only_visits_visible_search_inputs() {
+        for kind in [
+            Find,
+            Replace,
+            Files,
+            Projects,
+            Mark,
+            Incremental,
+            TabKind::CharacterRange,
+            TabKind::Results,
+        ] {
+            let fields = kind.fields();
+            for &field in fields {
+                if fields.len() == 1 {
+                    assert_eq!(kind.next_field(field, false), None);
+                } else {
+                    let next = kind.next_field(field, false).unwrap();
+                    assert_ne!(next, field);
+                    assert_eq!(kind.next_field(next, true), Some(field));
+                }
+            }
+        }
+        assert_eq!(
+            Files.next_field(Field::Filters, false),
+            Some(Field::Directory)
+        );
+        assert_eq!(Files.next_field(Field::Find, true), Some(Field::Directory));
+        assert_eq!(
+            Projects.next_field(Field::Filters, false),
+            Some(Field::Find)
+        );
+        assert_eq!(Projects.next_field(Field::Directory, false), None);
+        assert_eq!(Replace.next_field(Field::Find, false), Some(Field::Replace));
+    }
     #[test]
     fn find_form_fits_minimum_and_regular_windows() {
-        for (window, narrow) in [(440., true), (900., false)] {
+        for window in (440..=1000).map(|v| v as f32) {
+            let narrow = window - 16. < 560.;
             let width = px(656.).min(px(window - 16.));
             // Account for both insets, the column gap and the field's own controls.
             let input = width
-                - form_spacing(width) * 3.
-                - action_width(narrow)
+                - form_spacing(width) * 2.
+                - if stack_fields(width) {px(0.)} else {action_width(narrow)+form_spacing(width)}
                 - label_width(narrow)
-                - px(24.);
+                - px(10.) // dialog borders and label gap
+                - px(24.) // history menu
+                - px(72.); // directory buttons and their gaps
             assert!(input >= px(160.));
         }
     }

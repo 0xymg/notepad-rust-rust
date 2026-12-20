@@ -2184,6 +2184,7 @@ impl Render for Pad {
             .children(self.monitor_bar(colors, cx))
             .children(page.filter(|_| !current.following()).map(|page| {
                 let file = current.file.as_ref().expect("page has a source");
+                let tr = i18n::labels(self.settings.prefs.turkish);
                 let previous = file.can_go_back();
                 let next = file.can_go_forward();
                 div()
@@ -2202,25 +2203,34 @@ impl Render for Pad {
                             .min_w_0()
                             .truncate()
                             .role(Role::Button)
-                            .aria_label("Go to page")
+                            .aria_label(tr("Go to page"))
                             .cursor_pointer()
                             .hover(move |s| s.underline())
                             .on_click(cx.listener(|p, _, w, cx| p.go_page(w, cx)))
                             .child(if current.monitor.as_ref().is_some_and(|m| m.at_tail()) {
-                                format!("Read only   ·   Tail   ·   {} pages", page.count)
+                                format!(
+                                    "{}   ·   {}   ·   {} {}",
+                                    tr("Read only"),
+                                    tr("Tail"),
+                                    page.count,
+                                    tr("pages")
+                                )
                             } else {
                                 format!(
-                                    "{}   ·   Page {} of {}   ·   {:.2} MiB",
+                                    "{}   ·   {} {} / {}   ·   {:.2} MiB",
                                     if file.pending_ranges() > 0 {
                                         format!(
-                                            "Editing · {} other unsaved range(s)",
-                                            file.pending_ranges()
+                                            "{} · {} {}",
+                                            tr("Editing range"),
+                                            file.pending_ranges(),
+                                            tr("other unsaved ranges")
                                         )
                                     } else if file.editing_window() {
-                                        "Editing range".to_string()
+                                        tr("Editing range").to_string()
                                     } else {
-                                        "Read only".to_string()
+                                        tr("Read only").to_string()
                                     },
+                                    tr("Page"),
                                     if page.extra_pages != 0 {
                                         format!(
                                             "{}–{}",
@@ -2247,13 +2257,13 @@ impl Render for Pad {
                                     .py_1()
                                     .rounded_md()
                                     .role(Role::Button)
-                                    .aria_label("Edit large file")
+                                    .aria_label(tr("Edit large file"))
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(rgb(line)))
                                     .child(if page.size > rspad::document::LARGE_EDIT_LIMIT {
-                                        "Edit range"
+                                        tr("Edit range")
                                     } else {
-                                        "Edit"
+                                        tr("Edit")
                                     })
                                     .on_click(cx.listener(|p, _, w, cx| p.edit_large_file(w, cx))),
                             )
@@ -2269,8 +2279,13 @@ impl Render for Pad {
                             ]
                             .into_iter()
                             .map(|(label, dir, enabled)| {
-                                let button =
-                                    div().id(label).px_2().py_1().rounded_md().child(label);
+                                let button = div()
+                                    .id(label)
+                                    .aria_label(tr(label))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .child(tr(label));
                                 if enabled && !current.reading {
                                     button.cursor_pointer().hover(|s| s.bg(rgb(line))).on_click(
                                         cx.listener(move |p, _, w, cx| p.navigate(dir, w, cx)),

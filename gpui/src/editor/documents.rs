@@ -244,13 +244,15 @@ impl Pad {
                     .flex_1()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Document List"),
+                    .child(i18n::labels(self.settings.prefs.turkish)("Document List")),
             )
             .child(
                 div()
                     .id("close-document-list")
                     .role(Role::Button)
-                    .aria_label("Close Document List")
+                    .aria_label(i18n::labels(self.settings.prefs.turkish)(
+                        "Close Document List",
+                    ))
                     .cursor_pointer()
                     .px_1()
                     .rounded_sm()
@@ -258,6 +260,7 @@ impl Pad {
                     .child("×")
                     .on_click(cx.listener(|p, _, _, cx| p.toggle_documents(cx))),
             );
+        let tr = i18n::labels(prefs.turkish);
         let column = |name: &'static str, col: Column| {
             let suffix = match sort {
                 Some((c, d)) if c == col => {
@@ -272,7 +275,7 @@ impl Pad {
             div()
                 .id(name)
                 .role(Role::Button)
-                .aria_label(format!("Sort by {name}"))
+                .aria_label(format!("{} · {}", tr("Sort By"), tr(name)))
                 .cursor_pointer()
                 .when(col == Column::Extension, |s| s.w(px(53.)))
                 .when(col != Column::Extension, |s| s.flex_1().min_w_0())
@@ -283,7 +286,7 @@ impl Pad {
                 .flex()
                 .items_center()
                 .hover(move |s| s.bg(rgb(line)))
-                .child(div().truncate().child(format!("{name}{suffix}")))
+                .child(div().truncate().child(format!("{}{suffix}", tr(name))))
                 .on_click(cx.listener(move |p, _, _, cx| {
                     p.documents.cycle(col);
                     cx.notify();
@@ -307,7 +310,7 @@ impl Pad {
             .context_menu(move |menu, _, _| {
                 let item = |label: &'static str, value: bool, action: Change| {
                     let weak = weak.clone();
-                    PopupMenuItem::new(label)
+                    PopupMenuItem::new(tr(label))
                         .checked(value)
                         .on_click(move |_, w, cx| {
                             let _ = weak.update(cx, |p, cx| p.change_settings(action, w, cx));

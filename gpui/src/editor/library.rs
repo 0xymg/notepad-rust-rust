@@ -184,7 +184,10 @@ impl Pad {
         self.close_search(cx);
         self.library.count = Some(cx.new(|cx| InputState::new(w, cx).default_value("1")));
         self.library.until_end = false;
-        let name = cx.new(|cx| InputState::new(w, cx).placeholder("Macro name"));
+        let name = cx.new(|cx| {
+            InputState::new(w, cx)
+                .placeholder(i18n::labels(self.settings.prefs.turkish)("Macro name"))
+        });
         self.library.enter = Some(cx.subscribe(&name, |pad, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 pad.save_recording(cx);
@@ -386,18 +389,19 @@ impl Pad {
                 })
                 .child(tr(id))
         };
-        let mut head = div()
-            .flex()
-            .gap_2()
-            .flex_wrap()
-            .items_center()
-            .child("Name:")
-            .child(
-                div()
-                    .max_w(px(280.))
-                    .flex_1()
-                    .child(Input::new(name).aria_label("Macro name")),
-            );
+        let mut head =
+            div()
+                .flex()
+                .gap_2()
+                .flex_wrap()
+                .items_center()
+                .child(i18n::labels(self.settings.prefs.turkish)("Name:"))
+                .child(
+                    div().max_w(px(280.)).flex_1().child(
+                        Input::new(name)
+                            .aria_label(i18n::labels(self.settings.prefs.turkish)("Macro name")),
+                    ),
+                );
         if let Some((edit, _)) = &self.library.editing {
             let title = match edit {
                 NameEdit::Rename => "Rename",
@@ -436,11 +440,13 @@ impl Pad {
             .child(
                 div().w(px(76.)).child(
                     Input::new(self.library.count.as_ref()?)
-                        .aria_label("Number of repetitions")
+                        .aria_label(i18n::labels(self.settings.prefs.turkish)(
+                            "Number of repetitions",
+                        ))
                         .readonly(self.library.until_end),
                 ),
             )
-            .child("times")
+            .child(i18n::labels(self.settings.prefs.turkish)("times"))
             .child(
                 button("Until end of file", self.library.until_end).on_click(cx.listener(
                     |p, _, _, cx| {
@@ -468,7 +474,7 @@ impl Pad {
             .child(head)
             .child(playback)
             .when(!self.library.message.is_empty(), |p| {
-                p.child(div().child(self.library.message.clone()))
+                p.child(div().child(i18n::message(&self.library.message,self.settings.prefs.turkish)))
             })
             .child(
                 div()

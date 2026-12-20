@@ -2,7 +2,7 @@
 
 Track open work, acceptance cases and completion evidence in the [release plan](../ROADMAP.md). This document preserves the comparison and regression scenarios for each build.
 
-Reference snapshot for NotepadRR 0.9.45, build 66, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.46, build 67, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -15,6 +15,13 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | Clipboard | Paste binary data containing NUL bytes. | The text buffer displays a reversible Base64 data URL. Hex remains a separate command. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Search layout and language checks in 0.9.46
+
+- Compare Find, Replace, Find in Files, Find in Projects and Mark with the [reference search dialog](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/FindReplaceDlg.rc). At regular width the actions sit to the right of the fields. At 440 points the fields move above the two columns to leave room for history and folder controls. The layout test checks the input width budget at each whole point from 440 to 1,000. It does not measure rendered text.
+- On a graphical Mac, capture both widths in light and dark mode. Check switching tabs, clicking each field, Tab and Shift-Tab, opening a result search and pressing Escape. Verify that focus returns to the previous input or results. Repeat with Turkish and the [German sample](examples/de.tsv). In Preferences check wrapping, scrolling and dragging with long labels. These visual and keyboard checks remain open.
+- Open a paged UTF-16 file containing a BOM and an emoji. Compare the current offset in Go To with the status bar after the emoji. Repeat with Windows-1254 and a Turkish character. The shared byte conversion and translated numeric limits have automated coverage.
+- Recovery tests now force a child process to quit after checkpointing two edited ranges of a 129 MiB file. Check the previous session, both drafts, the untouched source before saving and the saved prefix and length afterward.
 
 ### Virtual space and print checks in 0.9.45
 
