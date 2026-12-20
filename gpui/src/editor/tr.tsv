@@ -975,3 +975,20 @@ DELIMITERS7	SINIRLAYICILAR 7
 KEYWORDS8	ANAHTAR SÖZCÜKLER 8
 DELIMITERS8	SINIRLAYICILAR 8
 Choose a folder	Klasör seçin
+Copy Selected Line(s)	Seçili satırları kopyala
+Copy Selected Pathname(s)	Seçili dosya yollarını kopyala
+Open Selected Pathname(s)	Seçili dosyaları aç
+Clear all results	Tüm sonuçları temizle
+Purge for every search	Her aramada geçmişi temizle
+Word wrap long lines in results	Sonuçlardaki uzun satırları kaydır
+Prefer disk over open documents in this window	Bu penceredeki açık belgeler yerine diskteki içeriği ara
+Results exceed 16 MiB. Select fewer lines.	Sonuçlar 16 MiB sınırını aşıyor. Daha az satır seçin.
+Copying results…	Sonuçlar kopyalanıyor…
+Results copied	Sonuçlar kopyalandı
+No file paths in this selection	Seçimde dosya yolu yok
+Cannot represent this path as text	Bu dosya yolu metin olarak gösterilemiyor
+File paths copied	Dosya yolları kopyalandı
+Open selected files?	Seçilen dosyalar açılsın mı?
+Macros require an editable tab and one cursor	Makrolar için düzenlenebilir bir sekme ve tek bir imleç gerekiyor
+Macro clipboard limit is 1 MiB	Makrolar için pano sınırı 1 MiB
+Select clipboard text up to 1 MiB	En fazla 1 MiB pano metni seçin

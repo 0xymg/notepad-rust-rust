@@ -3,7 +3,8 @@
 use super::{Bindings, Command, run_id, tools};
 use roxmltree::Node;
 use rspad::recovery::macros::{
-    self, Motion, Saved, SearchMode, SearchOperation, SearchStep, Step, TextCommand,
+    self, ClipboardAction, Motion, Saved, SearchMode, SearchOperation, SearchStep, Step,
+    TextCommand,
 };
 use std::fmt::Write;
 
@@ -345,6 +346,13 @@ fn decode(records: &[Record]) -> Result<Vec<Step>> {
             return Err("Incomplete search".into());
         }
         let step = match (r.kind, r.msg, r.w, r.l) {
+            (0, 2177..=2179, 0, 0) if r.text.is_empty() => Step::Clipboard {
+                clipboard: match r.msg {
+                    2177 => ClipboardAction::Cut,
+                    2178 => ClipboardAction::Copy,
+                    _ => ClipboardAction::Paste,
+                },
+            },
             (1, 2170, 0, 0) => Step::Type {
                 typed: r.text.clone(),
             },
@@ -408,6 +416,13 @@ fn encode(steps: &[Step]) -> Result<Vec<Record>> {
                 r.kind = 1;
                 r.msg = 2170;
                 r.text = typed.clone();
+            }
+            Step::Clipboard { clipboard } => {
+                r.msg = match clipboard {
+                    ClipboardAction::Cut => 2177,
+                    ClipboardAction::Copy => 2178,
+                    ClipboardAction::Paste => 2179,
+                }
             }
             Step::Erase { backspace } => r.msg = if *backspace { 2326 } else { 2180 },
             Step::Move {
@@ -669,6 +684,18 @@ mod tests {
     </Macro></Macros>
     <UserDefinedCommands><Command name="Test" Ctrl="yes" Alt="no" Shift="no" Key="117">/bin/echo &quot;hi &amp; bye&quot;</Command></UserDefinedCommands>
     </NotepadPlus>"#;
+    #[test]
+    fn clipboard_actions_round_trip_without_text() {
+        use super::{ClipboardAction::*, Step, decode, encode};
+        let steps = [Copy, Cut, Paste].map(|clipboard| Step::Clipboard { clipboard });
+        let records = encode(&steps).unwrap();
+        assert_eq!(
+            records.iter().map(|r| r.msg).collect::<Vec<_>>(),
+            [2178, 2177, 2179]
+        );
+        assert!(records.iter().all(|r| r.text.is_empty()));
+        assert_eq!(decode(&records).unwrap(), steps);
+    }
     #[test]
     fn xml_round_trip_and_cancel() {
         let catalog = super::super::commands();

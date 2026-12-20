@@ -7,6 +7,7 @@ use rspad::recovery::macros::{
 };
 use rspad::search::Query;
 
+pub(super) use rspad::recovery::macros::ClipboardAction;
 const SEARCH_BUDGET: usize = 64 * 1024 * 1024;
 
 #[derive(Default)]
@@ -27,6 +28,7 @@ struct Recording {
 
 // Moves and deletions count Unicode scalars, never byte offsets from another document.
 struct Patch {
+    clipboard: Option<String>,
     range: Range<usize>,
     replacement: String,
     selection: Range<usize>,
@@ -52,12 +54,25 @@ impl Repeat {
 
 // Simulate all edits before touching the editor. Track the prefix and suffix
 // that stayed unchanged, then submit one atomic replacement for Undo.
+#[cfg(test)]
 fn simulate(
     original: &Rope,
     selection: Range<usize>,
     steps: &[Step],
     repeat: Repeat,
 ) -> Option<Patch> {
+    simulate_with_clipboard(original, selection, steps, repeat, None)
+}
+
+fn simulate_with_clipboard(
+    original: &Rope,
+    selection: Range<usize>,
+    steps: &[Step],
+    repeat: Repeat,
+    mut clipboard: Option<String>,
+) -> Option<Patch> {
+    let mut wrote_clipboard = false;
+    let mut copied_bytes = 0;
     if steps.is_empty()
         || matches!(repeat, Repeat::Count(0 | 10001..))
         || !editor_boundary(original, selection.start)
@@ -92,6 +107,28 @@ fn simulate(
                 anchor = None;
             }
             match step {
+                Step::Clipboard { clipboard: action } => match action {
+                    ClipboardAction::Copy | ClipboardAction::Cut => {
+                        copied_bytes += state.selection.len();
+                        if state.selection.is_empty()
+                            || copied_bytes > SEARCH_BUDGET
+                            || state.selection.len() > LIMIT
+                        {
+                            return None;
+                        }
+                        clipboard = Some(state.work.slice(state.selection.clone()).to_string());
+                        wrote_clipboard = true;
+                        if *action == ClipboardAction::Cut {
+                            state.replace(state.selection.clone(), "", false)?;
+                        }
+                    }
+                    ClipboardAction::Paste => {
+                        let value = clipboard
+                            .as_deref()
+                            .filter(|v| !v.is_empty() && v.len() <= LIMIT && !v.contains('\0'))?;
+                        state.replace(state.selection.clone(), value, false)?;
+                    }
+                },
                 Step::Move { motion, extend } => state.navigate(motion, *extend, &mut anchor)?,
                 Step::Type { typed } => state.replace(state.selection.clone(), typed, false)?,
                 Step::Erase { backspace } => {
@@ -179,6 +216,7 @@ fn simulate(
         )
     };
     Some(Patch {
+        clipboard: if wrote_clipboard { clipboard } else { None },
         runs,
         range,
         replacement,
@@ -510,6 +548,72 @@ impl Pad {
         self.tape.steps.push(step);
     }
 
+    /// Intercept only single-selection recording. Capture the operation, never its payload.
+    pub(super) fn record_clipboard(
+        &mut self,
+        action: ClipboardAction,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(recording) = &self.tape.source else {
+            cx.propagate();
+            return;
+        };
+        let Some(tab) = self.tabs.get(self.active).filter(|tab| {
+            tab.editor.entity_id() == recording.id && tab.editor.focus_handle(cx).is_focused(w)
+        }) else {
+            cx.propagate();
+            return;
+        };
+        cx.stop_propagation();
+        let editor = tab.editor.clone();
+        let state = editor.read(cx);
+        if tab.read_only
+            || !state.is_editable()
+            || state.selections().len() != 1
+            || !state.is_copyable()
+        {
+            self.status = "Macros require an editable tab and one cursor".into();
+            cx.notify();
+            return;
+        }
+        let selection = state.selected_range();
+        let replacement = match action {
+            ClipboardAction::Copy | ClipboardAction::Cut => {
+                if selection.is_empty() {
+                    return;
+                }
+                if selection.len() > LIMIT {
+                    self.status = "Macro clipboard limit is 1 MiB".into();
+                    cx.notify();
+                    return;
+                }
+                let text = state.text().slice(selection).to_string();
+                panels::remember_clipboard(&text, cx);
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                (action == ClipboardAction::Cut).then(String::new)
+            }
+            ClipboardAction::Paste => {
+                let Some(text) = cx
+                    .read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .filter(|s| !s.is_empty() && !s.contains('\0') && s.len() <= LIMIT)
+                else {
+                    self.status = "Select clipboard text up to 1 MiB".into();
+                    cx.notify();
+                    return;
+                };
+                Some(text)
+            }
+        };
+        let edited = replacement.is_some();
+        if let Some(text) = replacement {
+            editor.update(cx, |state, cx| state.replace(text, w, cx));
+        }
+        self.capture_command(&editor, Step::Clipboard { clipboard: action }, edited, cx);
+        cx.notify();
+    }
+
     fn macro_editor(&mut self, cx: &mut Context<Self>) -> Option<Entity<EditorState>> {
         if let Some(tab) = self.tabs.get(self.active)
             && !tab.reading
@@ -603,10 +707,26 @@ impl Pad {
         let revision = self.tabs[self.active].revision;
         let library = self.library.visible();
         let steps = steps.to_vec();
+        // Read only if a paste can occur before an internal copy or cut.
+        let first = steps.iter().find_map(|s| {
+            if let Step::Clipboard { clipboard } = s {
+                Some(*clipboard)
+            } else {
+                None
+            }
+        });
+        let clipboard = if first == Some(ClipboardAction::Paste) {
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .filter(|s| s.len() <= LIMIT)
+        } else {
+            None
+        };
         self.status = "Running macro…".into();
         cx.notify();
         let job = cx.background_spawn(async move {
-            let result = simulate(&text, selection.clone(), &steps, repeat);
+            let result =
+                simulate_with_clipboard(&text, selection.clone(), &steps, repeat, clipboard);
             (selection, result)
         });
         self.tape.pending = Some(cx.spawn_in(w, async move |view, cx| {
@@ -658,6 +778,11 @@ impl Pad {
             if patch.runs == 1 { "" } else { "s" }
         );
         let changed = state.text().slice(patch.range.clone()) != patch.replacement.as_str();
+        // Publish the last simulated copy only after all steps and revision checks succeed.
+        if let Some(text) = patch.clipboard {
+            panels::remember_clipboard(&text, cx);
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
         self.status = status.clone();
         self.library.close();
         self.close_search(cx);
@@ -688,6 +813,27 @@ mod tests {
     use super::{Patch, Repeat, Rope, SearchOperation, SearchStep, Step, simulate};
     use rspad::recovery::macros::SearchMode;
 
+    #[test]
+    fn clipboard_steps_resolve_at_playback_and_commit_only_on_success() {
+        use super::{ClipboardAction::*, simulate_with_clipboard};
+        let text = Rope::from("a🦀b");
+        let op = |clipboard| Step::Clipboard { clipboard };
+        let run = |steps: &[Step], paste: &str| {
+            simulate_with_clipboard(&text, 1..5, steps, Repeat::Count(1), Some(paste.into()))
+        };
+        for value in ["different", "şu an"] {
+            let patch = run(&[op(Paste)], value).unwrap();
+            assert_eq!(patch.replacement, value);
+            assert!(patch.clipboard.is_none());
+        }
+        let patch = run(&[op(Cut), op(Paste)], "unused").unwrap();
+        assert_eq!(patch.replacement, "🦀");
+        assert_eq!(patch.clipboard.as_deref(), Some("🦀"));
+        assert!(run(&[op(Cut), op(Copy)], "unused").is_none());
+        assert!(run(&[op(Paste)], "").is_none());
+        assert!(run(&[op(Paste)], "a\0b").is_none());
+        assert!(run(&[op(Paste)], &"a".repeat(super::LIMIT + 1)).is_none());
+    }
     fn replay(original: &Rope, origin: usize, steps: &[Step]) -> Option<Patch> {
         simulate(original, origin..origin, steps, Repeat::Count(1))
     }

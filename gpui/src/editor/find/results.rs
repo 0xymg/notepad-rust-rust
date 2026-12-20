@@ -6,6 +6,8 @@ use gpui_kit::component::{
     menu::{ContextMenuExt, PopupMenuItem},
     tooltip::Tooltip,
 };
+mod clipboard;
+mod paths;
 mod refine;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,6 +39,7 @@ pub(in crate::editor) struct Results {
     cursor: usize,
     folded: bool,
     scroll: UniformListScrollHandle,
+    wrapped: Option<ListState>,
 }
 
 impl Results {
@@ -102,6 +105,26 @@ impl Results {
                 }
             }
         }
+        if let Some(state) = &self.wrapped {
+            if state.item_count() != self.view.len() {
+                state.reset(self.view.len());
+            }
+        } else {
+            self.wrapped = Some(ListState::new(
+                self.view.len(),
+                ListAlignment::Top,
+                px(120.),
+            ));
+        }
+    }
+    fn reveal_cursor(&self) {
+        self.scroll
+            .scroll_to_item(self.cursor, ScrollStrategy::Nearest);
+        if let Some(state) = &self.wrapped
+            && !self.view.is_empty()
+        {
+            state.scroll_to_reveal_item(self.cursor)
+        }
     }
     fn adjacent(&self, back: bool) -> Option<usize> {
         let n = self.rows.len();
@@ -130,7 +153,7 @@ impl Results {
             .iter()
             .position(|&v| matches!(v,Entry::Hit(start,end) if (start..end).contains(&index)))?;
         self.cursor = pos;
-        self.scroll.scroll_to_item(pos, ScrollStrategy::Nearest);
+        self.reveal_cursor();
         Some(row)
     }
 }
@@ -171,24 +194,17 @@ impl Results {
         }
     }
 
-    fn copy_text(&self, all: bool) -> String {
-        use std::fmt::Write;
+    fn copy_rows(&self, all: bool) -> Vec<Row> {
         let range = if all {
             0..self.rows.len()
         } else {
             self.scope()
         };
-        let mut out = String::new();
-        let mut last = None;
-        for row in &self.rows[range] {
-            let key = (&row.target, row.hit.line);
-            if self.one_per_line && last == Some(key) {
-                continue;
-            }
-            last = Some(key);
-            let _ = writeln!(out, "{}:{}: {}", row.label, row.hit.line, row.hit.preview);
+        let mut rows = self.rows[range].to_vec();
+        if self.one_per_line {
+            rows.dedup_by(|a, b| a.target == b.target && a.hit.line == b.hit.line);
         }
-        out
+        rows
     }
 
     fn remove_selection(&mut self) {
@@ -238,9 +254,7 @@ impl Results {
         }
         updated.rebuild();
         updated.cursor = self.cursor.min(updated.view.len() - 1);
-        updated
-            .scroll
-            .scroll_to_item(updated.cursor, ScrollStrategy::Nearest);
+        updated.reveal_cursor();
         *self = updated;
     }
 }
@@ -250,12 +264,28 @@ impl Pad {
         self.restore_find_after_refine();
         let r = &mut self.results;
         match command {
-            "copy" | "copy-all" => {
-                let text = r.copy_text(command == "copy-all");
-                if !text.is_empty() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text))
-                }
+            "copy" | "copy-all" | "lines" => {
+                let rows = r.copy_rows(command == "copy-all");
+                self.copy_results(rows, command == "lines", cx);
             }
+            "paths" | "open-paths" => self.result_paths(command == "open-paths", w, cx),
+            "clear" => {
+                self.result_copy = None;
+                *r = Results {
+                    visible: true,
+                    ..Default::default()
+                };
+            }
+            "purge" => self.change_settings(
+                settings::Change::PurgeResults(!self.settings.prefs.purge_results),
+                w,
+                cx,
+            ),
+            "wrap" => self.change_settings(
+                settings::Change::WrapResults(!self.settings.prefs.wrap_results),
+                w,
+                cx,
+            ),
             "delete" => r.remove_selection(),
             "collapse" | "expand" => r.set_collapsed(command == "collapse"),
             "back" | "forward" => r.history(command == "back"),
@@ -271,7 +301,7 @@ impl Pad {
                     "end" => last,
                     _ => 0,
                 };
-                r.scroll.scroll_to_item(r.cursor, ScrollStrategy::Nearest)
+                r.reveal_cursor()
             }
             "enter" | "left" | "right" => match r.view.get(r.cursor).copied() {
                 Some(Entry::Hit(a, _)) if command == "enter" => {
@@ -354,6 +384,7 @@ impl Pad {
         let Some(&entry) = r.view.get(i) else {
             return div().into_any_element();
         };
+        let wrap = self.settings.prefs.wrap_results && matches!(entry, Entry::Hit(..));
         let base = div()
             .id(("result-entry", i))
             .on_mouse_down(
@@ -366,7 +397,8 @@ impl Pad {
             )
             .when(i == r.cursor, |s| s.bg(rgb(c.line)))
             .w_full()
-            .h(px(22.))
+            .min_h(px(22.))
+            .when(!wrap, |s| s.h(px(22.)))
             .flex()
             .items_center()
             .role(Role::Button)
@@ -432,7 +464,8 @@ impl Pad {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
+                            .when(!wrap, |d| d.truncate())
+                            .when(wrap, |d| d.whitespace_normal())
                             .child(row.hit.preview.clone()),
                     )
                     .on_click(cx.listener(move |p, _, w, cx| p.jump(next, w, cx)))
@@ -559,17 +592,31 @@ impl Pad {
                     .child("×")
                     .on_click(cx.listener(|p, _, w, cx| p.toggle_results(w, cx))),
             );
-        let body = uniform_list(
-            "search-results",
-            results.view.len(),
-            cx.processor(move |p, range: Range<usize>, _, cx| {
-                range.map(|i| p.result_row(i, c, cx)).collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&results.scroll)
-        .flex_1()
-        .min_h_0()
-        .w_full();
+        let wrap = self.settings.prefs.wrap_results;
+        let purge = self.settings.prefs.purge_results;
+        let body = if let Some(state) = results.wrapped.as_ref().filter(|_| wrap) {
+            gpui::list(
+                state.clone(),
+                cx.processor(move |p, i: usize, _, cx| p.result_row(i, c, cx)),
+            )
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .into_any_element()
+        } else {
+            uniform_list(
+                "search-results",
+                results.view.len(),
+                cx.processor(move |p, range: Range<usize>, _, cx| {
+                    range.map(|i| p.result_row(i, c, cx)).collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&results.scroll)
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .into_any_element()
+        };
         Some(
             div()
                 .id("results-panel")
@@ -588,15 +635,27 @@ impl Pad {
                     let view = target.clone();
                     let menu = [
                         ("Copy", "copy"),
+                        ("Copy Selected Line(s)", "lines"),
                         ("Copy all results", "copy-all"),
+                        ("Copy Selected Pathname(s)", "paths"),
+                        ("Open Selected Pathname(s)", "open-paths"),
                         ("Delete from results", "delete"),
+                        ("Clear all results", "clear"),
+                        ("Purge for every search", "purge"),
+                        ("Word wrap long lines in results", "wrap"),
                         ("Collapse all", "collapse"),
                         ("Expand all", "expand"),
                     ]
                     .into_iter()
                     .fold(menu, |menu, (name, command)| {
                         let target = target.clone();
-                        menu.item(PopupMenuItem::new(tr(name)).on_click(move |_, w, cx| {
+                        let item = PopupMenuItem::new(tr(name));
+                        let item = match command {
+                            "wrap" => item.checked(wrap),
+                            "purge" => item.checked(purge),
+                            _ => item,
+                        };
+                        menu.item(item.on_click(move |_, w, cx| {
                             let _ = target.update(cx, |p, cx| p.results_command(command, w, cx));
                         }))
                     });
@@ -616,7 +675,7 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{Entry, Hit, Results, Row, Target};
-    fn hit(path: &str) -> Row {
+    pub(super) fn hit(path: &str) -> Row {
         Row {
             label: "file.txt".into(),
             target: Target::Disk(path.into()),
@@ -631,6 +690,27 @@ mod tests {
         }
     }
     #[test]
+    fn copy_uses_whole_line_not_trimmed_search_preview() {
+        let line = format!("  {} trailing  ", "🦀".repeat(220));
+        let path = std::env::temp_dir().join(format!("nrr-copy-{}.txt", std::process::id()));
+        std::fs::write(&path, format!("first\r\n{line}\r\nlast")).unwrap();
+        let (source, text) = super::Source::open(&path).unwrap();
+        let mut row = hit(path.to_str().unwrap());
+        let query = super::Query::new("🦀", super::Mode::Literal, true, false).unwrap();
+        row.hit = query.hits(&text, 0..text.len(), 1).pop().unwrap();
+        assert!(row.hit.preview.len() < line.len());
+        row.hit.stamp = Some(source.stamp().into());
+        let r = Results::new(vec![row], "🦀".into(), false, "", true);
+        let rows = r.copy_rows(false);
+        let copy =
+            || super::clipboard::format_rows(&rows, vec![super::refine::Contents::Disk], false);
+        let copied = copy().unwrap();
+        std::fs::write(&path, "changed").unwrap();
+        assert!(copy().is_err());
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(copied, format!("file.txt:2: {line}\n"));
+    }
+    #[test]
     fn result_history_copies_deletes_and_restores_folded_groups() {
         let mut r = Results::new(
             vec![hit("a"), hit("a"), hit("b")],
@@ -640,8 +720,8 @@ mod tests {
             true,
         );
         r.select(0);
-        assert_eq!(r.copy_text(false), "file.txt:1: x\n");
-        assert_eq!(r.copy_text(true).lines().count(), 2);
+        assert_eq!(r.copy_rows(false).len(), 1);
+        assert_eq!(r.copy_rows(true).len(), 2);
         r.remove_selection();
         assert_eq!(r.rows.len(), 1);
         r.set_collapsed(true);
@@ -661,6 +741,18 @@ mod tests {
         assert!(r.next.is_none());
         r.set_collapsed(false);
         assert_eq!(r.view.len(), 3);
+    }
+
+    #[test]
+    fn purge_detaches_both_history_directions() {
+        let page = |name: &str| Results::new(vec![hit(name)], name.into(), false, "", true);
+        let mut r = page("one");
+        r.start_search(page("two"), false);
+        r.history(true);
+        assert!(r.next.is_some());
+        r.start_search(page("three"), true);
+        assert!(r.next.is_none() && r.previous.is_none());
+        assert_eq!(r.needle, "three");
     }
 
     #[test]

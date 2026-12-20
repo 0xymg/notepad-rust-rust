@@ -657,6 +657,25 @@ impl Pad {
         };
         let mut buffers = vec![];
         let mut skipped = 0;
+        let mut open_buffers = std::collections::HashMap::new();
+        if scope == Scope::Folder
+            && action == SearchAction::Find
+            && !self.settings.prefs.prefer_disk
+        {
+            for tab in &self.tabs {
+                let Some(file) = &tab.file else { continue };
+                // A paged tab only holds part of the file. Never shadow the full source with it.
+                if file.page().is_none() && !tab.reading {
+                    open_buffers.insert(
+                        file.path().to_path_buf(),
+                        (
+                            Target::Buffer(tab.editor.entity_id(), tab.revision, None),
+                            tab.editor.read(cx).text().clone(),
+                        ),
+                    );
+                }
+            }
+        }
         if scope != Scope::Folder {
             for (i, t) in self.tabs.iter().enumerate() {
                 if scope != Scope::Tabs && i != self.active {
@@ -760,7 +779,10 @@ impl Pad {
                         .plan_replacement(&files, &replacement, &open, cancelled)
                         .map(Output::Disk);
                 }
-                let found = query.search_in_with_limit(&files, result_limit, cancelled)?;
+                let found =
+                    query.search_in_with_buffers(&files, result_limit, cancelled, |path| {
+                        open_buffers.get(path).map(|(_, text)| text.to_string())
+                    })?;
                 limited = found.limited;
                 scan_summary = found.skipped.summary();
                 for (path, hit) in found.rows {
@@ -773,7 +795,15 @@ impl Pad {
                             .to_string()
                     };
                     rows.push(Row {
-                        target: Target::Disk(path),
+                        target: if hit.stamp.is_none() {
+                            open_buffers
+                                .get(&path)
+                                .ok_or("Missing document snapshot")?
+                                .0
+                                .clone()
+                        } else {
+                            Target::Disk(path)
+                        },
                         label,
                         hit,
                     });
@@ -943,13 +973,16 @@ impl Pad {
                     }
                     Ok(Output::Results(rows, limited, scan_summary)) => {
                         let count = rows.len();
-                        pad.results.push_search(Results::new(
-                            rows,
-                            panel.needle.read(cx).value().to_string(),
-                            limited || count == result_limit,
-                            &scan_summary,
-                            pad.settings.prefs.one_result_per_line,
-                        ));
+                        pad.results.start_search(
+                            Results::new(
+                                rows,
+                                panel.needle.read(cx).value().to_string(),
+                                limited || count == result_limit,
+                                &scan_summary,
+                                pad.settings.prefs.one_result_per_line,
+                            ),
+                            pad.settings.prefs.purge_results,
+                        );
                         panel.collapsed = count > 0 && !pad.settings.prefs.find_stay_open;
                         if panel.collapsed {
                             pad.tabs[pad.active].editor.focus_handle(cx).focus(w, cx);

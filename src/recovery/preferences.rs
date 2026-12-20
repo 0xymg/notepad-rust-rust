@@ -122,6 +122,9 @@ pub struct Preferences {
     pub result_limit: usize,
     pub find_mono: bool,
     pub one_result_per_line: bool,
+    pub prefer_disk: bool,
+    pub purge_results: bool,
+    pub wrap_results: bool,
     pub completion_keywords: bool,
     pub completion_words: bool,
 }
@@ -196,6 +199,9 @@ impl Default for Preferences {
             result_limit: 500,
             find_mono: false,
             one_result_per_line: true,
+            prefer_disk: true,
+            purge_results: false,
+            wrap_results: false,
             completion_keywords: true,
             completion_words: true,
         }
@@ -661,6 +667,17 @@ mod tests {
     }
 
     #[test]
+    fn old_search_preferences_preserve_disk_results_and_history() {
+        let mut old = serde_json::to_value(Preferences::default()).unwrap();
+        for key in ["prefer_disk", "purge_results", "wrap_results"] {
+            old.as_object_mut().unwrap().remove(key).unwrap();
+        }
+        let prefs: Preferences = serde_json::from_value(old).unwrap();
+        assert!(prefs.prefer_disk);
+        assert!(!prefs.purge_results && !prefs.wrap_results);
+    }
+
+    #[test]
     fn settings_survive_disabling_recovery() {
         let dir = tempfile::tempdir().unwrap();
         let open = || Store::open(dir.path().to_owned()).unwrap().store;
@@ -668,6 +685,9 @@ mod tests {
         assert_eq!(store.preferences().unwrap(), Preferences::default());
         let prefs = Preferences {
             appearance: Appearance::Dark,
+            prefer_disk: false,
+            purge_results: true,
+            wrap_results: true,
             size: 16,
             font: Typeface::Monaco,
             numbers: false,

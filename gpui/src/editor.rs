@@ -793,6 +793,7 @@ pub struct Pad {
     find: Option<find::Panel>,
     selected_find: Option<String>,
     results: find::Results,
+    result_copy: Option<Task<()>>,
     smart: smart::State,
     projects: projects::Projects,
     folders: folders::Folders,
@@ -858,6 +859,7 @@ impl Pad {
             find: None,
             selected_find: None,
             results: Default::default(),
+            result_copy: None,
             smart: Default::default(),
             projects: projects::Projects::default(),
             folders: Default::default(),
@@ -1763,12 +1765,23 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &panels::ToggleCharacterPanel, w, cx| {
                 p.toggle_character_panel(w, cx)
             }))
-            .capture_action(
-                cx.listener(|p, _: &input::Copy, w, cx| p.collect_editor_clipboard(false, w, cx)),
-            )
-            .capture_action(
-                cx.listener(|p, _: &input::Cut, w, cx| p.collect_editor_clipboard(true, w, cx)),
-            )
+            .capture_action(cx.listener(|p, _: &input::Copy, w, cx| {
+                if p.tape.recording() {
+                    p.record_clipboard(macros::ClipboardAction::Copy, w, cx)
+                } else {
+                    p.collect_editor_clipboard(false, w, cx)
+                }
+            }))
+            .capture_action(cx.listener(|p, _: &input::Cut, w, cx| {
+                if p.tape.recording() {
+                    p.record_clipboard(macros::ClipboardAction::Cut, w, cx)
+                } else {
+                    p.collect_editor_clipboard(true, w, cx)
+                }
+            }))
+            .capture_action(cx.listener(|p, _: &input::Paste, w, cx| {
+                p.record_clipboard(macros::ClipboardAction::Paste, w, cx)
+            }))
             .on_action(cx.listener(|p, _: &BeginSelect, w, cx| p.begin_end_select(false, w, cx)))
             .on_action(
                 cx.listener(|p, _: &BeginColumnSelect, w, cx| p.begin_end_select(true, w, cx)),

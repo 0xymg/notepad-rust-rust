@@ -2,7 +2,7 @@
 
 Track open work, acceptance cases and completion evidence in the [release plan](../ROADMAP.md). This document preserves the comparison and regression scenarios for each build.
 
-Reference snapshot for NotepadRR 0.9.42, build 62, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.43, build 63, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -15,6 +15,15 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | Clipboard | Paste binary data containing NUL bytes. | The text buffer displays a reversible Base64 data URL. Hex remains a separate command. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Search and macro checks in 0.9.43
+
+| Case | Expected behavior | Remaining desktop check |
+| --- | --- | --- |
+| A01 | Copy complete lines from a tab, folder result or paged file. Preserve spaces and stop on stale results or output above 16 MiB. | Check the pasteboard in another app after success and failure. |
+| A02 | Copy and open unique paths within a result group, wrap previews and clear history manually or on search. | Try keyboard navigation, multiple opens, minimum width and both themes. |
+| A03 | Folder and project searches can prefer open nonpaged tabs in this window. Disk remains the default. Bulk replacement still skips open files. | Change a tab while searching and test cancellation across windows. |
+| A04 | Record and replay text clipboard operations and exchange them in XML. | Check keyboard dispatch, selection changes, cancellation and Undo. Bookmark, tab and view actions remain open. |
 
 ### Workflows and dialog checks in 0.9.42
 
@@ -91,12 +100,13 @@ The macro inventory compares the [menu recorder](https://github.com/notepad-plus
 | Upstream command family | NotepadRR recording and playback | XML support and differences |
 | --- | --- | --- |
 | Navigation and selection | Arrows, word boundaries, line and document ends, Shift extension, Select All | 2013, 2300–2319, 2441–2442 and menu 42007. Vertical moves use logical rows. Rectangular selections and multiple cursors are excluded. |
-| Typing and deletion | Replace the target selection, delete a grapheme, retain legacy relative edits | 2170, 2180 and 2326. Clipboard contents can become literal edits. Clipboard operations, Undo and Redo have no dedicated replay action. |
+| Typing and deletion | Replace the target selection, delete a grapheme, retain legacy relative edits | 2170, 2180 and 2326. Undo and Redo have no dedicated replay action. |
+| Clipboard | Record Copy, Cut and Paste as commands. Replay uses current text and commits clipboard writes after success. | 2177, 2178 and 2179. Text only, up to 1 MiB per clipboard action. |
 | Text transforms | Case, line operations, sorting, whitespace and conversions recompute against new input | Duplicate, join, upper, lower, trim, remove empty or duplicate lines and invert case with compatible selection requirements. Other transforms stay local. |
 | Find and Replace | Find Next, Replace and Replace All retain options, including selection for Replace All | Type 3 search sequences for the current document. Unknown flags, incomplete sequences and cross-file replacement are rejected. |
 | Bookmarks, styles, folding, tabs, view, format and read-only state | Excluded from playback. Tab switching stops recording. | Tab positions and navigation can be mapped to keys independently of macros. |
 | New, Save, Close, browser, Run and external effects | No file, network or process steps in a recording | Unsupported macro actions reject the file. A named Run shortcut opens an editable dialog. |
-| Date, redaction, comments and other editor operations | A resulting edit can be recorded literally. Replay does not request the current date or a new clipboard value. | No direct XML equivalents in this build. |
+| Date, redaction, comments and other editor operations | A resulting edit can be recorded literally. Replay does not request the current date. | No direct XML equivalents in this build. |
 
 To exercise the real [Notepad++ 7.9.5 example](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v7.9.5/PowerEditor/src/shortcuts.xml), set `NRR_NPP_SHORTCUTS_FIXTURE` to the absolute path of that file when running `scripts/gpui.sh test --locked upstream_shortcuts_fixture`. The XML reader and writer retain the example’s three Run entries and macro. Applying that macro is refused because it includes Save (41006). The separate supported fixture exercises import, export and re-import with a tab binding, selection, text, search, Unicode, XML entities and a named Run command.
 

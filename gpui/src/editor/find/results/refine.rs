@@ -3,10 +3,50 @@
 use super::*;
 use std::collections::HashSet;
 
-enum Contents {
+pub(super) enum Contents {
     Buffer(input::Rope),
+    Window(input::Rope, Source),
     Paged(Source),
     Disk,
+}
+
+pub(super) fn snapshot(row: &Row, tabs: &[Tab], cx: &App) -> Result<Contents, String> {
+    let changed = "Results changed. Run the original search again.";
+    Ok(match &row.target {
+        Target::Buffer(id, revision, page) => {
+            let tab = tabs
+                .iter()
+                .find(|t| t.editor.entity_id() == *id)
+                .ok_or(changed)?;
+            if tab.revision != *revision
+                || tab
+                    .file
+                    .as_ref()
+                    .and_then(Source::page)
+                    .map(|p| (p.index, p.extra_pages))
+                    != *page
+            {
+                return Err(changed.into());
+            }
+            let text = tab.editor.read(cx).text().clone();
+            match tab.file.as_ref().filter(|_| page.is_some()) {
+                Some(file) => Contents::Window(text, file.clone()),
+                None => Contents::Buffer(text),
+            }
+        }
+        Target::Paged(id) => {
+            let file = tabs
+                .iter()
+                .find(|t| t.editor.entity_id() == *id)
+                .and_then(|t| t.file.as_ref())
+                .ok_or(changed)?;
+            if Some(file.stamp()) != row.hit.stamp.as_deref() || file.page().is_none() {
+                return Err(changed.into());
+            }
+            Contents::Paged(file.clone())
+        }
+        Target::Disk(_) => Contents::Disk,
+    })
 }
 
 struct Document {
@@ -28,7 +68,7 @@ impl Document {
     ) -> Result<Vec<Row>, String> {
         let include = |n| !only_found || self.lines.contains(&n);
         let found = match self.contents {
-            Contents::Buffer(rope) => {
+            Contents::Buffer(rope) | Contents::Window(rope, _) => {
                 let text = rope.to_string();
                 query.try_hits_where(&text, 0..text.len(), limit, include, cancelled)?
             }
@@ -73,38 +113,7 @@ impl Results {
             let rows = &self.rows[group.range.clone()];
             let row = &rows[0];
             let stamp = row.hit.stamp.clone();
-            let changed = "Results changed. Run the original search again.";
-            let contents = match &row.target {
-                Target::Buffer(id, revision, page) => {
-                    let tab = tabs
-                        .iter()
-                        .find(|t| t.editor.entity_id() == *id)
-                        .ok_or(changed)?;
-                    if tab.revision != *revision
-                        || tab
-                            .file
-                            .as_ref()
-                            .and_then(Source::page)
-                            .map(|p| (p.index, p.extra_pages))
-                            != *page
-                    {
-                        return Err(changed.into());
-                    }
-                    Contents::Buffer(tab.editor.read(cx).text().clone())
-                }
-                Target::Paged(id) => {
-                    let file = tabs
-                        .iter()
-                        .find(|t| t.editor.entity_id() == *id)
-                        .and_then(|t| t.file.as_ref())
-                        .ok_or(changed)?;
-                    if Some(file.stamp()) != stamp.as_deref() || file.page().is_none() {
-                        return Err(changed.into());
-                    }
-                    Contents::Paged(file.clone())
-                }
-                Target::Disk(_) => Contents::Disk,
-            };
+            let contents = snapshot(row, tabs, cx)?;
             docs.push(Document {
                 target: row.target.clone(),
                 label: row.label.clone(),
@@ -115,6 +124,14 @@ impl Results {
             });
         }
         Ok(docs)
+    }
+
+    pub(in crate::editor::find) fn start_search(&mut self, next: Results, purge: bool) {
+        if purge {
+            *self = next
+        } else {
+            self.push_search(next)
+        }
     }
 
     pub(in crate::editor::find) fn push_search(&mut self, mut next: Results) {
@@ -285,7 +302,8 @@ impl Pad {
                             pad.settings.prefs.one_result_per_line,
                         );
                         next.limited |= pad.results.limited;
-                        pad.results.push_search(next);
+                        pad.results
+                            .start_search(next, pad.settings.prefs.purge_results);
                         pad.restore_find_after_refine();
                         if let Some(tab) = pad.tabs.get(pad.active) {
                             tab.editor.focus_handle(cx).focus(w, cx);

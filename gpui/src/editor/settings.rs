@@ -185,6 +185,9 @@ pub(super) enum Change {
     ResultLimit(usize),
     MonoFind(bool),
     GroupHits(bool),
+    PreferDisk(bool),
+    PurgeResults(bool),
+    WrapResults(bool),
     Sources(bool, bool),
 
     Reset,
@@ -272,6 +275,9 @@ impl Change {
             Self::ResultLimit(v) => prefs.result_limit = v,
             Self::MonoFind(v) => prefs.find_mono = v,
             Self::GroupHits(v) => prefs.one_result_per_line = v,
+            Self::PreferDisk(v) => prefs.prefer_disk = v,
+            Self::PurgeResults(v) => prefs.purge_results = v,
+            Self::WrapResults(v) => prefs.wrap_results = v,
             Self::Sources(keywords, words) => {
                 prefs.completion_keywords = keywords;
                 prefs.completion_words = words;
@@ -1111,6 +1117,9 @@ impl Pad {
                 .child(check("Use monospaced font in Find dialog",prefs.find_mono,Change::MonoFind(!prefs.find_mono)))
                 .child(check("Keep Find dialog open after Find All",prefs.find_stay_open,Change::KeepFind(!prefs.find_stay_open)))
                 .child(check("Show one entry per matching line",prefs.one_result_per_line,Change::GroupHits(!prefs.one_result_per_line)))
+                .child(check("Prefer disk over open documents in this window",prefs.prefer_disk,Change::PreferDisk(!prefs.prefer_disk)))
+                .child(check("Purge for every search",prefs.purge_results,Change::PurgeResults(!prefs.purge_results)))
+                .child(check("Word wrap long lines in results",prefs.wrap_results,Change::WrapResults(!prefs.wrap_results)))
                 .child(group("Maximum Find All results")
                     .child(row().children([100,500,1000,5000].map(|n|option(match n {100=>"100",500=>"500",1000=>"1,000",_=>"5,000"},prefs.result_limit==n,Change::ResultLimit(n)))))),
             Page::Completion => panel.child(group("Auto-Completion")

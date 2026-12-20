@@ -97,6 +97,10 @@ impl Source {
     pub fn editing_window(&self) -> bool {
         self.page.is_some() && self.edit_end.is_some()
     }
+    /// First disk byte outside an editable window. Saving can move this off the page grid.
+    pub fn editing_window_end(&self) -> Option<u64> {
+        self.edit_end
+    }
     pub fn read_only_page(&self) -> bool {
         self.page.is_some() && !self.editing_window()
     }

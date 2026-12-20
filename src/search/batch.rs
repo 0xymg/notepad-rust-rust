@@ -267,6 +267,16 @@ impl FileScope {
         limit: usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<FileResults> {
+        self.search_buffers(query, limit, cancelled, |_| None)
+    }
+
+    fn search_buffers(
+        &self,
+        query: &Query,
+        limit: usize,
+        cancelled: impl Fn() -> bool,
+        mut buffer: impl FnMut(&Path) -> Option<String>,
+    ) -> Result<FileResults> {
         if !(1..=MAX_ROWS).contains(&limit) {
             return Err(format!("Use a result limit of 1–{MAX_ROWS}").into());
         }
@@ -274,6 +284,13 @@ impl FileScope {
         let mut skipped = ScanSkips::default();
         let mut width = None;
         let limited = self.visit(&cancelled, &mut skipped, |path, meta, skipped| {
+            // Only substitute a buffer after traversal, filters and identity checks.
+            // No stamp denotes an editor hit. Even zero hits must shadow the disk copy.
+            if let Some(text) = buffer(&path) {
+                let hits = query.try_hits(&text, 0..text.len(), limit - rows.len(), &cancelled)?;
+                rows.extend(hits.into_iter().map(|hit| (path.clone(), hit)));
+                return Ok(rows.len() == limit);
+            }
             let stamp = files::version(&meta);
             if meta.len() >= PAGED_THRESHOLD {
                 let width = *width.get_or_insert_with(|| query.paged_width());
@@ -441,6 +458,19 @@ impl Query {
             .map_err(|e| e.to_string())
     }
 
+    /// Optional in-memory snapshots are read-only and never enter a disk write plan.
+    pub fn search_in_with_buffers(
+        &self,
+        scope: &FileScope,
+        limit: usize,
+        cancelled: impl Fn() -> bool,
+        buffer: impl FnMut(&Path) -> Option<String>,
+    ) -> std::result::Result<FileResults, String> {
+        scope
+            .search_buffers(self, limit, cancelled, buffer)
+            .map_err(|e| e.to_string())
+    }
+
     pub fn plan_replacement(
         &self,
         scope: &FileScope,
@@ -599,6 +629,49 @@ mod tests {
         Query::new("x([0-9])", Mode::Regex, true, false).unwrap()
     }
 
+    #[test]
+    fn open_buffer_overrides_only_filtered_files_and_never_changes_disk() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        fs::write(&file, "x1").unwrap();
+        fs::write(dir.path().join("b.log"), "x2").unwrap();
+        let mut input = scope(dir.path());
+        input.paths.push(file.clone());
+        let q = query();
+        let mut calls = 0;
+        let found = q
+            .search_in_with_buffers(
+                &input,
+                2,
+                || false,
+                |path| {
+                    assert_eq!(path, file);
+                    calls += 1;
+                    Some("🦀\nx3 x4 x5".into())
+                },
+            )
+            .unwrap();
+        assert_eq!(calls, 1);
+        assert!(found.limited);
+        assert_eq!(found.rows.len(), 2);
+        let hit = &found.rows[0].1;
+        assert_eq!(
+            (hit.line, hit.range.clone(), hit.stamp.as_ref()),
+            (2, 5..7, None)
+        );
+        let empty = q
+            .search_in_with_buffers(&input, 10, || false, |_| Some("clean".into()))
+            .unwrap();
+        assert!(empty.rows.is_empty());
+        assert!(
+            q.search_in_with_buffers(&input, 10, || true, |_| panic!())
+                .is_err()
+        );
+        let old = q.search_in_with_limit(&input, 10, || false).unwrap();
+        assert_eq!(old.rows[0].1.preview, "x1");
+        assert!(old.rows[0].1.stamp.is_some());
+        assert_eq!(fs::read_to_string(file).unwrap(), "x1");
+    }
     #[test]
     fn byte_limits_stream_across_boundaries_without_touching_other_bytes() {
         use std::io::{Seek, SeekFrom, Write};

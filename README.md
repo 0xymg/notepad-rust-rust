@@ -34,6 +34,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.43
+
+- Copy full lines from Search Results, including whitespace. Copy file paths, open a group of files, wrap previews or clear results before each search.
+- Include unsaved edits from this window in folder and project searches. Turn off **Prefer disk over open documents in this window** in **Preferences → Searching**. Disk replacements still skip open files.
+- Record Copy, Cut and Paste in macros. Paste reads the current clipboard during playback. These actions also round-trip through Notepad++ shortcuts XML.
+
 ## What's new in 0.9.42
 
 - Relink a Notepad++ session across Windows drives and network shares. Choose a Mac folder for each location or skip an unavailable share.

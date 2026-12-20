@@ -60,9 +60,20 @@ pub enum Motion {
     All,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipboardAction {
+    Copy,
+    Cut,
+    Paste,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Step {
+    Clipboard {
+        clipboard: ClipboardAction,
+    },
     Move {
         motion: Motion,
         extend: bool,
@@ -91,7 +102,7 @@ pub enum Step {
 impl Step {
     fn valid(&self) -> bool {
         match self {
-            Self::Move { .. } | Self::Erase { .. } => true,
+            Self::Clipboard { .. } | Self::Move { .. } | Self::Erase { .. } => true,
             Self::Type { typed } => !typed.contains('\0'),
             Self::Edit { remove, insert, .. } => *remove <= MAX_INSERT && !insert.contains('\0'),
             Self::Command { tab_width, .. } => matches!(tab_width, 2 | 4 | 8),
@@ -108,7 +119,7 @@ impl Step {
 
     pub fn bytes(&self) -> usize {
         match self {
-            Self::Move { .. } | Self::Erase { .. } => 0,
+            Self::Clipboard { .. } | Self::Move { .. } | Self::Erase { .. } => 0,
             Self::Type { typed } => typed.len(),
             Self::Edit { insert, .. } => insert.len(),
             Self::Command { .. } => 0,
@@ -320,6 +331,22 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clipboard_steps_store_commands_only() {
+        let steps = [
+            ClipboardAction::Copy,
+            ClipboardAction::Cut,
+            ClipboardAction::Paste,
+        ]
+        .map(|clipboard| Step::Clipboard { clipboard });
+        let raw = serde_json::to_string(&steps).unwrap();
+        assert_eq!(
+            raw,
+            r#"[{"clipboard":"copy"},{"clipboard":"cut"},{"clipboard":"paste"}]"#
+        );
+        assert_eq!(serde_json::from_str::<Vec<Step>>(&raw).unwrap(), steps);
+        assert!(serde_json::from_str::<Step>(r#"{"clipboard":"paste","text":"old"}"#).is_err());
+    }
     fn sample() -> Saved {
         Saved {
             name: "Başlık".into(),
