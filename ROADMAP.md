@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** [0.9.42 (62)][build62] · **Next independent task** Q01 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06 · **Public test** 1.0.0-rc.1
+**Current build** [0.9.43 (63)][build63] · **Next** A04 bookmark navigation · **Desktop verification** A01–A04 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -76,13 +76,30 @@ See the [language coverage matrix](docs/language-coverage.md). D01 needs a graph
 - [ ] **V05** Audit every dialog against the corresponding reference layout, starting with Find, Replace, Find in Files, Find in Projects, Mark and Preferences. Record side-by-side screenshots at normal and 440-point widths, light and dark. Check tab order, keyboard focus, Escape and clipping. Fix each discrepancy or record the macOS reason.
 - [ ] **V06** Complete Turkish dialogs, errors and status strings. Support additional localization files with English fallback. Verify one additional language fixture, missing keys, long labels, shortcuts and user-defined names.
 
-## 0.9.43 — Release regression
+## 0.9.43 — Search and macro gaps
+
+- [ ] **A01** Copy complete result lines, including leading and trailing spaces, instead of previews. Check unsaved documents, disk, UTF-16, page boundaries, repeated hits, stale results and a bounded clipboard. A failure must leave the clipboard unchanged.
+- [ ] **A02** Copy and open paths in the current result scope, clear history, optionally purge before each search and wrap long results. Test with identical filenames, unsaved tabs, keyboard navigation and grouped hits. Verify both themes at minimum width.
+- [ ] **A03** Add a disk versus open-buffer preference to folder and project searches. Match only files admitted by the original traversal and filters. Check stale revisions, result limits and cancellation. Keep disk replacement protections for all windows.
+- [ ] **A04** Expand macro recording in stages. Start with clipboard actions and bookmark navigation, then add view and tab commands. Test changed clipboard contents at playback, read-only tabs, undo grouping, selection changes, cancellation and compatible XML round trips. Do not silently substitute recorded text for dynamic commands.
+
+## 0.9.44 — Large documents and remaining settings
+
+- [ ] **A05** Extend editing beyond the current 128 MiB whole-document limit. Use a disk-backed edit model with bounded memory. Check 129 MiB and 1 GiB fixtures, cross-page selection, undo, external revisions, low space, recovery and atomic saves.
+- [ ] **A06** Expand streamed regex handling. Compare match offsets and substitutions with bounded in-memory fixtures, including long lines, anchors, UTF-16 and page seams. Keep cancellation, explicit unsupported-pattern errors and replacement limits.
+- [ ] **A07** Review remaining Preferences, print and completion controls after A05 and A06. Cover virtual space, per-feature large-file switches, backup intervals, first-line titles, print colors and form feeds.
+
+## 0.9.45 — Dialog and localization review
+
+Complete the outstanding interactive H04, P01–P03, D01 and V01–V06 cases above. Compare reference dialogs at normal and minimum widths. Record platform-specific differences and fix clipping, focus and translation gaps.
+
+## 0.9.46 — Release regression
 
 - [ ] **Q01** Run the full [Rust and GPUI checks](CONTRIBUTING.md), reduced builds, benchmarks and native CLI, Finder, Quick Look and document action suites. Record commit, toolchain, test totals and skips. Repeat failed or skipped checks in an appropriate environment.
 - [ ] **Q02** On a graphical Mac, test cold and warm launch, first input, typing, scrolling, search cancellation and memory with the same files and machine on 0.9.36 and the candidate. Record measurements in [PERFORMANCE.md](PERFORMANCE.md) and investigate regressions. Recheck the previously unavailable GUI probe and cross-application pasteboard.
 - [ ] **Q03** Run the [macOS regression list](docs/parity.md#keep-working-on-macos) on fresh and existing profiles. Include recovery after forced quit, Finder permissions and menu contrast, onboarding after setup, Quick Look, file associations, multiple windows, comparison, CLI and large-file saves. Resolve all reproducible data-loss and crash cases before signing.
 
-## 0.9.44 — Distribution rehearsal
+## 0.9.47 — Distribution rehearsal
 
 - [ ] **R01** Use [the packaging script](scripts/package-dmg.sh) and [notarization script](scripts/notarize.sh) for an authorized Developer ID build. Verify the app, both extensions, bundle versions, entitlements, ticket, stapling, Gatekeeper and checksum on the downloaded image.
 - [ ] **R02** Install cleanly and upgrade from the previous build with a disposable profile. Check drafts, preferences, shortcuts, associations and extension registration. Rehearse rollback without overwriting the test profile.
@@ -133,7 +150,13 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | V05 partial | [62][build62] | `find_form_fits_minimum_and_regular_windows`, `preferences_drag_preserves_grab_point_and_stays_inside_resized_window`, desktop smoke test | Verified dark Preferences at 440 points and search tabs at normal and intermediate widths. At 1000 × 685, dragging Preferences moved its origin from (63,119) to (14,38) and clamped at (126,239). Print page selection, close and reopen retained the position. Complete the paired light and dark reference screenshots, minimum-width search and keyboard checks. |
 | V06 partial | [62][build62] | `custom_pack_fallback_hotkeys_and_dynamic_names`, [German sample](docs/examples/de.tsv) | Verified fallback, long labels, hotkeys and custom names. Fixed three English placeholders seen in the Turkish interface and verified all three on desktop. Secondary messages still need translation review. |
 | Q01–Q03 partial | [62][build62] | Rust 1.95.0, Xcode 26.1.1, arm64 | Passed 116 core, 259 editor, two grammar and 231 reduced editor tests, all three benchmarks, minimal build, formatting, Clippy, native CLI, document actions, Quick Look and Finder checks except cross-board (no pasteboard server). The shell probe failed to connect to HIServices. Direct desktop launches succeeded. Reused the cached Metal library after source and header equality checks. Verified local ad hoc DMG, all three bundle versions, signatures and contents. Full regression and distribution remain open. |
+| A01 partial | [63][build63] | `copy_uses_whole_line_not_trimmed_search_preview`, `unsaved_copy_keeps_spaces_and_deduplicates_plain_lines`, `utf16_copy_spans_both_page_edges` | Full lines, whitespace, stale disk rejection, budget and UTF-16 page edges passed. Check the system clipboard after failures. |
+| A02 partial | [63][build63] | `result_paths_keep_order_and_distinguish_equal_names`, `purge_detaches_both_history_directions`, `grouped_hits_preserve_forward_reverse_and_wrap` | Scope, unique paths, grouped navigation and history passed. Verify opening multiple files and wrapping previews in both themes at minimum width. |
+| A03 partial | [63][build63] | `open_buffer_overrides_only_filtered_files_and_never_changes_disk`, `old_search_preferences_preserve_disk_results_and_history`, `settings_survive_disabling_recovery` | Disk by default. Optional current-window open text respects the original filters. Check cancellation and concurrent edits across windows. |
+| A04 partial | [63][build63] | `clipboard_steps_store_commands_only`, `clipboard_steps_resolve_at_playback_and_commit_only_on_success`, `clipboard_actions_round_trip_without_text` | Clipboard commands use playback text and round-trip in JSON and XML. Verify shortcut handling, a single Undo and cancellation in the live app. Next implement bookmark navigation, then view and tab commands. |
+| Q01–Q03 partial | [63][build63] | Local Apple Silicon test bundle | Passed 119 core, 266 editor, two grammar and 238 reduced editor tests, three benchmarks, minimal build, formatting, Clippy and native document tests. Reused the cached Metal library after matching shader and header bytes. Verified CLI version, ad hoc signature and matching app, Finder and Quick Look versions. Distribution and live UI checks remain open. |
 
+[build63]: https://github.com/0xymg/notepadrr/commit/26642ccbbbb22f2676b9284732d2253e1918194d
 [build62]: https://github.com/0xymg/notepadrr/commit/38fd80c559fbf603e5b30e6be3f829204f2e467e
 [build61]: https://github.com/0xymg/notepadrr/commit/0d1181db9f6f50aecebc9e680b3b31cbd5a7717c
 [build60]: https://github.com/0xymg/notepadrr/commit/9566cfa839a29c779e74d571172ba144846dddd8
