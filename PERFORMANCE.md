@@ -4,6 +4,17 @@ Local MacBook Pro, Apple M3 Pro, 18 GB RAM, arm64, macOS 27.3 (26C62), SDK 26.1,
 
 80d2b40d302e3c377e64b32e5a2c12a57a419d1a2dd28c91bf9dbcf7876539da  dist/rustpad.app/Contents/MacOS/rustpad
 
+## Desktop launch on 0.9.47, 2026-12-20
+
+The [desktop suite](scripts/test-desktop.sh) ran the build 68 diagnostic executable three times per width, with a separate temporary home for each width. All six windows had focus at initialization and at the first frame callback. Times are milliseconds from the in-process timer to that callback.
+
+| Window width in points | Run 1 | Run 2 | Run 3 | Median |
+| --- | ---: | ---: | ---: | ---: |
+| 1,000 | 535.929 | 153.630 | 159.955 | 159.955 |
+| 440 | 172.062 | 175.140 | 157.598 | 172.062 |
+
+The first 1,000-point launch took longer than the other five. The window creation stage ended at 504.692 ms on that run. Three samples per width cannot isolate a width effect or distinguish cold and warm starts. The probe exits at the first frame, so typing latency, scrolling, cancellation and memory still need a separate comparison against 0.9.36.
+
 ## Pre-RC regression on 0.9.47, 2026-12-20
 
 Repeated the [1 GiB log benchmark](examples/log_bench.rs) with the saved 0.9.36 executable. Both ran on the same warm file in ten processes each, alternating in groups of baseline, candidate, candidate, baseline. Values are medians.
