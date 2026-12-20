@@ -1,7 +1,7 @@
 //! User-defined languages share detection, highlighting and local completion.
 use super::*;
 use input::{Input, InputState};
-use rspad::recovery::preferences::UserLanguageGrammar;
+use rspad::recovery::preferences::{UserLanguageGrammar, UserNumbers};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -115,6 +115,22 @@ fn validate_all(
         if d.keywords.len() > 32768 || d.keywords.split_whitespace().count() > 2048 {
             return Err("Use at most 2,048 keywords and 32 KiB.".into());
         }
+        if let Some(numbers) = &d.numbers {
+            let tokens = numbers.lists.iter().flatten();
+            if tokens.clone().count() > 4096
+                || tokens.clone().map(String::len).sum::<usize>() > 64 * 1024
+                || tokens.clone().any(|s| {
+                    s.is_empty()
+                        || s.len() > 256
+                        || s.contains('\0')
+                        || s.chars().any(char::is_whitespace)
+                })
+            {
+                return Err(
+                    "Use up to 4,096 number tokens of 1–256 bytes each and 64 KiB total.".into(),
+                );
+            }
+        }
         #[cfg(feature = "syntax")]
         lexical::validate(d)?;
     }
@@ -125,6 +141,8 @@ fn validate_all(
 pub(super) struct Designer {
     comments: bool,
     fields: [Entity<InputState>; 7],
+    number_fields: [Entity<InputState>; 7],
+    decimal_separator: u8,
     original: Option<String>,
     ignore_case: bool,
     grammar: Option<UserLanguageGrammar>,
@@ -153,6 +171,15 @@ const HINTS: [&str; 7] = [
 impl Designer {
     fn new(d: UserLanguage, editing: bool, w: &mut Window, cx: &mut App) -> Self {
         let original = editing.then(|| d.name.clone());
+        let decimal_separator = d.decimal_separator();
+        let number_fields = std::array::from_fn(|i| {
+            let value = d
+                .numbers
+                .as_ref()
+                .map(|n| n.lists[i].join(" "))
+                .unwrap_or_default();
+            cx.new(|cx| InputState::new(w, cx).default_value(value))
+        });
         let mut values = [
             d.name,
             d.extensions,
@@ -173,6 +200,8 @@ impl Designer {
         fields[0].focus_handle(cx).focus(w, cx);
         Self {
             fields,
+            number_fields,
+            decimal_separator,
             comments: false,
             original,
             ignore_case: d.ignore_case,
@@ -194,8 +223,25 @@ impl Designer {
             .fields
             .each_ref()
             .map(|f| f.read(cx).value().trim().to_owned());
+        let lists = self.number_fields.each_ref().map(|f| {
+            f.read(cx)
+                .value()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        });
+        let numbers = (self.decimal_separator != 0 || lists.iter().any(|v| !v.is_empty()))
+            .then_some(UserNumbers {
+                lists,
+                decimal_separator: self.decimal_separator,
+            });
+        let mut grammar = self.grammar.clone();
+        if let Some(g) = &mut grammar {
+            g.decimal_separator = self.decimal_separator;
+        }
         UserLanguage {
             name,
+            numbers,
             extensions,
             keywords,
             line_comment,
@@ -203,7 +249,7 @@ impl Designer {
             block_end,
             function_word,
             ignore_case: self.ignore_case,
-            grammar: self.grammar.clone(),
+            grammar,
         }
     }
 
@@ -464,6 +510,24 @@ impl Pad {
                         .flex_1(),
                 )
         };
+        let tr = i18n::labels(self.settings.prefs.turkish);
+        let number_field = |i: usize| {
+            let label = tr([
+                "Prefix 1", "Prefix 2", "Extras 1", "Extras 2", "Suffix 1", "Suffix 2", "Range",
+            ][i]);
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .child(div().w(px(108.)).flex_shrink_0().text_right().child(label))
+                .child(
+                    Input::new(&form.number_fields[i])
+                        .aria_label(label)
+                        .flex_1(),
+                )
+        };
         let list = div().id("definitions").flex().flex_wrap().gap_1().children(
             self.definitions.iter().enumerate().map(|(i, d)| {
                 div()
@@ -580,7 +644,51 @@ impl Pad {
             .when(!self.definitions.is_empty(), |s| s.child(list))
             .child(tabs)
             .when(form.comments, |s| {
-                s.child(field(3)).child(field(4)).child(field(5))
+                s.child(field(3))
+                    .child(div().flex().gap_2().child(field(4)).child(field(5)))
+                    .child(
+                        div()
+                            .border_t_1()
+                            .border_color(rgb(line))
+                            .pt_2()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tr("Numbers")),
+                    )
+                    .children([0, 2, 4].map(|i| {
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(number_field(i))
+                            .child(number_field(i + 1))
+                    }))
+                    .child(number_field(6))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(tr("Decimal separator"))
+                            .children([("Dot", 0), ("Comma", 1), ("Both", 2)].map(
+                                |(label, index)| {
+                                    button(tr(label))
+                                        .when(form.decimal_separator == index, |el| {
+                                            el.bg(rgb(soft)).font_weight(FontWeight::SEMIBOLD)
+                                        })
+                                        .on_click(cx.listener(move |p, _, _, cx| {
+                                            if let Some(form) = &mut p.designer {
+                                                form.decimal_separator = index;
+                                                cx.notify();
+                                            }
+                                        }))
+                                },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(muted))
+                            .child(tr("Separate number tokens with spaces.")),
+                    )
             })
             .when(!form.comments, |s| {
                 s.child(field(2))
@@ -606,7 +714,7 @@ impl Pad {
             .flex_col()
             .w(px(736.))
             .max_w_full()
-            .h(px(455.))
+            .h(px(610.))
             .max_h_full()
             .rounded_lg()
             .shadow_lg()

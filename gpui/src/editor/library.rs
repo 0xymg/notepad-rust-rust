@@ -3,6 +3,12 @@ use input::{Input, InputState};
 use macros::Repeat;
 use rspad::recovery::macros::{Action as LibraryAction, Saved};
 
+#[derive(Clone, Copy)]
+enum NameEdit {
+    Rename,
+    Duplicate,
+}
+
 #[derive(Default)]
 pub(super) struct Library {
     name: Option<Entity<InputState>>,
@@ -12,17 +18,42 @@ pub(super) struct Library {
     items: Vec<Saved>,
     pub(super) message: String,
     confirm: Option<usize>,
+    editing: Option<(NameEdit, String)>,
     capture: Option<String>,
     shortcuts: Option<Subscription>,
     pub busy: bool,
 }
 
+#[derive(Action, Clone, Debug, PartialEq)]
+#[action(namespace=rspad,no_json)]
+pub(super) struct RunSaved(pub String);
+
 impl Library {
+    pub(super) fn menu(&self) -> Menu {
+        let mut items = vec![
+            MenuItem::action("Start or Stop Recording", RecordMacro),
+            MenuItem::action("Play Last Macro", PlayMacro),
+            MenuItem::action("Run a Macro Multiple Times…", RepeatMacro),
+            MenuItem::action("Saved Macros…", SavedMacros),
+            MenuItem::action("Clear Recording", ClearMacro),
+        ];
+        if !self.items.is_empty() {
+            items.push(MenuItem::separator());
+            items.extend(
+                self.items
+                    .iter()
+                    .map(|item| MenuItem::action(item.name.clone(), RunSaved(item.name.clone()))),
+            );
+        }
+        Menu::new("Macro").items(items)
+    }
+
     pub fn visible(&self) -> bool {
         self.name.is_some()
     }
     pub fn close(&mut self) {
         self.name = None;
+        self.editing = None;
         self.count = None;
         self.enter = None;
         self.confirm = None;
@@ -31,6 +62,21 @@ impl Library {
 }
 
 impl Pad {
+    pub(super) fn run_saved_macro(
+        &mut self,
+        action: &RunSaved,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.library.busy || self.tape.recording() {
+            return;
+        }
+        if let Some(item) = self.library.items.iter().find(|item| item.name == action.0) {
+            let steps = item.steps.clone();
+            self.play_steps(&steps, Repeat::Count(1), w, cx);
+        }
+    }
+
     pub(super) fn load_macro_library(&mut self, cx: &mut Context<Self>) {
         let window = self.handle;
         let pad = cx.weak_entity();
@@ -150,7 +196,37 @@ impl Pad {
         cx.notify();
     }
 
+    fn edit_name(&mut self, index: usize, edit: NameEdit, w: &mut Window, cx: &mut Context<Self>) {
+        if self.library.busy {
+            return;
+        }
+        let (Some(item), Some(input)) = (self.library.items.get(index), &self.library.name) else {
+            return;
+        };
+        let name = item.name.clone();
+        input.update(cx, |field, cx| {
+            field.set_value(name.clone(), w, cx);
+            field.select_all(w, cx);
+        });
+        input.focus_handle(cx).focus(w, cx);
+        self.library.editing = Some((edit, name));
+        self.library.confirm = None;
+        self.library.message.clear();
+        cx.notify();
+    }
+
     fn save_recording(&mut self, cx: &mut Context<Self>) {
+        if let Some((edit, name)) = self.library.editing.clone()
+            && let Some(input) = &self.library.name
+        {
+            let new_name = input.read(cx).value().trim().to_owned();
+            let action = match edit {
+                NameEdit::Rename => LibraryAction::Rename { name, new_name },
+                NameEdit::Duplicate => LibraryAction::Duplicate { name, new_name },
+            };
+            self.update_library(action, cx);
+            return;
+        }
         if !self.tape.ready() {
             self.library.message = "Record a macro first".into();
             cx.notify();
@@ -180,9 +256,15 @@ impl Pad {
             LibraryAction::List => "",
             LibraryAction::Save(_) => "Macro saved",
             LibraryAction::Delete(_) => "Macro removed",
+            LibraryAction::Rename { .. } => "Macro renamed",
+            LibraryAction::Duplicate { .. } => "Macro duplicated",
             LibraryAction::Shortcut { key: Some(_), .. } => "Shortcut saved",
             LibraryAction::Shortcut { key: None, .. } => "Shortcut cleared",
         };
+        let editing_name = matches!(
+            action,
+            LibraryAction::Rename { .. } | LibraryAction::Duplicate { .. }
+        );
         let mutation = !matches!(action, LibraryAction::List);
         if mutation && self.peers(cx).iter().any(|peer| peer.read(cx).library.busy) {
             self.library.message = "Macros are being updated in another window".into();
@@ -202,11 +284,20 @@ impl Pad {
                 pad.library.message = match result {
                     Ok(items) => {
                         pad.library.items = items;
+                        pad.frame.dirty = true;
+                        if editing_name {
+                            pad.library.editing = None;
+                        }
                         if mutation {
                             for peer in pad.peers(cx) {
                                 peer.update(cx, |other, cx| {
                                     other.library.items = pad.library.items.clone();
+                                    other.frame.dirty = true;
                                     other.library.confirm = None;
+                                    if other.library.editing.take().is_some() {
+                                        other.library.message =
+                                            "Macro list changed in another window".into();
+                                    }
                                     other.library.capture = None;
                                     cx.notify();
                                 });
@@ -276,6 +367,7 @@ impl Pad {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let name = self.library.name.as_ref()?;
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let button = |id: &'static str, primary: bool| {
             div()
                 .id(id)
@@ -292,7 +384,7 @@ impl Pad {
                         s.bg(rgb(line))
                     }
                 })
-                .child(id)
+                .child(tr(id))
         };
         let mut head = div()
             .flex()
@@ -306,7 +398,23 @@ impl Pad {
                     .flex_1()
                     .child(Input::new(name).aria_label("Macro name")),
             );
-        if self.tape.ready() {
+        if let Some((edit, _)) = &self.library.editing {
+            let title = match edit {
+                NameEdit::Rename => "Rename",
+                NameEdit::Duplicate => "Duplicate",
+            };
+            head = head
+                .child(
+                    button(title, true).on_click(cx.listener(|p, _, _, cx| p.save_recording(cx))),
+                )
+                .child(button("Cancel", false).on_click(cx.listener(|p, _, _, cx| {
+                    if !p.library.busy {
+                        p.library.editing = None;
+                        p.library.message.clear();
+                        cx.notify();
+                    }
+                })));
+        } else if self.tape.ready() {
             head = head.child(
                 button("Save recording", true)
                     .on_click(cx.listener(|p, _, _, cx| p.save_recording(cx))),
@@ -372,7 +480,7 @@ impl Pad {
                         "Use Record, edit or search, then Stop to save a new macro."
                     }),
             );
-        if !self.library.items.is_empty() {
+        if self.library.editing.is_none() && !self.library.items.is_empty() {
             panel = panel.child(
                 div()
                     .id("saved-macros")
@@ -388,7 +496,14 @@ impl Pad {
                             .border_t_1()
                             .border_color(rgb(line))
                             .py_1()
-                            .child(div().flex_1().truncate().child(item.name.clone()))
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(100.))
+                                    .truncate()
+                                    .child(item.name.clone()),
+                            )
                             .child(format!(
                                 "{} {}",
                                 item.steps.len(),
@@ -399,17 +514,24 @@ impl Pad {
                                 }
                             ))
                             .when(!confirm, |row| {
-                                row.child(div().child(item.shortcut.clone().unwrap_or_default()))
-                                    .child(
-                                        button(
-                                            if item.shortcut.is_some() {
-                                                "Change shortcut"
-                                            } else {
-                                                "Set shortcut"
-                                            },
-                                            false,
-                                        )
-                                        .on_click(cx.listener(move |p, _, _, cx| {
+                                row.child(button("Rename", false).on_click(cx.listener(
+                                    move |p, _, w, cx| p.edit_name(i, NameEdit::Rename, w, cx),
+                                )))
+                                .child(button("Duplicate", false).on_click(cx.listener(
+                                    move |p, _, w, cx| p.edit_name(i, NameEdit::Duplicate, w, cx),
+                                )))
+                                .child(div().child(item.shortcut.clone().unwrap_or_default()))
+                                .child(
+                                    button(
+                                        if item.shortcut.is_some() {
+                                            "Change shortcut"
+                                        } else {
+                                            "Set shortcut"
+                                        },
+                                        false,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |p, _, _, cx| {
                                             if !p.library.busy
                                                 && let Some(item) = p.library.items.get(i)
                                             {
@@ -420,9 +542,12 @@ impl Pad {
                                                 p.library.capture = Some(name);
                                                 cx.notify();
                                             }
-                                        })),
-                                    )
-                                    .when(item.shortcut.is_some(), |row| {
+                                        },
+                                    )),
+                                )
+                                .when(
+                                    item.shortcut.is_some(),
+                                    |row| {
                                         row.child(button("Clear shortcut", false).on_click(
                                             cx.listener(move |p, _, _, cx| {
                                                 if let Some(item) = p.library.items.get(i) {
@@ -436,7 +561,8 @@ impl Pad {
                                                 }
                                             }),
                                         ))
-                                    })
+                                    },
+                                )
                             })
                             .child(
                                 button(if confirm { "Cancel" } else { "Run" }, false).on_click(
@@ -472,6 +598,35 @@ impl Pad {
                     })),
             );
         }
-        Some(self.tool_card("Run and Save Macros", 665., panel, cx))
+        Some(self.tool_card("Run and Save Macros", 810., panel, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Library, MenuItem, RunSaved, Saved, i18n};
+    #[test]
+    fn saved_menu_names_are_not_localized_or_tied_to_indexes() {
+        let mut library = Library::default();
+        let base = library.menu().items.len();
+        for name in ["File", "Run"] {
+            library.items.push(Saved {
+                name: name.into(),
+                steps: vec![],
+                shortcut: None,
+            });
+        }
+        let menu = i18n::menus(vec![library.menu()], true).remove(0);
+        assert!(matches!(menu.items[base], MenuItem::Separator));
+        for (item, expected) in menu.items[base + 1..].iter().zip(["File", "Run"]) {
+            let MenuItem::Action { name, action, .. } = item else {
+                panic!()
+            };
+            assert_eq!(name.as_ref(), expected);
+            assert_eq!(
+                action.as_any().downcast_ref::<RunSaved>(),
+                Some(&RunSaved(expected.into()))
+            );
+        }
     }
 }

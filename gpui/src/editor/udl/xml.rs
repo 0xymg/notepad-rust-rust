@@ -73,10 +73,30 @@ pub(super) fn parse(xml: &str) -> Result<UserLanguage, String> {
                     grammar.keywords[i] = words(value, true);
                 } else {
                     match name {
-                        "Comments" => numbered(value, &mut grammar.comments),
+                        "Comments" => {
+                            numbered(value, &mut grammar.comments);
+                        }
+                        name if name.starts_with("Numbers, ") => {
+                            if let Some(i) = [
+                                "prefix1", "prefix2", "extras1", "extras2", "suffix1", "suffix2",
+                                "range",
+                            ]
+                            .iter()
+                            .position(|&s| s == &name["Numbers, ".len()..])
+                            {
+                                def.numbers.get_or_insert_default().lists[i] = words(value, false);
+                            }
+                        }
                         "Delimiters" => {
                             let mut groups: [Vec<String>; 24] = Default::default();
-                            numbered(value, &mut groups);
+                            let alternatives = numbered(value, &mut groups);
+                            for (i, pair) in grammar.paired_delimiters.iter_mut().enumerate() {
+                                let start = i * 3;
+                                *pair = !alternatives[start]
+                                    && !alternatives[start + 2]
+                                    && groups[start].len() > 1
+                                    && groups[start].len() == groups[start + 2].len();
+                            }
                             let mut groups = groups.into_iter();
                             grammar.delimiters = std::array::from_fn(|_| {
                                 std::array::from_fn(|_| groups.next().unwrap())
@@ -150,6 +170,9 @@ pub(super) fn parse(xml: &str) -> Result<UserLanguage, String> {
         .map(String::as_str)
         .collect::<Vec<_>>()
         .join(" ");
+    if let Some(numbers) = &mut def.numbers {
+        numbers.decimal_separator = grammar.decimal_separator;
+    }
     def.grammar = Some(grammar);
     Ok(def)
 }
@@ -186,7 +209,8 @@ fn words(mut value: &str, phrases: bool) -> Vec<String> {
 
 // Marker indices are stored as two decimal digits. Parenthesized lists contain
 // alternative tokens for the same marker, including the special EOL sentinel.
-fn numbered(mut value: &str, fields: &mut [Vec<String>]) {
+fn numbered<const N: usize>(mut value: &str, fields: &mut [Vec<String>; N]) -> [bool; N] {
+    let mut alternatives = [false; N];
     while !value.trim_start().is_empty() {
         value = value.trim_start();
         let Some(index) = value.get(..2).and_then(|s| s.parse::<usize>().ok()) else {
@@ -199,6 +223,9 @@ fn numbered(mut value: &str, fields: &mut [Vec<String>]) {
         let (tokens, rest) = if let Some(group) = value.strip_prefix("((")
             && let Some((tokens, rest)) = group.split_once("))")
         {
+            if index < N {
+                alternatives[index] = true;
+            }
             (tokens, rest)
         } else {
             let end = value.find(char::is_whitespace).unwrap_or(value.len());
@@ -215,4 +242,5 @@ fn numbered(mut value: &str, fields: &mut [Vec<String>]) {
         }
         value = rest;
     }
+    alternatives
 }

@@ -186,16 +186,63 @@ impl SessionFile {
         Ok(result)
     }
 
-    pub fn open(self, mut existing: HashSet<PathBuf>) -> Result<Opened, String> {
+    /// Deepest directory common to every file, whether or not it still exists.
+    pub fn common_directory(&self) -> Result<&Path, String> {
+        let mut base = self
+            .tabs
+            .first()
+            .and_then(|r| r.path.parent())
+            .ok_or("Missing session folder")?;
+        for entry in &self.tabs {
+            if entry
+                .path
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+            {
+                return Err("Session contains a parent path. Use a normalized file path.".into());
+            }
+            let parent = entry.path.parent().ok_or("Invalid session filename")?;
+            while !parent.starts_with(base) {
+                base = base.parent().ok_or("No shared session folder")?;
+            }
+        }
+        Ok(base)
+    }
+
+    pub fn open_relinked(self, root: &Path, existing: HashSet<PathBuf>) -> Result<Opened, String> {
+        let base = self.common_directory()?.to_owned();
+        let root = root.canonicalize().map_err(|e| e.to_string())?;
+        if !root.is_dir() {
+            return Err("Choose a folder for this session".into());
+        }
+        self.open_mapped(existing, |path| {
+            let suffix = path.strip_prefix(&base).ok()?;
+            let local = root.join(suffix).canonicalize().ok()?;
+            (local.starts_with(&root) && local.is_file()).then_some(local)
+        })
+    }
+
+    pub fn open(self, existing: HashSet<PathBuf>) -> Result<Opened, String> {
+        self.open_mapped(existing, Some)
+    }
+
+    fn open_mapped(
+        self,
+        mut existing: HashSet<PathBuf>,
+        map: impl Fn(PathBuf) -> Option<PathBuf>,
+    ) -> Result<Opened, String> {
         let count = self.tabs.len();
         let mut records = Vec::new();
         let mut views = std::collections::HashMap::new();
         let mut total = 0usize;
         for (i, tab) in self.tabs.into_iter().enumerate() {
-            if !existing.insert(tab.path.clone()) {
+            let Some(path) = map(tab.path) else {
+                continue;
+            };
+            if !existing.insert(path.clone()) {
                 continue;
             }
-            let Ok(mut opened) = Source::open_with_hint(&tab.path, &tab.hint) else {
+            let Ok(mut opened) = Source::open_with_hint(&path, &tab.hint) else {
                 continue;
             };
             if tab.page != 0
@@ -292,6 +339,50 @@ mod tests {
             bookmarks: vec![0, 2],
         }
     }
+    #[test]
+    fn relink_preserves_subfolders_and_never_opens_outside_the_selected_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("moved");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/İ.txt"), "current text").unwrap();
+        let outside = tmp.path().join("outside");
+        fs::write(&outside, "unrelated").unwrap();
+        std::os::unix::fs::symlink(outside, root.join("link")).unwrap();
+        let file = SessionFile::from_references(
+            1,
+            None,
+            ["link", "src/İ.txt", "missing"]
+                .map(|part| Reference {
+                    path: Path::new("/old/root").join(part),
+                    pinned: true,
+                    bookmarks: vec![0],
+                    ..Default::default()
+                })
+                .into(),
+        )
+        .unwrap();
+        assert_eq!(file.common_directory().unwrap(), Path::new("/old/root"));
+        let opened = file.open_relinked(&root, HashSet::new()).unwrap();
+        assert_eq!(
+            (opened.active, opened.skipped, opened.records.len()),
+            (1, 2, 1)
+        );
+        let (index, record, text) = &opened.records[0];
+        assert_eq!((*index, text.as_str()), (1, "current text"));
+        assert!(record.pinned);
+        assert_eq!(record.bookmarks, [0]);
+        let bad = SessionFile::from_references(
+            0,
+            None,
+            vec![Reference {
+                path: "/old/../other".into(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        assert!(bad.open_relinked(&root, HashSet::new()).is_err());
+    }
+
     #[test]
     fn only_references_travel_and_untitled_tabs_remap_layout() {
         let d = tempfile::tempdir().unwrap();

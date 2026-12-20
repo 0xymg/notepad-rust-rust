@@ -107,6 +107,7 @@ fn commands() -> Vec<Command> {
         &[],
         ViewChecks::default(),
         &Default::default(),
+        &Default::default(),
     ) {
         collect(menu, &mut Vec::new(), &mut entries);
     }

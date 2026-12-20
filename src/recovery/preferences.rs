@@ -228,6 +228,26 @@ pub struct UserLanguage {
     pub ignore_case: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grammar: Option<UserLanguageGrammar>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<UserNumbers>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UserNumbers {
+    /// Prefix 1/2, extras 1/2, suffix 1/2, range.
+    pub lists: [Vec<String>; 7],
+    pub decimal_separator: u8,
+}
+
+impl UserLanguage {
+    pub fn decimal_separator(&self) -> u8 {
+        self.numbers
+            .as_ref()
+            .map(|n| n.decimal_separator)
+            .or_else(|| self.grammar.as_ref().map(|g| g.decimal_separator))
+            .unwrap_or_default()
+    }
 }
 
 /// Structured rules from a Notepad++ UDL 2.x definition.
@@ -237,6 +257,8 @@ pub struct UserLanguageGrammar {
     pub keywords: [Vec<String>; 8],
     pub prefix: [bool; 8],
     pub operators: [Vec<String>; 2],
+    /// Repeated opener/closer markers pair by index. Grouped alternatives do not.
+    pub paired_delimiters: [bool; 8],
     pub comments: [Vec<String>; 5],
     pub delimiters: [[Vec<String>; 3]; 8],
     pub folders: [[Vec<String>; 3]; 3],
@@ -356,6 +378,11 @@ mod tests {
         let legacy: UserLanguage =
             serde_json::from_str(r#"{"name":"Legacy","keywords":"if else"}"#).unwrap();
         assert!(legacy.grammar.is_none());
+        assert_eq!(legacy.decimal_separator(), 0);
+        let imported: UserLanguage =
+            serde_json::from_str(r#"{"name":"old","grammar":{"decimal_separator":1}}"#).unwrap();
+        assert_eq!(imported.decimal_separator(), 1);
+        assert_eq!(imported.grammar.unwrap().paired_delimiters, [false; 8]);
         let mut data = vec![UserLanguage {
             name: "Örnek".into(),
             keywords: "name ".repeat(2000),
@@ -370,7 +397,15 @@ mod tests {
                 ..Default::default()
             },
         );
+        grammar.paired_delimiters[1] = true;
         data[0].grammar = Some(grammar);
+        let mut numbers = UserNumbers {
+            decimal_separator: 2,
+            ..Default::default()
+        };
+        numbers.lists[1].push("0x".into());
+        numbers.lists[6].push("..".into());
+        data[0].numbers = Some(numbers);
         store.save_languages(&data).unwrap();
         assert_eq!(store.languages().unwrap(), data);
         data[0].keywords = "x".repeat(LANGUAGE_BYTES as usize);

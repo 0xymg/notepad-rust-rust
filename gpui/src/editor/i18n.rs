@@ -37,6 +37,7 @@ fn localize(menu: &mut Menu) {
             MenuItem::Action { name, action, .. }
                 if !action.as_any().is::<syntax::SetLanguage>()
                     && !action.as_any().is::<tools::SavedCommand>()
+                    && !action.as_any().is::<library::RunSaved>()
                     && !action.as_any().is::<windows::Activate>() =>
             {
                 if let Some(title) = lookup(name) {
@@ -117,6 +118,7 @@ mod tests {
                 0,
                 &[],
                 ViewChecks::default(),
+                &Default::default(),
                 &Default::default(),
             ),
             true,

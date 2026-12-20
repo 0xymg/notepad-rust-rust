@@ -281,7 +281,9 @@ Choose **Language → Define your language…** to create, edit or remove a lang
 
 Import one Notepad++ UserLang definition per XML file, up to 1 MiB. The reader accepts UTF-8 and BOM-marked UTF-16. Imported rules include keyword groups, prefix and case settings, operators, comment and delimiter nesting, and fold markers. Review the group colors before saving. Saving a reimport with the same name updates that definition.
 
-Multiword tokens are limited to one line. A group with multiple delimiters can end at any of its closing markers. Custom font families and numeric prefix, suffix and range lists are unsupported. To edit advanced rules, change the XML and import it again. The designer edits the basic fields. To share definitions between installations, copy `languages-v1.json` in the GPUI profile with both editors closed.
+On **Comment & Number**, enter space-separated tokens. For hexadecimal values, put `0x` in **Prefix 2** and `A B C D E F` in **Extras 1**. Enable **Ignore case** to include lowercase letters. For trailing hexadecimal notation use **Suffix 1** with **Extras 2**. **Prefix 1** and **Suffix 2** apply to decimal values. Try `ms` in **Suffix 2** and `..` in **Range** to highlight `5ms..10ms`. Select dot, comma or both for the decimal separator.
+
+Reimport older XML definitions to pick up numeric lists and paired delimiters. Repeated open and close markers with equal counts pair by position. Parenthesized alternatives share their closing markers. Multiword tokens are limited to one line. Custom font families are unsupported. To edit nesting, operators and fold rules, change the XML and import it again. To share definitions between installations, copy `languages-v1.json` in the GPUI profile with both editors closed.
 
 Manual selection overrides file detection. A custom extension overrides a built-in association. Choose **Automatic** to follow the filename again. Custom names appear under **User Defined** in both Language menus and in **Search Languages**. The language file is independent of draft recovery. It accepts up to 512 KiB total and 2,048 keywords per language.
 
@@ -566,7 +568,11 @@ Mark All with Bookmark line and Invert Bookmarks allow up to 10,000 resulting bo
 
 ### Saved sessions
 
-**File → Load Session…** also recognizes Notepad++ XML. **File → Export Notepad++ Session…** writes a new XML file with file references, selected tabs, views, scroll positions, selections, bookmarks, folds and tab colors. Save your documents before exporting a session. Session files omit drafts and backup contents. XML paths may be absolute Mac paths or relative to the XML folder. Windows drive letters and UNC paths are skipped. Adjust the paths on a copy of the session when moving between machines. The two-pane model restores the active pair or a clone when possible. A changed document, different wrapping or an unavailable fold can shift the restored view.
+**File → Load Session…** also recognizes Notepad++ XML. **File → Export Notepad++ Session…** writes a new XML file with file references, selected tabs, views, scroll positions, selections, bookmarks, folds and tab colors. Save your documents before exporting a session. Session files omit drafts and backup contents. XML paths may be absolute Mac paths or relative to the XML folder. Normal loading skips Windows drive letters and UNC paths. The two-pane model restores the active pair or a clone when possible. A changed document, different wrapping or an unavailable fold can shift the restored view.
+
+**File → Relink Session…** opens a moved NotepadRR or Notepad++ session under a new root. Choose the session, check the old common folder shown in the prompt and choose its local counterpart. For example, if the prompt shows `C:\work\demo`, select the Mac copy of `demo`. A file at `src\main.rs` within that project must still be in `src/main.rs`. With one file, select its enclosing folder. Save another session to keep the new paths. The original session remains unchanged.
+
+Use one Windows drive at a time. UNC paths, missing files and links outside the chosen folder are skipped. Paths containing `..` are rejected. Relinking uses the folder structure, so check that you have the right project before editing.
 
 Choose **File → Save Session…** and select an unused filename such as `work.nrrsession`. The file records the current window’s absolute file paths, active document, cursor and scroll positions, page numbers, bookmarks, read-only locks, pins, wrapping, language overrides, decoding hints and pane layout. It omits untitled tabs, unsaved text, file contents, project trees and recent history. Save edits separately if you want to open them later. Anyone who reads this file can see the saved paths.
 
@@ -601,6 +607,8 @@ For other edits, Record captures insertions, deletions and distances between edi
 Choose **Macro → Run a Macro Multiple Times…**. Enter a count from 1 to 10,000, then click **Run last recording** or **Run** next to a saved macro. **Until end of file** requires each pass to reduce the text remaining after the cursor. For insertion-only macros use a count. The editor simulates the entire batch before applying it as one undoable change. If any step fails or the batch exceeds 10,000 runs, 50,000 edits, 1 MiB inserted or a 1 MiB span of original text, the document stays unchanged.
 
 To keep a recording, stop it, open Macros (⇧⌘M), enter a unique name and press Return or Save recording. Run applies a saved macro to the current document without replacing the last temporary recording. Delete asks for confirmation. Up to 64 named macros fit in an 8 MiB library. Names can contain up to 64 characters.
+
+Saved recordings appear by name at the bottom of the **Macro** menu. Choose one to run it once. In **Saved Macros…**, click **Rename** or **Duplicate**, edit the name and press Return. Renaming preserves the shortcut. A duplicate starts without a shortcut. Neither operation changes the last temporary recording.
 
 Choose **Set shortcut** next to a saved macro, then press an unused key combination. The shortcut runs when the editor has focus. Use **Change shortcut** or **Clear shortcut** to revise it.
 

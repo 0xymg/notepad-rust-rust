@@ -818,17 +818,85 @@ impl Pad {
     }
 
     pub(super) fn choose_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.pick_session(false, w, cx);
+    }
+
+    pub(super) fn pick_session(&mut self, relink: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Load Session".into()),
+            prompt: Some(
+                tr(if relink {
+                    "Relink Session"
+                } else {
+                    "Load Session"
+                })
+                .into(),
+            ),
         });
         cx.spawn_in(w, async move |view, cx| {
             if let Ok(Ok(Some(paths))) = prompt.await
                 && let Some(path) = paths.into_iter().next()
             {
-                let _ = view.update_in(cx, |p, w, cx| p.load_session(path, w, cx).detach());
+                if !relink {
+                    let _ = view.update_in(cx, |p, w, cx| p.load_session(path, w, cx).detach());
+                    return;
+                }
+                let result = cx
+                    .background_spawn(async move {
+                        let session = npp_xml::read(&path, true)?;
+                        let folder = session.old_folder()?;
+                        Ok::<_, String>((session, folder))
+                    })
+                    .await;
+                let (session, folder) = match result {
+                    Ok(data) => data,
+                    Err(error) => {
+                        let _ = view.update(cx, |p, cx| {
+                            p.status = error;
+                            cx.notify();
+                        });
+                        return;
+                    }
+                };
+                let Ok(answer) = cx.update(|w, cx| {
+                    w.prompt(
+                        PromptLevel::Info,
+                        tr("Choose a new location for this folder"),
+                        Some(&folder),
+                        &[tr("Cancel"), tr("Choose Folder…")],
+                        cx,
+                    )
+                }) else {
+                    return;
+                };
+                if !matches!(answer.await, Ok(1)) {
+                    return;
+                }
+                let Ok(picker) = cx.update(|_, cx| {
+                    cx.prompt_for_paths(PathPromptOptions {
+                        files: false,
+                        directories: true,
+                        multiple: false,
+                        prompt: Some(tr("Relink Session").into()),
+                    })
+                }) else {
+                    return;
+                };
+                if let Ok(Ok(Some(paths))) = picker.await
+                    && let Some(root) = paths.into_iter().next()
+                {
+                    let _ = view.update_in(cx, |p, w, cx| {
+                        p.load_session_source(
+                            move |existing| session.open(existing, Some(&root)),
+                            w,
+                            cx,
+                        )
+                        .detach()
+                    });
+                }
             }
         })
         .detach();
@@ -852,6 +920,24 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<()> {
+        self.load_session_source(
+            move |existing| npp_xml::read(&path, false)?.open(existing, None),
+            w,
+            cx,
+        )
+    }
+
+    fn load_session_source(
+        &mut self,
+        open: impl FnOnce(
+            std::collections::HashSet<PathBuf>,
+        )
+            -> Result<(rspad::recovery::portable::Opened, Option<ViewState>), String>
+        + Send
+        + 'static,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
         if self.loading() || self.replacing(cx) {
             self.status = "Wait for startup or replacement to finish".into();
             cx.notify();
@@ -865,7 +951,7 @@ impl Pad {
         let request = self.open_request;
         self.status = "Loading session…".into();
         cx.notify();
-        let job = cx.background_spawn(async move { npp_xml::open(&path, existing) });
+        let job = cx.background_spawn(async move { open(existing) });
         cx.spawn_in(w, async move |view, cx| {
             let result = job.await;
             let _ = view.update_in(cx, |pad, w, cx| {

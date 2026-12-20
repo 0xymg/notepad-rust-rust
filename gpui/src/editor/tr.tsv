@@ -733,3 +733,31 @@ Vertical	Dikey
 Vertical Edge Settings	Dikey kılavuz ayarları
 Width	Genişlik
 Windows (CR LF)	Windows (CR LF)
+Relink Session…	Oturumu Yeniden Bağla…
+Relink Session	Oturumu Yeniden Bağla
+Load Session	Oturumu Yükle
+Choose a new location for this folder	Bu klasör için yeni bir konum seçin
+Choose Folder…	Klasör Seç…
+Rename	Yeniden Adlandır
+Duplicate	Çoğalt
+Set shortcut	Kısayol ata
+Change shortcut	Kısayolu değiştir
+Clear shortcut	Kısayolu kaldır
+Confirm delete	Silmeyi onayla
+Delete	Sil
+Save recording	Kaydı kaydet
+Run last recording	Son kaydı çalıştır
+Until end of file	Dosya sonuna kadar
+Prefix 1	Önek 1
+Prefix 2	Önek 2
+Extras 1	Ek karakterler 1
+Extras 2	Ek karakterler 2
+Suffix 1	Sonek 1
+Suffix 2	Sonek 2
+Range	Aralık
+Decimal separator	Ondalık ayırıcı
+Dot	Nokta
+Comma	Virgül
+Both	İkisi de
+Numbers	Sayılar
+Separate number tokens with spaces.	Sayı kurallarındaki öğeleri boşlukla ayırın.

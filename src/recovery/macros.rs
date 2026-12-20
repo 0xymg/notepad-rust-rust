@@ -166,6 +166,8 @@ pub enum Action {
     List,
     Save(Saved),
     Delete(String),
+    Rename { name: String, new_name: String },
+    Duplicate { name: String, new_name: String },
     Shortcut { name: String, key: Option<String> },
 }
 
@@ -244,6 +246,24 @@ impl Store {
             Action::List => return Ok(entries),
             Action::Save(item) => entries.push(item),
             Action::Delete(name) => entries.retain(|entry| entry.name != name),
+            Action::Rename { name, new_name } => {
+                let item = entries
+                    .iter_mut()
+                    .find(|item| item.name == name)
+                    .ok_or_else(|| io::Error::other("Macro no longer exists"))?;
+                item.name = new_name;
+            }
+            Action::Duplicate { name, new_name } => {
+                let original = entries
+                    .iter()
+                    .find(|item| item.name == name)
+                    .ok_or_else(|| io::Error::other("Macro no longer exists"))?;
+                entries.push(Saved {
+                    name: new_name,
+                    steps: original.steps.clone(),
+                    shortcut: None,
+                });
+            }
             Action::Shortcut { name, key } => {
                 let item = entries
                     .iter_mut()
@@ -280,6 +300,59 @@ mod tests {
             shortcut: None,
         }
     }
+    #[test]
+    fn rename_keeps_shortcut_and_copy_does_not_claim_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path().into()).unwrap().store;
+        let mut original = sample();
+        original.shortcut = Some("ctrl-7".into());
+        store.macros(Action::Save(original.clone())).unwrap();
+        let name = "Düzenle".to_owned();
+        store
+            .macros(Action::Rename {
+                name: original.name.clone(),
+                new_name: name.clone(),
+            })
+            .unwrap();
+        let items = store
+            .macros(Action::Duplicate {
+                name: name.clone(),
+                new_name: "Copy".into(),
+            })
+            .unwrap();
+        original.name = name.clone();
+        assert_eq!(items[0], original);
+        assert_eq!(items[1].steps, original.steps);
+        assert_eq!(items[1].shortcut, None);
+        for bad in ["copy", "", "a\nb"] {
+            assert!(
+                store
+                    .macros(Action::Rename {
+                        name: name.clone(),
+                        new_name: bad.into()
+                    })
+                    .is_err()
+            );
+        }
+        assert!(
+            store
+                .macros(Action::Duplicate {
+                    name: "Missing".into(),
+                    new_name: "Another".into()
+                })
+                .is_err()
+        );
+        drop(store);
+        assert_eq!(
+            Store::open(dir.path().into())
+                .unwrap()
+                .store
+                .macros(Action::List)
+                .unwrap(),
+            items
+        );
+    }
+
     #[test]
     fn named_recordings_survive_relaunch_and_recovery_toggle() {
         let dir = tempfile::tempdir().unwrap();

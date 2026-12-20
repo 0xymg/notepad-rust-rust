@@ -132,6 +132,7 @@ actions!(
         ReopenClosed,
         ReloadFile,
         LoadSession,
+        RelinkSession,
         InstallCli,
         SaveSession,
         OpenWestern,
@@ -459,6 +460,7 @@ fn file_menu(has_document: bool, paged: bool) -> Menu {
         MenuItem::action("Recent Files…", RecentFiles),
         MenuItem::action("Reopen Closed Tab", ReopenClosed),
         MenuItem::action("Load Session…", LoadSession),
+        MenuItem::action("Relink Session…", RelinkSession),
     ];
     if has_document {
         items.push(MenuItem::action("Reload from Disk", ReloadFile));
@@ -497,6 +499,7 @@ fn document_menus(
     defs: &[UserLanguage],
     checks: ViewChecks,
     commands: &tools::Commands,
+    library: &library::Library,
 ) -> Vec<Menu> {
     vec![
         file_menu(
@@ -690,13 +693,7 @@ fn document_menus(
             .chain(transform::line_items()),
         ),
         tools::menu(),
-        Menu::new("Macro").items([
-            MenuItem::action("Start or Stop Recording", RecordMacro),
-            MenuItem::action("Play Last Macro", PlayMacro),
-            MenuItem::action("Run a Macro Multiple Times…", RepeatMacro),
-            MenuItem::action("Saved Macros…", SavedMacros),
-            MenuItem::action("Clear Recording", ClearMacro),
-        ]),
+        library.menu(),
         tools::run_menu(commands),
         settings_menu(),
         windows::menu(tabs, active),
@@ -1603,6 +1600,7 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &NewTab, w, cx| p.insert(None, String::new(), w, cx)))
             .on_action(cx.listener(|p, _: &InstallCli, w, cx| p.install_cli(w, cx)))
             .on_action(cx.listener(|p, _: &LoadSession, w, cx| p.choose_session(w, cx)))
+            .on_action(cx.listener(|p, _: &RelinkSession, w, cx| p.pick_session(true, w, cx)))
             .on_action(cx.listener(|p, _: &SaveSession, w, cx| p.save_session(w, cx)))
             .on_action(cx.listener(|p, _: &ExportNppSession, w, cx| p.export_npp_session(w, cx)))
             .on_action(cx.listener(|p, _: &OpenLog, w, cx| p.choose_mode(OpenMode::Log, w, cx)))
@@ -1769,6 +1767,7 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &CompareTabs, w, cx| p.compare(w, cx)))
             .on_action(cx.listener(|p, _: &RecordMacro, w, cx| p.record(w, cx)))
             .on_action(cx.listener(|p, _: &PlayMacro, w, cx| p.play(w, cx)))
+            .on_action(cx.listener(Pad::run_saved_macro))
             .on_action(cx.listener(|p, _: &RepeatMacro, w, cx| p.repeat_panel(w, cx)))
             .on_action(cx.listener(|p, _: &SavedMacros, w, cx| p.toggle_library(w, cx)))
             .on_action(cx.listener(|p, _: &ClearMacro, _, cx| p.clear_macro(cx)))

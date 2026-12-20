@@ -154,6 +154,68 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+// Every subexpression is non-capturing. The scanner uses capture indexes
+// to identify tokens, even when punctuation appears in a user-defined prefix.
+pub(in crate::editor) fn number_pattern(def: &UserLanguage) -> String {
+    let separator = match def.decimal_separator() {
+        1 => ",",
+        2 => "[.,]",
+        _ => r"\.",
+    };
+    let decimal = format!(r"[0-9]+(?:{separator}[0-9]+)?");
+    let Some(numbers) = def.numbers.as_ref() else {
+        return format!(r"\b{decimal}\b");
+    };
+    let [prefix1, prefix2, extras1, extras2, suffix1, suffix2, ranges] = &numbers.lists;
+    let affix = |list: &[String], prefix: bool| {
+        let mut words: Vec<_> = list.iter().filter(|w| !w.is_empty()).collect();
+        words.sort_by_key(|word| std::cmp::Reverse(word.len()));
+        words
+            .into_iter()
+            .map(|word| {
+                let text = regex::escape(word);
+                if prefix && word.starts_with(is_word) {
+                    format!(r"\b{text}")
+                } else if !prefix && word.ends_with(is_word) {
+                    format!(r"{text}\b")
+                } else {
+                    text
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    let extended = |list: &[String]| {
+        let extras = alternatives(list, false, false);
+        if extras.is_empty() {
+            "[0-9]+".to_owned()
+        } else {
+            format!("(?:[0-9]|{extras})+")
+        }
+    };
+    let mut branches = Vec::new();
+    for (list, digits) in [(prefix2, extended(extras1)), (prefix1, decimal.clone())] {
+        let pattern = affix(list, true);
+        if !pattern.is_empty() {
+            branches.push(format!(r"(?:{pattern}){digits}\b"));
+        }
+    }
+    for (list, digits) in [(suffix1, extended(extras2)), (suffix2, decimal.clone())] {
+        let pattern = affix(list, false);
+        if !pattern.is_empty() {
+            branches.push(format!(r"\b{digits}(?:{pattern})"));
+        }
+    }
+    branches.push(format!(r"\b{decimal}\b"));
+    let number = format!("(?:{})", branches.join("|"));
+    let range = alternatives(ranges, false, false);
+    if range.is_empty() {
+        number
+    } else {
+        format!("{number}(?:(?:{range}){number})?")
+    }
+}
+
 struct Grammar {
     regions: Vec<Region>,
     matchers: Vec<Matcher>,
@@ -172,6 +234,7 @@ impl Grammar {
             .keywords
             .iter()
             .chain(&grammar.operators)
+            .chain(def.numbers.iter().flat_map(|n| &n.lists))
             .chain(&grammar.comments)
             .chain(grammar.delimiters.iter().flatten())
             .chain(grammar.folders.iter().flatten())
@@ -200,15 +263,38 @@ impl Grammar {
                 grammar,
             ),
         ];
-        regions.extend(
-            grammar
-                .delimiters
-                .iter()
-                .enumerate()
-                .map(|(i, [open, escape, close])| {
-                    Region::new(Class::Delimiter(i), open, close, escape, grammar)
-                }),
-        );
+        for (i, [open, escape, close]) in grammar.delimiters.iter().enumerate() {
+            if grammar.paired_delimiters[i] && open.len() == close.len() && open.len() > 1 {
+                if regions.len() + open.len() > 34 {
+                    return Err("Too many paired UDL delimiters.".into());
+                }
+                let mut pairs: Vec<_> = open.iter().zip(close).enumerate().collect();
+                pairs.sort_by_key(|(_, (opener, _))| std::cmp::Reverse(opener.len()));
+                for (j, (opener, closer)) in pairs {
+                    let escape = if escape.len() == open.len() {
+                        &escape[j..=j]
+                    } else {
+                        escape.as_slice()
+                    };
+                    regions.push(Region::new(
+                        Class::Delimiter(i),
+                        std::slice::from_ref(opener),
+                        std::slice::from_ref(closer),
+                        escape,
+                        grammar,
+                    ));
+                }
+            } else {
+                regions.push(Region::new(
+                    Class::Delimiter(i),
+                    open,
+                    close,
+                    escape,
+                    grammar,
+                ));
+            }
+        }
+        let numbers = number_pattern(def);
         let mut matchers = Vec::new();
         for context in std::iter::once(None).chain(regions.iter().map(Some)) {
             let mask = context.map_or(u32::MAX, |region| region.nesting);
@@ -229,7 +315,11 @@ impl Grammar {
                 }
             }
             for (i, region) in regions.iter().enumerate() {
-                let bit = if i <= LINE { i + 8 } else { i - 2 };
+                let bit = if let Class::Delimiter(group) = region.class {
+                    group
+                } else {
+                    i + 8
+                };
                 if allows(bit) {
                     add(Token::Open(i), alternatives(&region.open, false, false));
                 }
@@ -266,15 +356,7 @@ impl Grammar {
                 );
             }
             if allows(26) {
-                let sep = match grammar.decimal_separator {
-                    1 => ",",
-                    2 => "[.,]",
-                    _ => r"\.",
-                };
-                add(
-                    Token::Styled(Class::Number),
-                    format!(r"\b[0-9]+(?:{sep}[0-9]+)?\b"),
-                );
+                add(Token::Styled(Class::Number), numbers.clone());
             }
             for (i, words) in grammar.operators.iter().enumerate() {
                 if allows(24 + i) {
@@ -645,6 +727,54 @@ mod tests {
     fn grammar() -> Grammar {
         let def = super::super::from_xml(DEMO).unwrap();
         Grammar::compile(&def, def.grammar.as_ref().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn imported_number_rules_obey_affixes_and_word_boundaries() {
+        let xml = r#"<UserLang name="Example"><Settings><Global caseIgnored="yes" decimalSeparator="2"/></Settings>
+            <Keywords name="Numbers, prefix1">$</Keywords>
+            <Keywords name="Numbers, prefix2">0x</Keywords>
+            <Keywords name="Numbers, extras1">A B C D E F</Keywords>
+            <Keywords name="Numbers, extras2">a b</Keywords>
+            <Keywords name="Numbers, suffix1">H</Keywords>
+            <Keywords name="Numbers, suffix2">ms %</Keywords>
+            <Keywords name="Numbers, range">..</Keywords></UserLang>"#;
+        let def = super::super::from_xml(xml).unwrap();
+        let grammar = Grammar::compile(&def, def.grammar.as_ref().unwrap()).unwrap();
+        let line = "0x1af 0xG foo0xFF $2.50 101abH 3,5ms 90% 2..12 17msLong 0xa..0xF";
+        let mut found = Vec::new();
+        grammar.scan(line, &mut RowState::default(), |span, class| {
+            if class == Class::Number {
+                found.push(&line[span]);
+            }
+        });
+        assert_eq!(
+            found,
+            [
+                "0x1af", "$2.50", "101abH", "3,5ms", "90%", "2..12", "0xa..0xF"
+            ]
+        );
+    }
+
+    #[test]
+    fn paired_delimiters_keep_their_own_close_across_lines() {
+        for (markers, paired) in [
+            ("00[ 00{ 01 02] 02}", true),
+            ("00(([ {)) 01 02((] }))", false),
+        ] {
+            let xml = format!(
+                r#"<UserLang name="Example"><Keywords name="Delimiters">{markers}</Keywords></UserLang>"#
+            );
+            let def = super::super::from_xml(&xml).unwrap();
+            let grammar = Grammar::compile(&def, def.grammar.as_ref().unwrap()).unwrap();
+            for (begin, end) in [("[a}b", "]"), ("{x]y", "}")] {
+                let mut row = RowState::default();
+                grammar.scan(begin, &mut row, |_, _| {});
+                assert_eq!(!row.stack.is_empty(), paired);
+                grammar.scan(end, &mut row, |_, _| {});
+                assert!(row.stack.is_empty());
+            }
+        }
     }
 
     #[test]

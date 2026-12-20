@@ -39,7 +39,7 @@ fn custom(def: &UserLanguage) -> Result<Rules, regex::Error> {
         })
         .collect::<Vec<_>>()
         .join("|");
-    let keys = if def.ignore_case {
+    let keys = if def.ignore_case && !words.is_empty() {
         format!("(?i:{words})")
     } else {
         words
@@ -55,7 +55,11 @@ fn custom(def: &UserLanguage) -> Result<Rules, regex::Error> {
     if !keys.is_empty() {
         patterns.push(("keyword", keys.as_str()));
     }
-    patterns.push(("number", r"\b[0-9]+(?:\.[0-9]+)?\b"));
+    let mut numbers = udl::grammar::number_pattern(def);
+    if def.ignore_case {
+        numbers = format!("(?i:{numbers})");
+    }
+    patterns.push(("number", &numbers));
     let block =
         (!def.block_start.is_empty()).then_some((def.block_start.as_str(), def.block_end.as_str()));
     Rules::compile(block, &patterns)

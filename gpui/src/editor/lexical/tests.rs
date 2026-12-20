@@ -379,6 +379,31 @@ fn benchmark_language_pipeline() {
 }
 
 #[test]
+fn custom_numeric_rules_leave_basic_comments_and_strings_intact() {
+    let mut numbers = rspad::recovery::preferences::UserNumbers {
+        decimal_separator: 1,
+        ..Default::default()
+    };
+    numbers.lists[1] = vec!["0x".into()];
+    numbers.lists[2] = vec!["F".into()];
+    let d = super::UserLanguage {
+        numbers: Some(numbers),
+        ignore_case: true,
+        line_comment: "#".into(),
+        ..Default::default()
+    };
+    let rules = super::custom(&d).unwrap();
+    let mut hits = vec![];
+    let line = r#"0xf0 "0xff" 1,5 # 0xF"#;
+    rules.line(line, false, |r, kind| {
+        if kind == "number" {
+            hits.push(&line[r]);
+        }
+    });
+    assert_eq!(hits, ["0xf0", "1,5"]);
+}
+
+#[test]
 fn literal_user_keywords_and_block_comments() {
     let d = super::UserLanguage {
         name: "Demo".into(),

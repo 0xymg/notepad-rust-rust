@@ -62,6 +62,7 @@ impl Pad {
                     &self.definitions,
                     checks,
                     &self.commands,
+                    &self.library,
                 )
             };
             i18n::menus(menus, turkish)

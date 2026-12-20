@@ -18,16 +18,40 @@ use std::{
 
 const VIEW_TAGS: [&str; 2] = ["mainView", "subView"];
 
-struct Parsed {
+pub(super) struct Parsed {
     file: SessionFile,
     skipped: usize,
     clone: Option<ViewState>,
 }
 
-pub(super) fn open(
-    path: &Path,
-    existing: HashSet<PathBuf>,
-) -> Result<(Opened, Option<ViewState>), String> {
+impl Parsed {
+    pub(super) fn old_folder(&self) -> Result<String, String> {
+        let folder = self.file.common_directory()?.display().to_string();
+        if folder.as_bytes().get(2) == Some(&b':') && folder.starts_with('/') {
+            let mut windows = folder[1..].replace('/', "\\");
+            if windows.len() == 2 {
+                windows.push('\\');
+            }
+            return Ok(windows);
+        }
+        Ok(folder)
+    }
+
+    pub(super) fn open(
+        self,
+        existing: HashSet<PathBuf>,
+        root: Option<&Path>,
+    ) -> Result<(Opened, Option<ViewState>), String> {
+        let mut opened = match root {
+            Some(root) => self.file.open_relinked(root, existing)?,
+            None => self.file.open(existing)?,
+        };
+        opened.skipped += self.skipped;
+        Ok((opened, self.clone))
+    }
+}
+
+pub(super) fn read(path: &Path, relink: bool) -> Result<Parsed, String> {
     let data = read_manifest(path)?;
     let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data);
     if data
@@ -35,16 +59,19 @@ pub(super) fn open(
         .find(|byte| !byte.is_ascii_whitespace())
         .is_none_or(|&byte| byte != b'<')
     {
-        return Ok((SessionFile::from_json(data)?.open(existing)?, None));
+        return Ok(Parsed {
+            file: SessionFile::from_json(data)?,
+            clone: None,
+            skipped: 0,
+        });
     }
     let base = path.parent().ok_or("Session has no parent directory")?;
-    let parsed = parse(
-        std::str::from_utf8(data).map_err(|_| "Session XML must be UTF-8")?,
-        base,
-    )?;
-    let mut opened = parsed.file.open(existing)?;
-    opened.skipped += parsed.skipped;
-    Ok((opened, parsed.clone))
+    let text = std::str::from_utf8(data).map_err(|_| "Session XML must be UTF-8")?;
+    if relink {
+        parse_relinked(text, base)
+    } else {
+        parse(text, base)
+    }
 }
 
 fn path_from_xml(base: &Path, raw: &str) -> Option<PathBuf> {
@@ -95,8 +122,7 @@ fn language_id(name: &str) -> Option<String> {
         .map(|mode| mode.id.to_owned())
 }
 
-fn read_reference(node: Node<'_, '_>, pane: usize, base: &Path) -> Option<Reference> {
-    let path = path_from_xml(base, node.attribute("filename")?)?;
+fn read_reference(node: Node<'_, '_>, pane: usize, path: PathBuf) -> Option<Reference> {
     let encoding = number::<i32>(node, "encoding")
         .and_then(|code| CODE_PAGES.iter().find(|(page, _)| code == *page));
     let start = number(node, "startPos").unwrap_or(0);
@@ -130,6 +156,41 @@ fn read_reference(node: Node<'_, '_>, pane: usize, base: &Path) -> Option<Refere
 }
 
 fn parse(text: &str, base: &Path) -> Result<Parsed, String> {
+    parse_paths(text, |raw| path_from_xml(base, raw))
+}
+
+// A drive prefix is a virtual first component only while deriving relative
+// paths. Never look up the original Windows path on this machine.
+fn parse_relinked(text: &str, base: &Path) -> Result<Parsed, String> {
+    let mut drive = None;
+    let mut mixed = false;
+    let parsed = parse_paths(text, |raw| {
+        let bytes = raw.as_bytes();
+        let (volume, path) = if bytes.len() > 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\')
+        {
+            let volume = bytes[0].to_ascii_uppercase() as char;
+            let suffix = raw[3..].replace('\\', "/");
+            (Some(volume), PathBuf::from(format!("/{volume}:/{suffix}")))
+        } else {
+            (None, path_from_xml(base, raw)?)
+        };
+        mixed |= *drive.get_or_insert(volume) != volume;
+        Some(path)
+    })?;
+    if mixed {
+        return Err("Relink files from one drive or project at a time.".into());
+    }
+    parsed.file.common_directory()?;
+    Ok(parsed)
+}
+
+fn parse_paths(
+    text: &str,
+    mut resolve: impl FnMut(&str) -> Option<PathBuf>,
+) -> Result<Parsed, String> {
     if text.len() > MAX_BYTES {
         return Err("Session exceeds 4 MiB".into());
     }
@@ -169,7 +230,11 @@ fn parse(text: &str, base: &Path) -> Result<Parsed, String> {
             if entries > MAX_TABS * 2 {
                 return Err("Too many session entries".into());
             }
-            let Some(reference) = read_reference(node, pane, base) else {
+            let Some(reference) = node
+                .attribute("filename")
+                .and_then(&mut resolve)
+                .and_then(|path| read_reference(node, pane, path))
+            else {
                 skipped += 1;
                 continue;
             };
@@ -206,7 +271,7 @@ fn parse(text: &str, base: &Path) -> Result<Parsed, String> {
         _ => None,
     };
     if tabs.is_empty() {
-        return Err("Session has no local file references. Windows drive and network paths must be relinked.".into());
+        return Err("Session has no local file references. Use File → Relink Session for Windows drive paths.".into());
     }
     let mut file = SessionFile::from_references(
         active[active_pane].or(active[1 - active_pane]).unwrap_or(0),
@@ -362,6 +427,59 @@ pub(super) fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_relink_uses_one_project_root_and_preserves_clones() {
+        let xml = r#"<NotepadPlus><Session activeView="1"><mainView activeIndex="0">
+            <File filename="c:\work\data\src\app.rs" lang="Rust"/><File filename="C:\work\data\notes.txt"/>
+            </mainView><subView activeIndex="0"><File filename="C:/work/data/src/app.rs" startPos="3" endPos="7"/></subView>
+            </Session></NotepadPlus>"#;
+        let base = Path::new("/tmp");
+        assert!(parse(xml, base).is_err());
+        let parsed = parse_relinked(xml, base).unwrap();
+        assert_eq!(parsed.old_folder().unwrap(), r"C:\work\data");
+        assert_eq!(parsed.file.references().len(), 2);
+        assert_eq!(
+            parsed.file.references()[0].view.as_ref().unwrap().selection,
+            (3, 7)
+        );
+        assert!(matches!(
+            parsed.file.layout,
+            Some(Layout::Clone {
+                active_right: true,
+                ..
+            })
+        ));
+        assert!(parse_relinked(&xml.replace(r"C:\work", r"D:\work"), base).is_err());
+        assert!(parse_relinked(&xml.replace("notes.txt", r"..\notes.txt"), base).is_err());
+    }
+
+    #[test]
+    fn relink_xml_opens_only_the_chosen_copy_and_keeps_source_intact() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("nrr-relink-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "let a = 1;").unwrap();
+        let path = dir.join("session.xml");
+        let xml = r#"<NotepadPlus><Session activeView="0"><mainView activeIndex="1">
+            <File filename="C:\old\missing.txt"/>
+            <File filename="C:\old\src\lib.rs" startPos="4" endPos="5" userReadOnly="yes"><Mark line="0"/></File>
+            </mainView></Session></NotepadPlus>"#;
+        fs::write(&path, xml).unwrap();
+        let parsed = super::read(&path, true).unwrap();
+        let (opened, _) = parsed.open(Default::default(), Some(&dir)).unwrap();
+        assert_eq!(
+            (opened.skipped, opened.active, opened.records.len()),
+            (1, 1, 1)
+        );
+        assert_eq!(opened.views[&1].selection, (4, 5));
+        assert_eq!(opened.records[0].2, "let a = 1;");
+        assert!(opened.records[0].1.read_only);
+        assert_eq!(opened.records[0].1.bookmarks, [0]);
+        assert_eq!(fs::read_to_string(path).unwrap(), xml);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn language_aliases_survive_upgrade() {

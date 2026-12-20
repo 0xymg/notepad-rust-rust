@@ -33,6 +33,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.34
+
+- Run saved macros directly from **Macro**. In **Saved Macros…**, rename a recording to keep its shortcut or duplicate it under a new name.
+- Use **File → Relink Session…** to reopen a moved project or bring a Windows Notepad++ session to your Mac. Point the old project folder at its local copy. The original session stays unchanged.
+- Under **Language → Define your language… → Comment & Number**, define hexadecimal prefixes, units, ranges and decimal separators. Imported delimiter lists can now pair each opener with its own closing marker.
+
 ## What's new in 0.9.33
 
 - Set a language, line ending, encoding and word wrap for new documents. Give individual languages their own tab width and choice of tabs or spaces.
@@ -104,7 +110,7 @@ Press **F5** to open **Run**. For a Finder shortcut, enter `/usr/bin/open -R $(F
 
 ## Bring your workspace over in 0.9.21
 
-Open a Notepad++ session XML file with **File → Load Session…**. If the file contains Windows paths, update them to point to local files first. Use **File → Export Notepad++ Session…** to take your bookmarks, folds and view state back.
+Open a Notepad++ session XML file with **File → Load Session…**. For Windows drive paths, choose **File → Relink Session…** and select the matching local folder. Use **File → Export Notepad++ Session…** to take your bookmarks, folds and view state back.
 
 - **Language** adds AutoIt, COBOL, Inno Setup, Intel HEX and VHDL. User-defined XML languages can carry their own keyword colors, delimiters and folding rules.
 - Press **Control-Space** inside a path to complete a file or folder. Press **⌥⌘I** inside a supported function call to see its parameters.
