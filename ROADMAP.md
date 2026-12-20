@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** [0.9.40 (60)][build60] · **Next independent task** D01 · **Needs a graphical Mac** H04, P01–P03 · **Public test** 1.0.0-rc.1
+**Current build** [0.9.41 (61)][build61] · **Next independent task** V01 · **Needs a graphical Mac** H04, P01–P03, D01 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -60,10 +60,12 @@ These are observed results from the 0.9.36 Rust core. The disk cases use separat
 
 ## 0.9.41 — Languages and styles
 
+See the [language coverage matrix](docs/language-coverage.md). D01 needs a graphical Mac for the two-theme import, preview, cancel, apply and relaunch sequence. Check the advanced language tabs and Function List clicks in V05.
+
 - [ ] **D01** Extend [Style Configurator](gpui/src/editor/settings/styles.rs) and theme XML mapping to per-token font attributes and editor elements. Check import, preview, cancel, apply and restart in both themes. List unmapped entries.
-- [ ] **D02** Extend [user languages](gpui/src/editor/udl.rs) with visual nesting and fold controls, multiline phrases and style editing. Round-trip XML and compare highlighting inside strings, comments and nested blocks.
-- [ ] **D03** Support Notepad++ completion API XML, overloads and active-argument hints. Import custom Function List definitions, verify grouped symbols, nested declarations and navigation, and handle malformed definitions without losing built-ins.
-- [ ] **D04** Check all 93 reference syntax entries against the 171-mode registry. Compare representative multiline highlighting, folding and outlines across Tree-sitter, Syntect and local rules. Record mismatches by language and fix the failing fixtures.
+- [x] **D02** Extend [user languages](gpui/src/editor/udl.rs) with visual nesting and fold controls, multiline phrases and style editing. Round-trip XML and compare highlighting inside strings, comments and nested blocks.
+- [x] **D03** Support Notepad++ completion API XML, overloads and active-argument hints. Import custom Function List definitions, verify grouped symbols, nested declarations and navigation, and handle malformed definitions without losing built-ins.
+- [x] **D04** Check all 93 reference syntax entries against the 171-mode registry. Compare representative multiline highlighting, folding and outlines across Tree-sitter, Syntect and local rules. Record mismatches by language and fix the failing fixtures.
 
 ## 0.9.42 — Remaining workflows and visual checks
 
@@ -119,7 +121,13 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | P03 partial | [60][build60] | `random_case_preserves_unicode_boundaries_and_is_one_patch`, `editor_and_tab_commands_reorder_independently`, `desktop_restart_reset_and_portable_scope` | Verified Unicode ranges, single replacement, command order, reset, invalid layout fallback and preservation of unrelated settings. Verify actual undo and menu dispatch on a graphical Mac. |
 | P04 | [60][build60] | `custom_folder_checks_writes_keeps_names_separate_and_recovers_old_bytes`, `desktop_restart_reset_and_portable_scope`, `auto_only_announces_upgrades_and_manual_checks_share_the_request`, [CFNetwork routing](mac/DocumentActionTests.m) | Checked backup identity, missing and redirected folders, recovery of old bytes, proxy validation, system defaults, HTTPS routing, manual failure state and reset. CFNetwork resolved the route without sending a request. Include an end-to-end proxy retry in Q03. |
 | V05, Q02, Q03 open | [60][build60] | Local arm64 distribution checks | Passed 115 core, 240 editor and two grammar tests, three benchmarks, reduced and minimal builds, formatting, Clippy, native document actions, 394 associations, CLI and Quick Look. Cargo reused existing Metal shader artifacts. Verified the compressed image, extracted file bytes, Applications link, strict signatures and 0.9.40 (60) on all three bundles. The diagnostic launch aborted when HIServices disconnected. Cross-app pasteboard checks lacked a server. |
+| D01 partial | [61][build61] | `widget_import_reports_unsupported_entries`, `widget_preview_stays_local_until_apply`, `overrides_follow_language_and_token_family`, `styles_round_trip_inherit_and_reject_invalid_updates` | Tested default theme XML, nine widget mappings, draft isolation, four token decorations and persisted overrides. The importer reports skipped and merged entries. Family and size remain editor-wide. Verify both themes on a graphical desktop. |
+| D02 | [61][build61] | `round_trip_preserves_phrases_pairs_folds_and_styles`, `multiline_phrases_respect_nested_regions_and_clipped_views`, `folds_ignore_comments_and_split_middle_sections` | Checked quoted phrases through nested delimiters, comment exclusions, clipped views, paired and grouped markers, numeric lists and XML round trips. Multiline keyword matching spans at most 16 lines. |
+| D03 | [61][build61] | `imported_api_tracks_active_argument_and_overloads`, `xml_ranges_keep_nested_symbol_offsets_after_unicode_comments`, `invalid_or_empty_import_keeps_builtin_navigation`, `upstream_function_files` | Verified active arguments, overloads, class paths, Unicode jump offsets, fallback and the reference Python and Rust parsers. Imported APIs use parentheses and commas. Complex Boost constructs may be unsupported. |
+| D04 | [61][build61] | `reference_menu_maps_to_distinct_working_modes`, `multiline_comment_colors_and_real_fold_boundaries`, `multiline_comments_hide_declarations_in_three_engines` | All 93 reference menu entries resolve to distinct highlighters in the 171-mode registry. Rust, ActionScript and AutoIt passed both-theme coloring, fold and declaration checks. Syntect uses masked comment and string spans for folding and outlines. |
+| V05, Q02, Q03 open | [61][build61] | Local arm64 distribution checks | Passed 116 core, 252 editor, two grammar and 225 reduced editor tests, three benchmarks, minimal build, formatting, Clippy, native document actions, 394 associations, CLI and Quick Look. Reused a local Metal library after checking the shader source and generated header byte for byte. Verified DMG, extracted bytes, Applications link, strict signatures and 0.9.41 (61) on all three bundles. Diagnostic startup aborted after HIServices disconnected. No cross-app pasteboard server was available. |
 
+[build61]: https://github.com/0xymg/notepadrr/commit/0d1181db9f6f50aecebc9e680b3b31cbd5a7717c
 [build60]: https://github.com/0xymg/notepadrr/commit/9566cfa839a29c779e74d571172ba144846dddd8
 [build59]: https://github.com/0xymg/notepadrr/commit/a779269b0cbe0457d891ffce5ce1a32ec73dc315
 [build58]: https://github.com/0xymg/notepadrr/commit/7a1f466305a49c784a3ac9b618693a3f8d790c55
