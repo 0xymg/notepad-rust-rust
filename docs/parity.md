@@ -2,7 +2,7 @@
 
 Track open work, acceptance cases and completion evidence in the [release plan](../ROADMAP.md). This document preserves the comparison and regression scenarios for each build.
 
-Reference snapshot for NotepadRR 0.9.37, build 57, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.38, build 58, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -15,6 +15,26 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Compatibility checks for 0.9.38
+
+Build 57 tracked touched rows without a gutter or combined navigation. Relative typing and deletion recorded fixed distances. The mapper omitted named commands and tab slots, and there was no shortcuts.xml exchange.
+
+The macro inventory compares the [menu recorder](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/NppCommands.cpp#L4418-L4642), [Scintilla messages](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/scintilla/include/Scintilla.h), [search recorder](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/ScintillaComponent/FindReplaceDlg.cpp#L4464-L4550) and [Windows command IDs](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/menuCmdID.h). See the [actual XML mapping](../gpui/src/editor/shortcuts/xml.rs).
+
+| Upstream command family | NotepadRR recording and playback | XML support and differences |
+| --- | --- | --- |
+| Navigation and selection | Arrows, word boundaries, line and document ends, Shift extension, Select All | 2013, 2300–2319, 2441–2442 and menu 42007. Vertical moves use logical rows. Rectangular selections and multiple cursors are excluded. |
+| Typing and deletion | Replace the target selection, delete a grapheme, retain legacy relative edits | 2170, 2180 and 2326. Clipboard contents can become literal edits. Clipboard operations, Undo and Redo have no dedicated replay action. |
+| Text transforms | Case, line operations, sorting, whitespace and conversions recompute against new input | Duplicate, join, upper, lower, trim, remove empty or duplicate lines and invert case with compatible selection requirements. Other transforms stay local. |
+| Find and Replace | Find Next, Replace and Replace All retain options, including selection for Replace All | Type 3 search sequences for the current document. Unknown flags, incomplete sequences and cross-file replacement are rejected. |
+| Bookmarks, styles, folding, tabs, view, format and read-only state | Excluded from playback. Tab switching stops recording. | Tab positions and navigation can be mapped to keys independently of macros. |
+| New, Save, Close, browser, Run and external effects | No file, network or process steps in a recording | Unsupported macro actions reject the file. A named Run shortcut opens an editable dialog. |
+| Date, redaction, comments and other editor operations | A resulting edit can be recorded literally. Replay does not request the current date or a new clipboard value. | No direct XML equivalents in this build. |
+
+To exercise the real [Notepad++ 7.9.5 example](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v7.9.5/PowerEditor/src/shortcuts.xml), set `NRR_NPP_SHORTCUTS_FIXTURE` to the absolute path of that file when running `scripts/gpui.sh test --locked upstream_shortcuts_fixture`. The XML reader and writer retain the example’s three Run entries and macro. Applying that macro is refused because it includes Save (41006). The separate supported fixture exercises import, export and re-import with a tab binding, selection, text, search, Unicode, XML entities and a named Run command.
+
+On a graphical Mac, test a clone at two scroll positions. Edit, save, type while saving, undo, redo, clear history and undo again. Check marker colors in both themes. Assign a key to tab 2 and a saved Run command, open a second window, reorder tabs, rename the command and use both keys. Validate a file, cancel the import, then confirm a fresh import. Check the preview and key focus at 440 points and normal width.
 
 ### Compatibility checks for 0.9.37
 

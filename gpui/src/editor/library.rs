@@ -15,7 +15,7 @@ pub(super) struct Library {
     count: Option<Entity<InputState>>,
     until_end: bool,
     enter: Option<Subscription>,
-    items: Vec<Saved>,
+    pub(super) items: Vec<Saved>,
     pub(super) message: String,
     confirm: Option<usize>,
     editing: Option<(NameEdit, String)>,

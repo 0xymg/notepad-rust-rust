@@ -1,5 +1,5 @@
 mod checksum;
-mod run;
+pub(super) mod run;
 
 use super::*;
 use checksum::Algorithm;
@@ -338,22 +338,14 @@ impl Pad {
             }
             next.insert(name, text);
         }
-        let Some(store) = &self.recovery.store else {
-            return self.command_error("Settings unavailable.", cx);
-        };
-        if !matches!(store.commands(),Ok(saved) if saved==self.commands)
-            || store.save_commands(&next).is_err()
-        {
-            return self.command_error("Could not save commands. Check your settings file.", cx);
-        }
-        self.commands = next;
-        self.frame.dirty = true;
-        for peer in self.peers(cx) {
-            peer.update(cx, |p, cx| {
-                p.commands = self.commands.clone();
-                p.frame.dirty = true;
+        let old = original.as_ref().map(|(key, _)| key.clone());
+        let new = (!remove).then(|| name.read(cx).value().trim().to_owned());
+        if let Err(error) = self.save_named_commands(next, old.as_deref(), new.as_deref(), cx) {
+            if let Some(Tool::Run { message, .. }) = &mut self.tool {
+                *message = error;
                 cx.notify();
-            });
+            }
+            return;
         }
         self.close_tools(w, cx);
     }

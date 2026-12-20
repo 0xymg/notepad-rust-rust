@@ -33,6 +33,19 @@ if not marker.exists() or marker.read_bytes() != signature:
     # Reuse the exact input hooks installed by new_in_mode. Keep the same
     # entity, history, decoration handles and selection when changing windows.
     methods = """
+    pub fn nrr_boundary(text: &Rope, offset: usize, word: bool, forward: bool) -> usize {
+        match (word, forward) {
+            (false, false) => previous_grapheme_boundary(text, offset),
+            (false, true) => next_grapheme_boundary(text, offset),
+            (true, false) => previous_word_start(text, offset),
+            (true, true) => next_word_end(text, offset),
+        }
+    }
+
+    pub fn nrr_change_marker(&mut self, f:impl Fn(usize)->Option<bool>+'static) {
+        self.nrr_change_marker=Some(std::rc::Rc::new(f));
+    }
+
     // Override only pairing. Enter and indentation still use the language's
     // original structural rules. Reuse this config for skip-over and deletion.
     pub fn nrr_set_pairs(
@@ -171,6 +184,7 @@ if not marker.exists() or marker.read_bytes() != signature:
     text = text[:start] + section + text[end:]
     text = text.replace('pub(crate) text_align: TextAlign,', """
     nrr_crlf: bool,
+    pub(super) nrr_change_marker: Option<std::rc::Rc<dyn Fn(usize)->Option<bool>>>,
     pub(super) nrr_caret_width: u8,
     pub(super) nrr_edge: u16,
     nrr_pairs: Option<crate::input::LanguageConfig>,
@@ -178,6 +192,7 @@ if not marker.exists() or marker.read_bytes() != signature:
     pub(crate) text_align: TextAlign,""")
     text = text.replace("text_align: TextAlign::Left,", """
             nrr_crlf: false,
+            nrr_change_marker: None,
             nrr_caret_width: 1,
             nrr_edge: 0,
             nrr_pairs: None,
@@ -195,6 +210,14 @@ if not marker.exists() or marker.read_bytes() != signature:
     for name in ['paint', 'markers']:
         shutil.copyfile(symbols / f"{name}.rs", element.with_name(f"nrr_{name}.rs"))
     for old, new in [
+        ("                let x = line_number_x(&prepaint.last_layout, folding, line_no.width);", """
+                if let Some(saved) = self.state.read(cx).nrr_change_marker.as_ref().and_then(|f| f(buffer_line)) {
+                    window.paint_quad(fill(
+                        Bounds::new(point(gutter_bounds.origin.x + px(1.),y), size(px(3.),height)),
+                        gpui::rgb(if saved {0x22b574} else {0xe79b27}),
+                    ));
+                }
+                let x = line_number_x(&prepaint.last_layout, folding, line_no.width);"""),
         ("size(CURSOR_WIDTH, cursor_height)", "size(px(state.nrr_caret_width as f32), cursor_height)"),
         ("bounds.right() - CURSOR_WIDTH", "bounds.right() - px(state.nrr_caret_width as f32)"),
         ("            // Paint indent guides\n", """

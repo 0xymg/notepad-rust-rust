@@ -18,7 +18,7 @@ fn parse(text: &str) -> Result<Vec<String>, &'static str> {
     Ok(argv)
 }
 
-pub(super) fn validate(text: &str) -> Result<(), &'static str> {
+pub(in crate::editor) fn validate(text: &str) -> Result<(), &'static str> {
     for arg in &parse(text)?[1..] {
         // Check the template before saving, even on a new, unsaved tab.
         expand(arg, Some(Path::new("/example/document.txt")), 1, 1)?;

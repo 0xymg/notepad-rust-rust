@@ -2,7 +2,9 @@ use super::*;
 use input::{InputEditsEvent, Rope};
 use std::ops::Range;
 
-use rspad::recovery::macros::{MAX_INSERT as LIMIT, MAX_STEPS, SearchOperation, SearchStep, Step};
+use rspad::recovery::macros::{
+    MAX_INSERT as LIMIT, MAX_STEPS, Motion, SearchOperation, SearchStep, Step,
+};
 use rspad::search::Query;
 
 const SEARCH_BUDGET: usize = 64 * 1024 * 1024;
@@ -17,6 +19,8 @@ struct Recording {
     id: EntityId,
     before: Rope,
     cursor: usize,
+    selected: Range<usize>,
+    _movement: Subscription,
     bytes: usize,
     command_edit: Option<Rope>,
 }
@@ -61,6 +65,7 @@ fn simulate(
     {
         return None;
     }
+    let mut anchor = None;
     let mut runs = 0;
     let mut state = Simulation {
         work: original.clone(),
@@ -83,7 +88,24 @@ fn simulate(
             return None;
         }
         for step in steps {
+            if !matches!(step, Step::Move { .. }) {
+                anchor = None;
+            }
             match step {
+                Step::Move { motion, extend } => state.navigate(motion, *extend, &mut anchor)?,
+                Step::Type { typed } => state.replace(state.selection.clone(), typed, false)?,
+                Step::Erase { backspace } => {
+                    let mut range = state.selection.clone();
+                    if range.is_empty() {
+                        let dest =
+                            EditorState::nrr_boundary(&state.work, range.start, false, !backspace);
+                        range = dest.min(range.start)..dest.max(range.end);
+                    }
+                    if range.is_empty() {
+                        return None;
+                    }
+                    state.replace(range, "", false)?;
+                }
                 Step::Edit {
                     skip,
                     remove,
@@ -183,6 +205,93 @@ struct Simulation<'a> {
 }
 
 impl<'a> Simulation<'a> {
+    fn navigate(
+        &mut self,
+        motion: &Motion,
+        extend: bool,
+        anchor: &mut Option<usize>,
+    ) -> Option<()> {
+        use Motion::*;
+        use input::RopeExt;
+        self.last_empty = None;
+        let s = &self.selection;
+        let text = &self.work;
+        if matches!(motion, All) {
+            self.selection = 0..text.len();
+            *anchor = Some(0);
+            return Some(());
+        }
+        let fixed = anchor.unwrap_or(s.start);
+        let head = if fixed == s.start { s.end } else { s.start };
+        let pos = text.offset_to_position(head);
+        let row = pos.line as usize;
+        let next = match motion {
+            Left if !extend && !s.is_empty() => s.start,
+            Right if !extend && !s.is_empty() => s.end,
+            Left | Right | WordLeft | WordEnd => EditorState::nrr_boundary(
+                text,
+                head,
+                matches!(motion, WordLeft | WordEnd),
+                matches!(motion, Right | WordEnd),
+            ),
+            WordRight => {
+                // Scintilla stops at the next word start, Option-Right at the word end.
+                let mut n = head;
+                let class = |ch: char| {
+                    if ch.is_whitespace() {
+                        0
+                    } else if ch.is_alphanumeric() || ch == '_' {
+                        1
+                    } else {
+                        2
+                    }
+                };
+                let first = text.char_at(n).map(class);
+                while let Some(c) = text.char_at(n) {
+                    if Some(class(c)) != first {
+                        break;
+                    }
+                    n += c.len_utf8();
+                }
+                while let Some(c) = text.char_at(n).filter(|c| c.is_whitespace()) {
+                    n += c.len_utf8();
+                }
+                self.scanned += n - head;
+                if self.scanned > SEARCH_BUDGET {
+                    return None;
+                }
+                n
+            }
+            Home => text.line_start_offset(row),
+            End => text.line_end_offset(row),
+            Start => 0,
+            Finish => text.len(),
+            Up if row == 0 => 0,
+            Down if row + 1 >= text.lines_len() => text.len(),
+            Up | Down => text.position_to_offset(&input::Position::new(
+                if matches!(motion, Up) {
+                    pos.line - 1
+                } else {
+                    pos.line + 1
+                },
+                pos.character,
+            )),
+            All => unreachable!(),
+        };
+        let next = if !editor_boundary(text, next) {
+            next.checked_sub(1)?
+        } else {
+            next
+        };
+        *anchor = extend.then_some(fixed);
+        self.selection = if extend {
+            fixed.min(next)..fixed.max(next)
+        } else {
+            next..next
+        };
+        Some(())
+    }
+
     fn remaining(&self) -> usize {
         self.work.len_chars() - self.work.byte_to_char_idx(self.selection.start)
     }
@@ -264,6 +373,28 @@ impl<'a> Simulation<'a> {
     }
 }
 
+fn movement(name: &str) -> Option<Step> {
+    use Motion::*;
+    let motion = match name {
+        "MoveLeft" | "SelectLeft" => Left,
+        "MoveRight" | "SelectRight" => Right,
+        "MoveUp" | "SelectUp" => Up,
+        "MoveDown" | "SelectDown" => Down,
+        "MoveHome" | "MoveToStartOfLine" | "SelectToStartOfLine" => Home,
+        "MoveEnd" | "MoveToEndOfLine" | "SelectToEndOfLine" => End,
+        "MoveToStart" | "SelectToStart" => Start,
+        "MoveToEnd" | "SelectToEnd" => Finish,
+        "MoveToPreviousWord" | "SelectToPreviousWordStart" => WordLeft,
+        "MoveToNextWord" | "SelectToNextWordEnd" => WordEnd,
+        "SelectAll" => All,
+        _ => return None,
+    };
+    Some(Step::Move {
+        motion,
+        extend: name.starts_with("Select") && name != "SelectAll",
+    })
+}
+
 impl Tape {
     pub fn recording(&self) -> bool {
         self.source.is_some()
@@ -320,11 +451,29 @@ impl Pad {
                 return;
             }
             let start = source.before.byte_to_char_idx(a);
-            self.tape.steps.push(Step::Edit {
-                skip: start as isize - source.cursor as isize,
-                remove: source.before.byte_to_char_idx(b) - start,
-                insert: after.slice(a..c).to_string(),
-            });
+            let step = if source.selected == (a..b) {
+                Step::Type {
+                    typed: after.slice(a..c).to_string(),
+                }
+            } else if c == a
+                && source.selected.is_empty()
+                && ((b == source.selected.start
+                    && EditorState::nrr_boundary(&source.before, b, false, false) == a)
+                    || (a == source.selected.end
+                        && EditorState::nrr_boundary(&source.before, a, false, true) == b))
+            {
+                Step::Erase {
+                    backspace: b == source.selected.start,
+                }
+            } else {
+                Step::Edit {
+                    skip: start as isize - source.cursor as isize,
+                    remove: source.before.byte_to_char_idx(b) - start,
+                    insert: after.slice(a..c).to_string(),
+                }
+            };
+            self.tape.steps.push(step);
+            source.selected = c..c;
             source.cursor = after.byte_to_char_idx(c);
             source.before = after.clone();
             source.bytes += c - a;
@@ -354,7 +503,8 @@ impl Pad {
         }
         let state = editor.read(cx);
         source.before = state.text().clone();
-        source.cursor = source.before.byte_to_char_idx(state.selected_range().start);
+        source.selected = state.selected_range();
+        source.cursor = source.before.byte_to_char_idx(source.selected.start);
         source.command_edit = edited.then(|| source.before.clone());
         source.bytes += step.bytes();
         self.tape.steps.push(step);
@@ -393,6 +543,27 @@ impl Pad {
             self.tape.steps.clear();
             self.tape.source = Some(Recording {
                 id: editor.entity_id(),
+                selected: state.selected_range(),
+                _movement: cx.observe_keystrokes(|pad, event, w, cx| {
+                    if w.window_handle() != pad.handle {
+                        return;
+                    }
+                    let Some(editor) = pad
+                        .tabs
+                        .get(pad.active)
+                        .map(|t| t.editor.clone())
+                        .filter(|e| e.focus_handle(cx).is_focused(w))
+                    else {
+                        return;
+                    };
+                    let Some(action) = event.action.as_ref() else {
+                        return;
+                    };
+                    let name = action.name().rsplit("::").next().unwrap_or_default();
+                    if let Some(step) = movement(name) {
+                        pad.capture_command(&editor, step, false, cx);
+                    }
+                }),
                 cursor,
                 before,
                 bytes: 0,
@@ -576,6 +747,44 @@ mod tests {
             remove,
             insert: insert.into(),
         }
+    }
+    #[test]
+    fn motion_and_selection_adapt_to_different_input() {
+        let mv = |s| super::movement(s).unwrap();
+        for word in ["a", "değişken"] {
+            let original = Rope::from(format!("{word} rest\r\n🦀!"));
+            let patch = replay(
+                &original,
+                0,
+                &[mv("SelectToNextWordEnd"), Step::Type { typed: "X".into() }],
+            )
+            .unwrap();
+            assert_eq!(patch.range, 0..word.len());
+            let patch = replay(
+                &original,
+                0,
+                &[
+                    mv("MoveToEnd"),
+                    mv("SelectLeft"),
+                    mv("SelectLeft"),
+                    mv("SelectRight"),
+                    Step::Type { typed: "".into() },
+                ],
+            )
+            .unwrap();
+            assert_eq!(patch.range, original.len() - 1..original.len());
+            let patch = replay(
+                &original,
+                0,
+                &[mv("MoveDown"), Step::Erase { backspace: true }],
+            )
+            .unwrap();
+            assert_eq!(original.slice(patch.range).to_string(), "\r\n");
+        }
+        let text = Rope::from("e\u{301}🦀");
+        let p = replay(&text, 0, &[Step::Erase { backspace: false }]).unwrap();
+        assert_eq!(p.range, 0..3);
+        assert!(super::movement("Save").is_none());
     }
     #[test]
     fn replay_unicode_and_reverse_moves() {

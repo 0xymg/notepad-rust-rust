@@ -34,6 +34,13 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.38
+
+- **Search → Change History** shows saved lines in green and edits since the last save in amber. Jump through both kinds or clear the markers without losing Undo.
+- Record a word selection and type over it. Replay selects the word at the new location even when its length changes.
+- Map shortcuts to saved Run commands and tab positions 1–9. Run opens the command for review.
+- Under **Settings**, validate, import or export a [supported subset of Notepad++ shortcuts.xml](docs/guide.md#notepad-shortcutsxml). Review the changes before applying them.
+
 ## What's new in 0.9.37
 
 - Use numbered and named conditions in regex replacements. For example, find `(a)|(b)` and replace with `(?1X:Y)` to turn `ab` into `XY`.

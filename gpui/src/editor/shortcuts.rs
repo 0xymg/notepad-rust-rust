@@ -1,7 +1,31 @@
+mod transfer;
+mod xml;
 use super::*;
 use input::{Input, InputState};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
+pub(super) use transfer::Transfer;
+
+use rspad::recovery::preferences::Bindings;
+#[derive(Action, Clone, Copy, PartialEq, Debug)]
+#[action(namespace=rspad,no_json)]
+pub(super) struct ActivateSlot(pub usize);
+
+impl ActivateSlot {
+    pub(super) fn index(self, len: usize) -> Option<usize> {
+        self.0.checked_sub(1).filter(|&i| i < len)
+    }
+}
+fn run_id(name: &str) -> String {
+    format!("nrr.run.{name}")
+}
+fn rename_run(extra: &mut Overrides, old: &str, new: Option<&str>) {
+    if let Some(key) = extra.remove(&run_id(old))
+        && let Some(name) = new
+    {
+        extra.insert(run_id(name), key);
+    }
+}
 
 type Overrides = BTreeMap<String, String>;
 
@@ -25,6 +49,7 @@ pub(super) struct Mapper {
     defaults: Vec<KeyBinding>,
     listener: Option<Subscription>,
     message: String,
+    names: Vec<String>,
     catalog: OnceCell<Vec<Command>>,
     filter: Option<(Entity<InputState>, Subscription)>,
     scroll: UniformListScrollHandle,
@@ -42,7 +67,9 @@ impl Command {
     fn title(&self, turkish: bool) -> SharedString {
         let tr = |s: &SharedString| i18n::display(s.clone(), turkish);
         let mut parts = self.path.iter().map(tr).collect::<Vec<_>>();
-        let label = if self.action.as_any().is::<syntax::SetLanguage>() {
+        let label = if self.action.as_any().is::<syntax::SetLanguage>()
+            || self.action.as_any().is::<tools::SavedCommand>()
+        {
             self.label.clone()
         } else {
             tr(&self.label)
@@ -120,6 +147,14 @@ fn commands() -> Vec<Command> {
         &mut entries,
     );
 
+    collect(
+        Menu::new("Window").items([
+            MenuItem::action("Next Tab", NextTab),
+            MenuItem::action("Previous Tab", PreviousTab),
+        ]),
+        &mut Vec::new(),
+        &mut entries,
+    );
     let mut by_type: HashMap<_, Vec<usize>> = HashMap::new();
     let mut unique: Vec<Command> = Vec::new();
     for entry in entries {
@@ -138,6 +173,15 @@ fn commands() -> Vec<Command> {
             let item = &mut unique[i];
             item.id = format!("{}|{}", item.action.name(), item.title(false));
         }
+    }
+    for slot in 1..=9 {
+        unique.push(Command {
+            id: format!("nrr.slot.{slot}"),
+            group: Group::Main,
+            path: vec!["Window".into()],
+            label: format!("Activate Tab {slot}").into(),
+            action: Box::new(ActivateSlot(slot)),
+        });
     }
     unique
 }
@@ -203,6 +247,7 @@ fn conflicts(bindings: &[KeyBinding], stroke: &Keystroke) -> bool {
 impl Mapper {
     pub fn additional(&self) -> Self {
         Self {
+            names: self.names.clone(),
             extra: self.extra.clone(),
             defaults: self.defaults.clone(),
             ..Self::default()
@@ -214,7 +259,22 @@ impl Mapper {
     }
 
     fn entries(&self) -> &[Command] {
-        self.catalog.get_or_init(commands)
+        self.catalog.get_or_init(|| {
+            let mut result = commands();
+            result.extend(self.names.iter().map(|name| Command {
+                id: run_id(name),
+                group: Group::Main,
+                path: vec!["Run".into()],
+                label: name.clone().into(),
+                action: Box::new(tools::SavedCommand(name.clone())),
+            }));
+            result
+        })
+    }
+
+    pub(super) fn set_commands(&mut self, values: &tools::Commands) {
+        self.names = values.keys().cloned().collect();
+        self.catalog.take();
     }
 
     pub fn restore(&mut self, saved: std::io::Result<Overrides>, cx: &mut App) {
@@ -293,6 +353,68 @@ impl Mapper {
 }
 
 impl Pad {
+    fn binding_snapshot(&self) -> Bindings {
+        Bindings {
+            commands: self.commands.clone(),
+            shortcuts: self.shortcuts.extra.clone(),
+            macros: self.library.items.clone(),
+        }
+    }
+
+    fn install_snapshot(&mut self, next: &Bindings, cx: &mut Context<Self>) {
+        self.commands = next.commands.clone();
+        self.shortcuts.cancel();
+        self.shortcuts.set_commands(&self.commands);
+        self.shortcuts.extra = next.shortcuts.clone();
+        if self.library.items != next.macros {
+            self.library.close();
+            self.library.items = next.macros.clone();
+        }
+        self.frame.dirty = true;
+        cx.notify();
+    }
+
+    fn commit_bindings(
+        &mut self,
+        before: &Bindings,
+        next: &Bindings,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if self.library.busy || &self.binding_snapshot() != before {
+            return Err("Settings changed. Review again.".into());
+        }
+        let bindings = self.check_plan(next, cx)?;
+        self.recovery
+            .store
+            .as_ref()
+            .ok_or("Settings unavailable")?
+            .apply_bindings(before, next)
+            .map_err(|e| e.to_string())?;
+        cx.clear_key_bindings();
+        cx.bind_keys(bindings);
+        self.install_snapshot(next, cx);
+        for peer in self.peers(cx) {
+            peer.update(cx, |p, cx| p.install_snapshot(next, cx));
+        }
+        Ok(())
+    }
+
+    pub(super) fn save_named_commands(
+        &mut self,
+        commands: tools::Commands,
+        old: Option<&str>,
+        new: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let before = self.binding_snapshot();
+        let mut next = before.clone();
+        next.commands = commands;
+        if let Some(old) = old {
+            rename_run(&mut next.shortcuts, old, new);
+        }
+        self.commit_bindings(&before, &next, cx)
+    }
+
     pub(super) fn prepare_shortcut_filter(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let tr = i18n::labels(self.settings.prefs.turkish);
         let filter =
@@ -764,6 +886,43 @@ mod tests {
         assert!(!allowed(&stroke("shift-x")));
     }
 
+    #[test]
+    fn named_runs_and_slots_follow_window_state() {
+        let mut m = super::Mapper::default();
+        m.set_commands(&[("Original".into(), "/bin/echo".into())].into());
+        m.extra.insert(super::run_id("Original"), "cmd-f12".into());
+        assert_eq!(super::migrate(m.extra.clone(), m.entries()), m.extra);
+        super::rename_run(&mut m.extra, "Original", Some("Yeni"));
+        m.set_commands(&[("Yeni".into(), "/bin/echo".into())].into());
+        let peer = m.additional();
+        assert_eq!(super::migrate(peer.extra.clone(), peer.entries()), m.extra);
+        let item = peer
+            .entries()
+            .iter()
+            .find(|c| c.id == "nrr.run.Yeni")
+            .unwrap();
+        assert_eq!(
+            item.action
+                .as_any()
+                .downcast_ref::<super::tools::SavedCommand>()
+                .unwrap()
+                .0,
+            "Yeni"
+        );
+        let slot = peer
+            .entries()
+            .iter()
+            .find(|c| c.id == "nrr.slot.2")
+            .unwrap()
+            .action
+            .as_any()
+            .downcast_ref::<super::ActivateSlot>()
+            .unwrap();
+        assert_eq!((slot.index(1), slot.index(3)), (None, Some(1)));
+        super::rename_run(&mut m.extra, "Yeni", None);
+        m.set_commands(&Default::default());
+        assert!(m.extra.is_empty() && !m.entries().iter().any(|e| e.id.starts_with("nrr.run.")));
+    }
     #[test]
     fn window_commands_are_mappable_and_new_window_works_on_welcome() {
         let actions = super::commands();

@@ -480,7 +480,7 @@ impl Pad {
             }
         });
         tab.set_marks(if paged { &[] } else { &marks }, cx);
-        tab.history = Default::default();
+        *tab.history.borrow_mut() = Default::default();
         tab.output_encoding = None;
         tab.file = Some(source);
         tab.refresh_language(&self.definitions, self.settings.prefs, true, cx);

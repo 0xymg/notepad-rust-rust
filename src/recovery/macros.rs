@@ -3,8 +3,8 @@ use super::*;
 use crate::search::{Mode, Query};
 use std::io::Read;
 
-const FILE: &str = "macros-v1.json";
-const MAX_FILE: u64 = 8 * 1024 * 1024;
+pub(super) const FILE: &str = "macros-v1.json";
+pub(super) const MAX_FILE: u64 = 8 * 1024 * 1024;
 pub const MAX_INSERT: usize = 1024 * 1024;
 pub const MAX_STEPS: usize = 1024;
 
@@ -44,8 +44,35 @@ pub enum TextCommand {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(untagged)]
+#[serde(rename_all = "snake_case")]
+pub enum Motion {
+    Left,
+    Right,
+    WordLeft,
+    WordEnd,
+    WordRight,
+    Up,
+    Down,
+    Home,
+    End,
+    Start,
+    Finish,
+    All,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum Step {
+    Move {
+        motion: Motion,
+        extend: bool,
+    },
+    Type {
+        typed: String,
+    },
+    Erase {
+        backspace: bool,
+    },
     Edit {
         skip: isize,
         remove: usize,
@@ -64,6 +91,8 @@ pub enum Step {
 impl Step {
     fn valid(&self) -> bool {
         match self {
+            Self::Move { .. } | Self::Erase { .. } => true,
+            Self::Type { typed } => !typed.contains('\0'),
             Self::Edit { remove, insert, .. } => *remove <= MAX_INSERT && !insert.contains('\0'),
             Self::Command { tab_width, .. } => matches!(tab_width, 2 | 4 | 8),
             Self::Search { search } => {
@@ -79,6 +108,8 @@ impl Step {
 
     pub fn bytes(&self) -> usize {
         match self {
+            Self::Move { .. } | Self::Erase { .. } => 0,
+            Self::Type { typed } => typed.len(),
             Self::Edit { insert, .. } => insert.len(),
             Self::Command { .. } => 0,
             Self::Search { search } => search.needle.len() + search.replacement.len(),
@@ -171,7 +202,7 @@ pub enum Action {
     Shortcut { name: String, key: Option<String> },
 }
 
-fn validate(entries: &[Saved]) -> io::Result<()> {
+pub fn validate(entries: &[Saved]) -> io::Result<()> {
     if entries.len() > 64 {
         return Err(io::Error::other("Up to 64 macros can be saved"));
     }

@@ -546,6 +546,7 @@ impl Pad {
             }
         });
         let marks = mirror.update(cx, |e, cx| {
+            e.nrr_change_marker(history::marker(&tab.history));
             e.create_gutter_decorations_collection(vec![], cx)
         });
         let highlights = mirror.update(cx, find::Highlights::new);

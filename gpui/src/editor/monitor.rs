@@ -106,7 +106,7 @@ impl Pad {
         t.set_marks(&[], cx);
         t.wrap = false;
         t.external = None;
-        t.history = Default::default();
+        *t.history.borrow_mut() = Default::default();
         t.editor.update(cx, |s, cx| {
             s.set_soft_wrap(false, w, cx);
             s.set_scroll_beyond_last_line(Some(0), w, cx);

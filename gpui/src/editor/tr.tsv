@@ -817,3 +817,9 @@ Show one entry per matching line	Her eşleşen satır için tek sonuç göster
 Fallback encoding	Yedek kodlama
 Select text or place the caret on a word	Metin seçin veya imleci bir sözcüğün üzerine getirin
 Select one text range of 1–8192 bytes to find	Aramak için 1–8192 baytlık bir metin seçin
+Next Change	Sonraki Değişiklik
+Previous Change	Önceki Değişiklik
+Clear Change History	Değişiklik Geçmişini Temizle
+Import shortcuts.xml…	shortcuts.xml İçe Aktar…
+Export shortcuts.xml…	shortcuts.xml Dışa Aktar…
+Validate shortcuts.xml…	shortcuts.xml Doğrula…

@@ -373,8 +373,130 @@ impl Store {
     }
 }
 
+/// One reviewed change across the three shortcut files. Prepare all files
+/// before publishing any of them, including rollback copies for rename errors.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Bindings {
+    pub commands: BTreeMap<String, String>,
+    pub shortcuts: BTreeMap<String, String>,
+    pub macros: Vec<super::macros::Saved>,
+}
+
+impl Store {
+    pub fn apply_bindings(&self, before: &Bindings, next: &Bindings) -> io::Result<()> {
+        use super::macros;
+        let _guard = self
+            .macro_lock
+            .lock()
+            .map_err(|_| io::Error::other("Macro store unavailable"))?;
+        let current = Bindings {
+            commands: self.commands()?,
+            shortcuts: self.shortcuts()?,
+            macros: self.read_bounded(macros::FILE, macros::MAX_FILE)?,
+        };
+        if &current != before {
+            return Err(io::Error::other(
+                "Settings changed. Review the changes again.",
+            ));
+        }
+        macros::validate(&next.macros)?;
+        let mut pending = Vec::new();
+        let mut stage = |name: &str, old: Vec<u8>, new: Vec<u8>, limit: u64| -> io::Result<()> {
+            if old == new {
+                return Ok(());
+            }
+            if new.len() as u64 > limit {
+                return Err(io::Error::other("Settings file too large"));
+            }
+            let prepare = |data: &[u8]| -> io::Result<NamedTempFile> {
+                let mut file = NamedTempFile::new_in(&self.dir)?;
+                file.write_all(data)?;
+                file.as_file().sync_all()?;
+                Ok(file)
+            };
+            let path = self.dir.join(name);
+            let backup = if path.try_exists()? {
+                Some(prepare(&old)?)
+            } else {
+                None
+            };
+            pending.push((path, backup, prepare(&new)?));
+            Ok(())
+        };
+        stage(
+            "commands-v1.json",
+            serde_json::to_vec(&before.commands)?,
+            serde_json::to_vec(&next.commands)?,
+            64 * 1024,
+        )?;
+        stage(
+            "shortcuts-v1.json",
+            serde_json::to_vec(&before.shortcuts)?,
+            serde_json::to_vec(&next.shortcuts)?,
+            SHORTCUT_BYTES,
+        )?;
+        stage(
+            macros::FILE,
+            serde_json::to_vec(&before.macros)?,
+            serde_json::to_vec(&next.macros)?,
+            macros::MAX_FILE,
+        )?;
+        let mut applied: Vec<(std::path::PathBuf, Option<NamedTempFile>)> = Vec::new();
+        for (path, backup, temp) in pending {
+            if let Err(error) = temp.persist(&path) {
+                for (file, old) in applied.into_iter().rev() {
+                    if let Some(old) = old {
+                        old.persist(file)?;
+                    } else {
+                        std::fs::remove_file(file)?;
+                    }
+                }
+                return Err(error.error);
+            }
+            applied.push((path, backup));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::Bindings;
+    #[test]
+    fn binding_import_rejects_stale_or_invalid_batches_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::Store::open(dir.path().to_owned()).unwrap().store;
+        let before = Bindings::default();
+        let mut next = before.clone();
+        next.commands
+            .insert("Example".into(), "/bin/echo test".into());
+        next.shortcuts
+            .insert("nrr.run.Example".into(), "cmd-f12".into());
+        next.macros.push(crate::recovery::macros::Saved {
+            name: "Select".into(),
+            shortcut: None,
+            steps: vec![],
+        });
+        assert!(store.apply_bindings(&before, &next).is_err());
+        assert_eq!(store.commands().unwrap(), before.commands);
+        next.macros[0]
+            .steps
+            .push(crate::recovery::macros::Step::Move {
+                motion: crate::recovery::macros::Motion::All,
+                extend: false,
+            });
+        store.apply_bindings(&before, &next).unwrap();
+        assert!(store.apply_bindings(&before, &before).is_err());
+        assert_eq!(store.commands().unwrap(), next.commands);
+        assert_eq!(store.shortcuts().unwrap(), next.shortcuts);
+        assert_eq!(
+            store.macros(crate::recovery::macros::Action::List).unwrap(),
+            next.macros
+        );
+        store.apply_bindings(&next, &before).unwrap();
+        assert!(store.shortcuts().unwrap().is_empty());
+    }
+
     use super::*;
 
     #[test]

@@ -207,6 +207,7 @@ actions!(
         ToggleMark,
         NextMark,
         PreviousMark,
+        ClearChangeHistory,
         ClearMarks,
         InvertMarks,
         CopyMarked,
@@ -376,6 +377,9 @@ fn settings_menu() -> Menu {
         MenuItem::action("Check for Updates…", CheckUpdates),
         MenuItem::action("Style Configurator…", ShowStyles),
         MenuItem::action("Shortcut Mapper…", ShowShortcuts),
+        MenuItem::action("Import shortcuts.xml…", shortcuts::Transfer::Import),
+        MenuItem::action("Validate shortcuts.xml…", shortcuts::Transfer::Validate),
+        MenuItem::action("Export shortcuts.xml…", shortcuts::Transfer::Export),
         MenuItem::action("Install nrr Command…", InstallCli),
         MenuItem::Separator,
         MenuItem::action("Toggle Local Recovery…", ToggleRecovery),
@@ -737,7 +741,7 @@ struct Tab {
     session_view: Option<usize>,
     tab_color: Option<u8>,
     read_only: bool,
-    history: history::History,
+    history: history::Shared,
     selection_anchor: Option<(usize, bool)>,
     occurrence_session: Option<transform::OccurrenceSession>,
     highlights: find::Highlights,
@@ -1013,7 +1017,9 @@ impl Pad {
         if file.as_ref().and_then(Source::page).is_some() {
             editor.update(cx, |state, cx| state.set_readonly(true, cx));
         }
+        let history = history::Shared::default();
         let marks = editor.update(cx, |state, cx| {
+            state.nrr_change_marker(history::marker(&history));
             state.create_gutter_decorations_collection(vec![], cx)
         });
         let highlights = editor.update(cx, find::Highlights::new);
@@ -1030,7 +1036,7 @@ impl Pad {
             session_view: None,
             tab_color: None,
             read_only: false,
-            history: Default::default(),
+            history,
             selection_anchor: None,
             occurrence_session: None,
             highlights,
@@ -1064,7 +1070,7 @@ impl Pad {
                     && t.file.as_ref().and_then(Source::page).is_none()
                 {
                     for (edit, _) in event.edits() {
-                        t.history.edit(
+                        t.history.borrow_mut().edit(
                             edit.start_position.row,
                             edit.old_end_position.row,
                             edit.new_end_position.row,
@@ -1367,7 +1373,7 @@ impl Pad {
         let backup = self.settings.prefs.backup_on_save
             && existing.as_ref().is_some_and(|s| !s.stamp().is_empty());
         let store = self.recovery.store.clone();
-        let history_snapshot = t.history.generation();
+        let history_snapshot = t.history.borrow().generation();
         let dialog = existing.is_none().then(|| {
             let name = mode.suggestion(&t.title);
             cx.prompt_for_new_path(&t.output_folder(), Some(&name))
@@ -1420,7 +1426,8 @@ impl Pad {
                     }
                     Some(Ok(SaveResult::Document(source))) => {
                         tab.saved = revision;
-                        tab.history.saved_through(history_snapshot);
+                        tab.history.borrow_mut().saved_through(history_snapshot);
+                        w.refresh();
                         tab.external = None;
                         tab.output_encoding = None;
                         tab.title = source
@@ -1605,6 +1612,14 @@ impl Render for Pad {
                 cx.listener(|p, _: &ShowStyles, w, cx| {
                     p.open_settings(settings::Page::Style, w, cx)
                 }),
+            )
+            .on_action(cx.listener(|p, slot: &shortcuts::ActivateSlot, w, cx| {
+                if let Some(i) = slot.index(p.tabs.len()) {
+                    p.select(i, w, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|p, mode: &shortcuts::Transfer, w, cx| p.transfer_keys(*mode, w, cx)),
             )
             .on_action(cx.listener(|p, _: &ShowShortcuts, w, cx| {
                 p.open_settings(settings::Page::Shortcuts, w, cx)
@@ -1890,6 +1905,12 @@ impl Render for Pad {
                     }))
                     .on_action(cx.listener(|p, _: &KeepMarked, w, cx| {
                         p.marked_lines(bookmarks::Operation::Keep, w, cx)
+                    }))
+                    .on_action(cx.listener(|p, _: &ClearChangeHistory, w, cx| {
+                        p.tabs[p.active].history.borrow_mut().clear();
+                        p.status = "Change history cleared".into();
+                        w.refresh();
+                        cx.notify();
                     }))
                     .on_action(cx.listener(|p, _: &ClearMarks, _, cx| {
                         p.tabs[p.active].marks.clear(cx);

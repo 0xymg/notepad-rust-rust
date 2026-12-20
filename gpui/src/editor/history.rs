@@ -19,21 +19,42 @@ pub(super) struct History {
 #[derive(Action, Clone, Copy, PartialEq, Debug)]
 #[action(namespace=rspad, no_json)]
 pub(super) struct Jump {
-    saved: bool,
+    saved: Option<bool>,
     backward: bool,
 }
 
 pub(super) fn menu() -> Menu {
     let item = |name, saved, backward| MenuItem::action(name, Jump { saved, backward });
     Menu::new("Change History").items([
-        item("Next Unsaved Change", false, false),
-        item("Previous Unsaved Change", false, true),
-        item("Next Saved Change", true, false),
-        item("Previous Saved Change", true, true),
+        item("Next Change", None, false),
+        item("Previous Change", None, true),
+        item("Next Unsaved Change", Some(false), false),
+        item("Previous Unsaved Change", Some(false), true),
+        item("Next Saved Change", Some(true), false),
+        item("Previous Saved Change", Some(true), true),
+        MenuItem::separator(),
+        MenuItem::action("Clear Change History", ClearChangeHistory),
     ])
 }
 
+pub(super) type Shared = std::rc::Rc<std::cell::RefCell<History>>;
+
+// Both views query the same revision index, only for rows being painted.
+pub(super) fn marker(index: &Shared) -> impl Fn(usize) -> Option<bool> + use<> {
+    let index = index.clone();
+    move |row| {
+        let h = index.borrow();
+        h.rows.get(&row).map(|&rev| rev <= h.saved)
+    }
+}
+
 impl History {
+    pub(super) fn clear(&mut self) {
+        // An earlier save may still be in flight. Never recycle revision numbers.
+        self.rows.clear();
+        self.oldest = None;
+    }
+
     pub fn edit(&mut self, start: usize, old_end: usize, new_end: usize) {
         self.generation += 1;
         if old_end == new_end && start == old_end {
@@ -84,8 +105,11 @@ impl History {
     }
 
     fn destination(&self, here: usize, jump: Jump) -> Option<usize> {
-        let matching =
-            |(&row, &rev): (&usize, &u64)| ((rev <= self.saved) == jump.saved).then_some(row);
+        let matching = |(&row, &rev): (&usize, &u64)| {
+            jump.saved
+                .is_none_or(|saved| (rev <= self.saved) == saved)
+                .then_some(row)
+        };
         if jump.backward {
             self.rows
                 .range(..here)
@@ -107,8 +131,12 @@ impl Pad {
         let t = &self.tabs[self.active];
         let state = t.editor.read(cx);
         let here = state.cursor_position().line as usize;
-        let kind = if jump.saved { "saved" } else { "unsaved" };
-        if let Some(row) = t.history.destination(here, jump).filter(|&row| {
+        let kind = match jump.saved {
+            Some(true) => "saved",
+            Some(false) => "unsaved",
+            None => "recorded",
+        };
+        if let Some(row) = t.history.borrow().destination(here, jump).filter(|&row| {
             row < state.text().lines_len() && t.file.as_ref().and_then(Source::page).is_none()
         }) {
             t.editor.update(cx, |state, cx| {
@@ -117,7 +145,7 @@ impl Pad {
             });
             self.status = format!("Line {} · {kind} change", row + 1);
         } else {
-            self.status = format!("No {kind} changes recorded in this tab");
+            self.status = format!("No {kind} changes in this tab");
         }
         cx.notify();
     }
@@ -130,7 +158,7 @@ mod tests {
     fn history_follows_lines_and_does_not_mark_concurrent_edits_saved() {
         let mut h = History::default();
         let next = Jump {
-            saved: false,
+            saved: Some(false),
             backward: false,
         };
         h.edit(6, 6, 6);
@@ -150,7 +178,7 @@ mod tests {
             Some(4)
         );
         let saved = Jump {
-            saved: true,
+            saved: Some(true),
             ..next
         };
         assert_eq!(h.destination(0, saved), Some(8));
@@ -174,7 +202,7 @@ mod tests {
         h.edit(MAX_LINES + 4, MAX_LINES + 4, MAX_LINES + 4);
         assert_eq!(h.rows.len(), MAX_LINES);
         let saved = Jump {
-            saved: true,
+            saved: Some(true),
             backward: false,
         };
         assert_eq!(h.destination(usize::MAX, saved), Some(9));
@@ -192,6 +220,45 @@ mod tests {
             h.oldest.unwrap(),
             h.rows.iter().map(|(&row, &rev)| (rev, row)).collect()
         );
+    }
+    #[test]
+    fn clone_markers_follow_inverse_edits_save_wrap_and_clear() {
+        let index = super::Shared::default();
+        let live = super::marker(&index);
+        let clone = super::marker(&index);
+        index.borrow_mut().edit(7, 7, 7);
+        let snapshot = index.borrow().generation();
+        index.borrow_mut().edit(2, 2, 4);
+        index.borrow_mut().saved_through(snapshot);
+        assert_eq!((live(9), clone(2)), (Some(true), Some(false)));
+        let next = Jump {
+            saved: None,
+            backward: false,
+        };
+        assert_eq!(index.borrow().destination(9, next), Some(2));
+        assert_eq!(
+            index.borrow().destination(
+                2,
+                Jump {
+                    backward: true,
+                    ..next
+                }
+            ),
+            Some(9)
+        );
+        index.borrow_mut().edit(2, 4, 2);
+        assert_eq!((live(7), clone(9)), (Some(true), None));
+        index.borrow_mut().edit(2, 2, 4);
+        assert_eq!(clone(9), Some(true));
+        let pending = index.borrow().generation();
+        index.borrow_mut().clear();
+        assert_eq!(
+            (clone(9), live(2), index.borrow().destination(0, next)),
+            (None, None, None)
+        );
+        index.borrow_mut().edit(5, 5, 5);
+        index.borrow_mut().saved_through(pending);
+        assert_eq!(live(5), Some(false));
     }
     #[test]
     fn huge_pastes_are_bounded_and_new_edits_remain_reachable() {

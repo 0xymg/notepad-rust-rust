@@ -62,7 +62,7 @@ impl Pad {
                 match result {
                     Ok((source, text, base)) => {
                         let selection = editor.read(cx).selected_range();
-                        tab.history = Default::default();
+                        *tab.history.borrow_mut() = Default::default();
                         tab.highlights.clear_for_buffer_replacement(cx);
                         tab.file = Some(source);
                         let (text, classic) = endings::for_editor(text, false);
