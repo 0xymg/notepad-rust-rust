@@ -1,0 +1,98 @@
+# NotepadRR release plan
+
+**Current build** [0.9.36 (56)](https://github.com/0xymg/notepadrr/commit/7d6447ded38ab28f154810ce49de8090cb818ed4) · **Next task** S01 · **Public test** 1.0.0-rc.1
+
+This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
+
+## How to continue
+
+1. Start with the first unchecked task in the current milestone. Reproduce the gap before editing. Add a failing regression test for behavior changes or record the steps and expected appearance for a visual check.
+2. Keep the same task ID through implementation, review and retesting. If a dependency blocks a task, record the reason beside it and continue independent work. Leave the box open.
+3. Check a box only when its acceptance cases pass. Link the implementation commit or PR and name the test or attach the manual result in the [verification log](#verification-log). Record partial results separately. Reopen the same box on regression.
+4. Before advancing the version, run the [project checks](CONTRIBUTING.md), update the guide and compatibility notes, and verify the app and extension build numbers together. Keep any unresolved difference visible. A version bump, a menu entry or a green unrelated test suite cannot close a task.
+
+Use synthetic files and disposable profiles throughout. Preserve existing macOS features, user preferences and data protections. For changed dialogs use the [panel layout checks](CONTRIBUTING.md#panel-layout) and compare the same screen in both editors.
+
+## 0.9.37 — Search and replacement
+
+Start with S01 because a valid Notepad++ replacement currently writes unexpected text without an error. S02 and S03 can be developed independently. S04 needs the match and offset rules from S03. S06 verifies all five together.
+
+### Reproduction cases
+
+These are observed results from the 0.9.36 Rust core. The disk cases use separate directories. Only replacement plans were computed.
+
+| ID | Input and operation | Observed | Required |
+| --- | --- | --- | --- |
+| S01 | Regex on `ab`, find `(a)\|(b)`, replace with `(?1X:Y)` | `(?1X:Y)(?1X:Y)` | `XY`, two replacements |
+| S02 | Extended on `A`, find `\x41` or `\u0041` | Zero matches for each | One match for each |
+| S03 | Find `abc` in a file containing `abc abc abc` | One result row, three planned replacements | Three navigable hits at offsets 0, 4 and 8, including when grouped by line |
+| S04 | Find `abc` in bytes `61 62 63 20 FD 0A` | Search and replacement each skip one unsupported file | With Windows-1254 selected, find one hit and preserve byte `FD` when replacing `abc` |
+| S06 | Regex on `user=ymg`, find `(?<=user=)\w+`, replace with `OK` | `user=OK` | Keep this result |
+
+- [ ] **S01** Implement numbered and named [conditional replacements](https://github.com/notepad-plus-plus/npp-usermanual/blob/master/content/docs/searching.md) in [the replacement parser](src/search/syntax.rs). Test both branches, escaped punctuation, unmatched groups, nesting and invalid expressions. Report invalid or unsupported control syntax before changing any tab or file. Preserve literal mode, capture expansion and case conversion.
+- [ ] **S02** Replace chained substitutions in [Extended mode](src/search.rs) with one decoder for Find and Replace. Cover escaped backslashes, control characters, binary, octal, decimal, hex and Unicode. Test incomplete escapes, CRLF and literal backslash followed by n. Check results against Notepad++.
+- [ ] **S03** Preserve each match in [disk searches](src/search/batch.rs), [paged searches](src/search/paged.rs) and [the results panel](gpui/src/editor/find/results.rs). Add the one-entry-per-line preference. Check grouped and expanded views, F4 in both directions, zero-length matches, page boundaries, counts and truncation. Show actual replacements and skipped files before saving.
+- [ ] **S04** Add an explicit fallback encoding to Find in Files and Find in Projects. Exercise Windows-1254 and Windows-1252, BOM precedence, mixed folders and unmappable output. Preserve untouched bytes, BOM and line endings. Skip ambiguous files with a reason when no fallback is chosen. Keep open and protected files excluded from disk writes.
+- [ ] **S05** Add Select and Find Next/Previous to [Search](gpui/src/editor.rs) and Shortcut Mapper. With a selection or only a caret, update the active search, respect direction and wrap, and leave the existing Volatile commands independent.
+- [ ] **S06** Run S01–S05 through the applicable document, selection, open-tab, folder, project and macro paths. Compare single Replace with Replace All. Verify undo per edited tab, cancellation, stale-file refusal, read-only tabs and no writes on validation failure. Save regression cases in the repository.
+
+## 0.9.38 — Change history, macros and shortcuts
+
+- [ ] **H01** Extend [Change History](gpui/src/editor/history.rs) with saved and unsaved gutter indicators, combined next/previous navigation and Clear Change History. Check edit, undo, redo, save during editing, clone, wrap and clear. Clearing markers must preserve text, dirty state and undo.
+- [ ] **H02** Inventory recordable commands against the upstream command handlers. Extend [macro playback](gpui/src/editor/macros.rs) and [storage](src/recovery/macros.rs) so navigation, selection, edits and search replay by intent on different input. Keep old recordings readable. Report unsupported steps and prevent unintended writes.
+- [ ] **H03** Import, validate and export Notepad++ `shortcuts.xml` for macros, key bindings and Run entries. Round-trip a real fixture, detect conflicts and unknown actions, preview differences and leave settings unchanged on cancel or malformed XML. Never execute commands during import.
+- [ ] **H04** Extend [Shortcut Mapper](gpui/src/editor/shortcuts.rs) to named Run commands and dynamic tab actions. Verify rename, reset, deletion, conflicts, persistence and dispatch in another window.
+
+## 0.9.39 — Large files and monitoring
+
+- [ ] **L01** Extend [paged editing](gpui/src/editor/paging.rs) beyond 128 MiB using bounded working memory. Edit across page boundaries in UTF-8 and UTF-16, save, reopen and compare the rest byte for byte. Show absolute gutter numbers and preserve jumps after edits.
+- [ ] **L02** Extend disk replacement beyond 32 MiB and whole-file searches beyond 64 MiB. Test just below, at and above both thresholds, including a match spanning chunks. Stream where possible. Report unsupported patterns before writing, retain version checks and document remaining limits. Exercise the batch entry, file and output budgets separately.
+- [ ] **L03** Extend [log monitoring](src/document/monitor.rs) to UTF-16 LE/BE and selected legacy encodings. Test split characters, CRLF across reads, truncation, rotation, pause/resume and simultaneous logs. Compare memory, CPU and cancellation on a 1 GiB fixture with the 0.9.36 baseline.
+
+## 0.9.40 — Preferences and missing commands
+
+- [ ] **P01** Map each [upstream preferences category](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/WinControls/Preference/preferenceDlg.cpp) to [its macOS controls](gpui/src/editor/settings.rs). Cover Default Directory, Multi-Instance & Date, Delimiter, Performance, Cloud & Link, Search Engine and MISC. Reuse existing controls. Test a real behavior change, save, restart and reset for each setting. Document platform-specific differences individually.
+- [ ] **P02** Add Open in Default Viewer, Launch in Browser, Search on Internet and Change Search Engine. Test installed and absent browsers, URL encoding, non-ASCII paths, unsaved tabs and NotepadRR itself as the default viewer. Send selected text only on an explicit search command.
+- [ ] **P03** Add Random Case and editable editor context menus. Verify Unicode selection boundaries, single undo, command ordering, invalid configuration recovery and reset. Check both the editor and tab menus separately from Finder.
+- [ ] **P04** Add a custom backup folder with write checks, collision handling and recovery of previous copies. Add updater proxy preferences and verify default system behavior, configured routing, failure feedback and reset.
+
+## 0.9.41 — Languages and styles
+
+- [ ] **D01** Extend [Style Configurator](gpui/src/editor/settings/styles.rs) and theme XML mapping to per-token font attributes and editor elements. Check import, preview, cancel, apply and restart in both themes. List unmapped entries.
+- [ ] **D02** Extend [user languages](gpui/src/editor/udl.rs) with visual nesting and fold controls, multiline phrases and style editing. Round-trip XML and compare highlighting inside strings, comments and nested blocks.
+- [ ] **D03** Support Notepad++ completion API XML, overloads and active-argument hints. Import custom Function List definitions, verify grouped symbols, nested declarations and navigation, and handle malformed definitions without losing built-ins.
+- [ ] **D04** Check all 93 reference syntax entries against the 171-mode registry. Compare representative multiline highlighting, folding and outlines across Tree-sitter, Syntect and local rules. Record mismatches by language and fix the failing fixtures.
+
+## 0.9.42 — Remaining workflows and visual checks
+
+- [ ] **V01** Extend [session relinking](gpui/src/editor/session/npp_xml.rs) to multiple drive roots and UNC shares. Test two roots with identical filenames, absent mounts and partial mappings. Round-trip bookmarks, folds, selections, active panes and clones with Notepad++.
+- [ ] **V02** Add lossless binary clipboard handling including NUL and non-UTF-8 data. Preserve the explicit hex workflow. Verify copy, cut, paste and undo with another application. Test hidden-line boundaries and brace matching inside strings and comments.
+- [ ] **V03** Extend [print and PDF output](mac/DocumentActions.m) with selectable fonts, syntax colors and custom header/footer fields. Compare preview and exported pages for selections, Unicode, pagination, margins and page totals.
+- [ ] **V04** Complete result history and panel operations. Test multiple searches, refining previous results, copying, deleting, collapsing, reopening and keyboard navigation. Restore focus and selection after closing each panel.
+- [ ] **V05** Audit every dialog against the corresponding reference layout, starting with Find, Replace, Find in Files, Find in Projects, Mark and Preferences. Record side-by-side screenshots at normal and 440-point widths, light and dark. Check tab order, keyboard focus, Escape and clipping. Fix each discrepancy or record the macOS reason.
+- [ ] **V06** Complete Turkish dialogs, errors and status strings. Support additional localization files with English fallback. Verify one additional language fixture, missing keys, long labels, shortcuts and user-defined names.
+
+## 0.9.43 — Release regression
+
+- [ ] **Q01** Run the full [Rust and GPUI checks](CONTRIBUTING.md), reduced builds, benchmarks and native CLI, Finder, Quick Look and document action suites. Record commit, toolchain, test totals and skips. Repeat failed or skipped checks in an appropriate environment.
+- [ ] **Q02** On a graphical Mac, test cold and warm launch, first input, typing, scrolling, search cancellation and memory with the same files and machine on 0.9.36 and the candidate. Record measurements in [PERFORMANCE.md](PERFORMANCE.md) and investigate regressions. Recheck the previously unavailable GUI probe and cross-application pasteboard.
+- [ ] **Q03** Run the [macOS regression list](docs/parity.md#keep-working-on-macos) on fresh and existing profiles. Include recovery after forced quit, Finder permissions and menu contrast, onboarding after setup, Quick Look, file associations, multiple windows, comparison, CLI and large-file saves. Resolve all reproducible data-loss and crash cases before signing.
+
+## 0.9.44 — Distribution rehearsal
+
+- [ ] **R01** Use [the packaging script](scripts/package-dmg.sh) and [notarization script](scripts/notarize.sh) for an authorized Developer ID build. Verify the app, both extensions, bundle versions, entitlements, ticket, stapling, Gatekeeper and checksum on the downloaded image.
+- [ ] **R02** Install cleanly and upgrade from the previous build with a disposable profile. Check drafts, preferences, shortcuts, associations and extension registration. Rehearse rollback without overwriting the test profile.
+- [ ] **R03** Test startup and manual checks against a controlled release feed with a real DMG. Verify stable/RC filtering, missing assets, offline retry, download and manual installation. Track the separate public-feed check under RC02.
+
+## 1.0.0-rc.1 — Public test
+
+- [ ] **RC01** Review every open ID, list residual differences with impact and obtain a release decision for any deferral. Rebuild and notarize the exact RC artifact. Verify the RC version, numeric bundle versions, signatures and checksum again.
+- [ ] **RC02** Publish the approved GitHub prerelease with the verified DMG, checksum, release notes, known limitations and feedback instructions. Repeat startup and manual update checks against GitHub. Download the published asset, compare the checksum and verify the upgrade from an earlier test candidate. Confirm stable users do not receive RC prompts.
+
+## Verification log
+
+No implementation tasks have been closed by this planning review. The reproduction cases above establish the starting behavior. Append a row for each completed task or blocked verification.
+
+| Task | Build and change link | Test or manual steps | Observed result and outstanding checks |
+| --- | --- | --- | --- |
+| S01–S04, S06 baseline | [0.9.36](https://github.com/0xymg/notepadrr/commit/7d6447ded38ab28f154810ce49de8090cb818ed4) | Rust core, synthetic inputs in [reproduction cases](#reproduction-cases) | Four gaps reproduced, lookbehind passed. No fixes verified yet. |

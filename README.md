@@ -12,6 +12,7 @@
 <p align="center">
   <a href="#build-on-macos">Build</a> ·
   <a href="docs/guide.md">Editor guide</a> ·
+  <a href="ROADMAP.md">Release plan</a> ·
   <a href="PERFORMANCE.md">Benchmarks</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
   <a href="LICENSE">MIT license</a>

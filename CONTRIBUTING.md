@@ -32,4 +32,6 @@ Include your macOS version, chip, app version or commit, the shortest steps that
 
 ## Pull requests
 
+For release work, use the existing task ID in the [release plan](ROADMAP.md). Include the failing case, the result after the change and any remaining checks. Keep incomplete tasks open and update the [verification log](ROADMAP.md#verification-log) when the evidence is available.
+
 Keep changes focused. Explain what you tested. For interface changes, include a screenshot of the affected area in light and dark mode if possible. For speed claims, include the workload, build profile and hardware so someone else can reproduce the measurement.
