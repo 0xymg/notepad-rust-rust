@@ -2,7 +2,7 @@
 
 Track open work, acceptance cases and completion evidence in the [release plan](../ROADMAP.md). This document preserves the comparison and regression scenarios for each build.
 
-Reference snapshot for NotepadRR 0.9.39, build 59, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.40, build 60, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -15,6 +15,46 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | Clipboard | Paste binary data containing NUL bytes. | NotepadRR presents a reversible hex string to preserve bytes in a text document. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Preferences and commands in 0.9.40
+
+The first 24 categories follow the [Notepad++ 8.9.9.1 preference list](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/WinControls/Preference/preferenceDlg.cpp). The [dialog resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/WinControls/Preference/preference.rc) give the group and control names. NotepadRR adds Context Menus after MISC. and uses a category picker in narrow windows. See the [editor guide](guide.md#desktop-preferences-in-0940).
+
+| Reference category | macOS controls and differences |
+| --- | --- |
+| General | Interface language, status bar and document list. Dialog fonts follow the app. |
+| Toolbar | Show or hide the toolbar and select icon size. Icons use the app theme. |
+| Tab Bar | Layout, size, close behavior and tab preview. The switcher and preview settings also appear in MISC. |
+| Editing 1 | Caret, indicator, wrapping and scrolling. GPUI handles rendering. |
+| Editing 2 | Whitespace and non-printing characters use the editor symbol layer. |
+| Dark Mode | System, Light or Dark appearance. Native sheets follow macOS. |
+| Margins/Border/Edge | Indentation guides, line numbers and edge column. Window borders follow macOS. |
+| New Document | Language, line endings, wrap and encoding. |
+| Default Directory | Current, last or fixed directory for document dialogs. Folder drops retain the workspace workflow. |
+| Recent Files History | History length and filename display. |
+| File Association | Launch Services handles shared types and user confirmation. Finder controls are here too. |
+| Language | Current document language from the editor registry. Language visibility lists differ. |
+| Indentation | Global and per-language widths, tabs and smart indentation. |
+| Highlighting | Smart selection, cross-view matching, tags and attributes. |
+| Print | Paper, margins, line numbers, header and footer through the PDF path. |
+| Searching | Seed preferences, result limits, grouping and dialog behavior. |
+| Backup | Local draft recovery and separate simple or verbose backups. A custom root retains private per-source directories. |
+| Auto-Completion | Local providers, pairs and markup closing. |
+| Multi-Instance & Date | Windows share one process and recovery profile. No separate process or panel persistence per process. Short and long dates can be reversed. The custom formatter stays in the insertion sheet. |
+| Delimiter | Option-double-click avoids the macOS Control-click context menu. Extra characters affect gestures and web search. Regex word rules stay unchanged. |
+| Performance | A shared threshold limits syntax, completion and smart highlighting. Individual exemptions, wrap overrides and the Windows 2 GB warning are absent. |
+| Cloud & Link | Mirror editor preferences to a user-selected sync folder. No provider account, command sync or live merge. Command-click supports HTTP(S). Custom schemes and underline styles are absent. |
+| Search Engine | Four built-ins and HTTPS query templates. No query is sent during setup. |
+| MISC. | Reload controls, switcher, tab previews, Save All confirmation and update proxy. No Windows tray or rendering-mode selector. Update checks run on launch. |
+
+Build 59 lacked these seven pages and the viewer, web search, Random Case, menu customization and proxy commands. Use a disposable profile for the following checks.
+
+| Case | Expected in build 60 |
+| --- | --- |
+| P01 | Change each new preference, exercise the behavior, restart and reset. Check both themes, English and Turkish, at 440 points and default width. |
+| P02 | Try a filename containing spaces, # and ç in an installed browser and an absent browser. Try a dirty tab and a type owned by NotepadRR. Inspect a query containing & and + in the chosen search engine only after invoking the command. |
+| P03 | Change the order of both menus, restart and reset each one. Convert a selection containing ß and 🦀. Undo once and compare the entire document. |
+| P04 | Save files with the same basename in two directories, recover the original bytes and disconnect the backup volume. Check default and custom proxy routing and retry with an unavailable proxy. |
 
 ### Compatibility checks for 0.9.39
 

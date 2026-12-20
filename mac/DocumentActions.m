@@ -278,6 +278,13 @@ void nrr_paste_source(int kind, void *context, void (*reply)(void *, const uint8
 
 static NSString *stampString(NSDate *now, int kind, NSString *format) {
     NSDateFormatter *formatter = [NSDateFormatter new];
+    if (kind == 3 || kind == 4) {
+        formatter.timeStyle = NSDateFormatterShortStyle;
+        NSString *time = [formatter stringFromDate:now];
+        formatter.timeStyle = NSDateFormatterNoStyle;
+        formatter.dateStyle = kind == 3 ? NSDateFormatterShortStyle : NSDateFormatterLongStyle;
+        return [NSString stringWithFormat:@"%@ %@", time, [formatter stringFromDate:now]];
+    }
     if (kind == 2) {
         if (!format.length || format.length > 128 ||
             [format rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) return nil;
@@ -393,4 +400,39 @@ void nrr_show_debug(const char *version, size_t modes, size_t encodings, int syn
         [board clearContents];
         [board setString:report forType:NSPasteboardTypeString];
     }];
+}
+
+// Use the filesystem representation throughout. No shell or URL parsing of file names.
+void nrr_choose_document(const char *directory, void *context, void (*reply)(void *, const char *)) {
+    NSWindow *window = NSApp.keyWindow;
+    NSOpenPanel *panel = NSOpenPanel.openPanel;
+    if (!window || window.attachedSheet || !panel) { reply(context, NULL); return; }
+    panel.canChooseDirectories = NO;
+    panel.canChooseFiles = YES;
+    panel.resolvesAliases = NO;
+    if (directory) panel.directoryURL = [NSURL fileURLWithFileSystemRepresentation:directory isDirectory:YES relativeToURL:nil];
+    [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse result) {
+        reply(context, result == NSModalResponseOK ? panel.URL.fileSystemRepresentation : NULL);
+    }];
+}
+
+static int viewerStatus(NSURL *application, NSString *identifier) {
+    if (!application) return 1;
+    if ([identifier isEqualToString:@"me.ymg.notepadrr"] ||
+        [identifier isEqualToString:NSBundle.mainBundle.bundleIdentifier] ||
+        [application.URLByResolvingSymlinksInPath isEqual:NSBundle.mainBundle.bundleURL.URLByResolvingSymlinksInPath]) return 2;
+    return 0;
+}
+
+void nrr_launch_document(const char *path, const char *browser, void *context, void (*reply)(void *, int)) {
+    NSURL *file = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    NSURL *app = browser ? [workspace URLForApplicationWithBundleIdentifier:[NSString stringWithUTF8String:browser]]
+                         : [workspace URLForApplicationToOpenURL:file];
+    int status = viewerStatus(app, app ? [NSBundle bundleWithURL:app].bundleIdentifier : nil);
+    if (status) { reply(context, status); return; }
+    [workspace openURLs:@[file] withApplicationAtURL:app configuration:NSWorkspaceOpenConfiguration.configuration
+       completionHandler:^(NSRunningApplication *running, NSError *error) {
+           reply(context, running && !error ? 0 : 3);
+       }];
 }

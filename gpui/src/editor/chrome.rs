@@ -172,6 +172,7 @@ impl Pad {
                 });
                 let tr = i18n::labels(prefs.turkish);
                 let id = tab.editor.entity_id();
+                let layout = self.settings.extra.tabs.clone();
                 let target = cx.weak_entity();
                 let path = tab
                     .file
@@ -322,14 +323,18 @@ impl Pad {
                                 });
                             })
                         };
-                        let color_target = target.clone();
-                        menu.item(item(if pinned { "Unpin Tab" } else { "Pin Tab" }))
-                            .separator()
-                            .item(item("Move Tab to New Window"))
-                            .item(item("Move Tab to Other Window…"))
-                            .item(item("Move to Other View"))
-                            .item(item("Clone to Other View"))
-                            .submenu(tr("Tab Color"), w, cx, move |menu, _, _| {
+                        use rspad::recovery::preferences::desktop::Item;
+                        layout.iter().fold(menu, |menu, &command| {
+                            if command != Item::Color {
+                                let title = if command == Item::Pin && pinned {
+                                    "Unpin Tab"
+                                } else {
+                                    settings::command_label(command)
+                                };
+                                return menu.item(item(title));
+                            }
+                            let color_target = target.clone();
+                            menu.submenu(tr("Tab Color"), w, cx, move |menu, _, _| {
                                 ["Red", "Orange", "Green", "Blue", "Purple", "No Color"]
                                     .into_iter()
                                     .enumerate()
@@ -355,8 +360,7 @@ impl Pad {
                                         )
                                     })
                             })
-                            .separator()
-                            .item(item("Close"))
+                        })
                     })
             }))
             // This sibling only occupies unused space. Tab, close and navigation

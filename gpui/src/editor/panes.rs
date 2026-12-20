@@ -754,7 +754,34 @@ impl Pad {
         };
         let editor = |i: usize, side: usize, cx: &App| {
             let tab = &self.tabs[i];
-            let editor = Editor::new(inactive(side).map_or(&tab.editor, |v| &v.mirror));
+            let state = inactive(side).map_or(&tab.editor, |v| &v.mirror);
+            let mut editor = Editor::new(state);
+            if !self.settings.extra.editor.is_empty() {
+                let layout = self.settings.extra.editor.clone();
+                let tr = i18n::labels(self.settings.prefs.turkish);
+                let read_only = tab.read_only
+                    || inactive(side).is_some()
+                    || tab.file.as_ref().and_then(Source::page).is_some();
+                let state = state.downgrade();
+                editor = editor.context_menu(move |menu, _, cx| {
+                    let selected = state
+                        .upgrade()
+                        .is_some_and(|s| !s.read(cx).selected_range().is_empty());
+                    layout.iter().fold(menu, |menu, &command| {
+                        if let Some((action, disabled)) =
+                            settings::editor_action(command, read_only, selected)
+                        {
+                            menu.menu_with_disabled(
+                                tr(settings::command_label(command)),
+                                disabled,
+                                action,
+                            )
+                        } else {
+                            menu
+                        }
+                    })
+                });
+            }
             self.settings
                 .style_editor(editor, &tab.editor.read(cx).language_name())
                 .readonly(

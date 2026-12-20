@@ -289,7 +289,7 @@ impl Pad {
         let editor = tab.editor.clone();
         let rev = tab.revision;
         let range = editor.read(cx).selected_range();
-        let response = native::stamp(kind);
+        let response = native::stamp(kind, self.settings.prefs.reverse_date);
         cx.spawn_in(w, async move |view, cx| {
             let Ok(Some(value)) = response.recv().await else {
                 return;
@@ -402,7 +402,7 @@ mod native {
         out
     }
 
-    pub(super) fn stamp(kind: Stamp) -> async_channel::Receiver<Option<String>> {
+    pub(super) fn stamp(kind: Stamp, reverse: bool) -> async_channel::Receiver<Option<String>> {
         type Sender = async_channel::Sender<Option<String>>;
         extern "C" fn reply(context: *mut c_void, text: *const c_char) {
             // The sheet returns the boxed sender exactly once, including cancellation.
@@ -417,7 +417,15 @@ mod native {
         let (sender, receiver) = async_channel::bounded::<Option<String>>(1);
         // Ownership moves to the reply callback on the main thread.
         unsafe {
-            nrr_insert_date(kind as i32, Box::into_raw(Box::new(sender)).cast(), reply);
+            nrr_insert_date(
+                if reverse && !matches!(kind, Stamp::Custom) {
+                    kind as i32 + 3
+                } else {
+                    kind as i32
+                },
+                Box::into_raw(Box::new(sender)).cast(),
+                reply,
+            );
         }
         receiver
     }

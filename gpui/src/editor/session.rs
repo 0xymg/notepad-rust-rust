@@ -215,11 +215,33 @@ impl Pad {
                 .map(Prepared::new)
                 .collect::<Vec<_>>();
             let primary = Prepared::new(std::mem::take(&mut restored.session));
+            let mut caution = None;
+            let mut extra = restored.store.desktop().unwrap_or_else(|e| {
+                caution = Some(format!("Desktop preferences reset · {e}"));
+                Default::default()
+            });
+            let mut prefs = restored.store.preferences();
+            if let Some(path) = extra.cloud.as_ref() {
+                match restored.store.read_portable(path) {
+                    Ok(loaded) => {
+                        if let Err(e) = restored.store.save_preferences(loaded) {
+                            caution = Some(format!("Local copy unavailable · {e}"));
+                        }
+                        prefs = Ok(loaded);
+                    }
+                    Err(e) => {
+                        caution = Some(format!("Using local settings · {e}"));
+                        extra.cloud = None;
+                    }
+                }
+            }
             let settings = (
-                restored.store.preferences(),
+                prefs,
                 restored.store.shortcuts(),
                 restored.store.languages(),
                 restored.store.commands(),
+                extra,
+                caution,
             );
             Ok::<_, String>((restored, primary, windows, settings))
         });
@@ -231,6 +253,7 @@ impl Pad {
                     Ok(data) => data,
                     Err(e) => {
                         pad.recovery.warning = Some(format!("Recovery unavailable · {e}"));
+                        pad.start_update_check(cx);
                         cx.notify();
                         return;
                     }
@@ -243,6 +266,8 @@ impl Pad {
                 pad.shortcuts.set_commands(&pad.commands);
                 pad.shortcuts.restore(settings.1, cx);
                 pad.load_macro_library(cx);
+                pad.settings.extra = settings.4;
+                pad.start_update_check(cx);
                 pad.restore_settings(settings.0, w, cx);
                 match settings
                     .2
@@ -254,6 +279,9 @@ impl Pad {
                 }
                 pad.recovery.clock.restoring.set(!windows.is_empty());
                 pad.install_session(primary, restored.fallback, w, cx);
+                if let Some(warning) = settings.5 {
+                    pad.status = warning;
+                }
                 pad.recovery.clock.enabled.set(restored.enabled);
                 if !windows.is_empty() {
                     pad.restore_windows(windows, w, cx);
@@ -710,6 +738,7 @@ impl Pad {
                         Err(e) => {
                             pad.recovery.clock.enabled.set(false);
                             pad.recovery.warning = Some(format!("Recovery unavailable · {e}"));
+                            pad.start_update_check(cx);
                         }
                     }
                     cx.notify();

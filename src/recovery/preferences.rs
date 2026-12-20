@@ -46,6 +46,7 @@ impl Typeface {
 
 pub use crate::encoding::Encoding as NewEncoding;
 
+pub mod desktop;
 mod editor;
 mod printing;
 pub use editor::{Indentation, Language, LanguageIndents, NewEnding, TabLayout};
@@ -73,6 +74,9 @@ pub struct Preferences {
     pub toolbar: bool,
     pub backup_on_save: bool,
     pub simple_backup: bool,
+    pub large_limit_mib: u16,
+    pub confirm_save_all: bool,
+    pub reverse_date: bool,
     pub printing: PrintSettings,
     pub large_icons: bool,
     pub status_bar: bool,
@@ -143,6 +147,9 @@ impl Default for Preferences {
             toolbar: true,
             backup_on_save: false,
             simple_backup: false,
+            large_limit_mib: 0,
+            confirm_save_all: false,
+            reverse_date: false,
             printing: PrintSettings::default(),
             large_icons: false,
             status_bar: true,
@@ -204,8 +211,12 @@ impl Preferences {
             .clamp(Self::MIN, Self::MAX);
     }
 
+    pub fn restrict(self, bytes: usize) -> bool {
+        self.large_limit_mib != 0 && bytes >= usize::from(self.large_limit_mib) * 1024 * 1024
+    }
     fn validate(self) -> io::Result<Self> {
-        if !self.printing.is_valid()
+        if self.large_limit_mib > 2046
+            || !self.printing.is_valid()
             || !(1..=4).contains(&self.caret_width)
             || !matches!(self.blink_ms, 0 | 250 | 500 | 750 | 1000)
             || self.edge_column > 512

@@ -75,13 +75,15 @@ fn interpret(status: isize, body: &[u8], installed: &str) -> ResultKind {
 }
 
 #[cfg(target_os = "macos")]
-async fn latest() -> ResultKind {
+async fn latest(proxy: Option<(std::ffi::CString, u16)>) -> ResultKind {
     use std::ffi::c_void;
     type Sender = async_channel::Sender<ResultKind>;
     unsafe extern "C" {
         fn nrr_latest_release(
             context: *mut c_void,
             release_candidate: bool,
+            host: *const std::ffi::c_char,
+            port: u16,
             complete: extern "C" fn(*mut c_void, isize, *const u8, usize),
         );
     }
@@ -99,12 +101,23 @@ async fn latest() -> ResultKind {
     let (sender, receiver) = async_channel::bounded::<ResultKind>(1);
     // SAFETY: complete takes ownership of this sender, even if the view closes.
     let candidate = Version::parse(CURRENT).is_ok_and(|v| is_candidate(&v));
-    unsafe { nrr_latest_release(Box::into_raw(Box::new(sender)).cast(), candidate, complete) };
+    let (host, port) = proxy
+        .as_ref()
+        .map_or((std::ptr::null(), 0), |(h, p)| (h.as_ptr(), *p));
+    unsafe {
+        nrr_latest_release(
+            Box::into_raw(Box::new(sender)).cast(),
+            candidate,
+            host,
+            port,
+            complete,
+        )
+    };
     receiver.recv().await.unwrap_or(ResultKind::Failed)
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn latest() -> ResultKind {
+async fn latest(proxy: Option<(std::ffi::CString, u16)>) -> ResultKind {
     ResultKind::Failed
 }
 
@@ -140,14 +153,31 @@ impl State {
 }
 
 impl Pad {
+    pub(super) fn start_update_check(&mut self, cx: &mut Context<Self>) {
+        if !cfg!(feature = "diagnostics") || !std::env::args_os().any(|a| a == "--probe-quit") {
+            self.check_updates(false, cx);
+        }
+    }
+
     pub(super) fn check_updates(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if manual && self.loading() {
+            self.status = "Wait for settings to load".into();
+            cx.notify();
+            return;
+        }
         let start = self.updates.start(manual);
         if manual {
             cx.notify();
         }
         if start {
+            let proxy = self
+                .settings
+                .extra
+                .proxy_parts()
+                .expect("validated proxy")
+                .map(|(h, p)| (std::ffi::CString::new(h).unwrap(), p));
             cx.spawn(async move |view, cx| {
-                let result = latest().await;
+                let result = latest(proxy).await;
                 let _ = view.update(cx, |pad, cx| {
                     pad.updates.finish(result);
                     cx.notify();
@@ -191,6 +221,9 @@ impl Pad {
             State::Notice(ResultKind::Current) => format!("NotepadRR {CURRENT} is up to date."),
             State::Notice(ResultKind::Unpublished) => {
                 format!("No public release found on GitHub. You have {CURRENT}.")
+            }
+            State::Notice(ResultKind::Failed) if self.settings.extra.proxy.is_some() => {
+                tr("Update failed. Check Preferences → MISC. → Updater proxy.").to_owned()
             }
             State::Notice(ResultKind::Failed) => {
                 tr("Couldn’t check for updates. Try again later.").to_owned()

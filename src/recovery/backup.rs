@@ -22,16 +22,48 @@ fn private_directory(path: PathBuf, create: bool) -> io::Result<PathBuf> {
 
 impl Store {
     pub fn backup_folder(&self) -> io::Result<PathBuf> {
-        private_directory(self.dir.join("Backups"), true)
+        self.backups_in(None)
     }
 
     pub fn document_backup_folder(&self, path: &Path) -> io::Result<PathBuf> {
-        self.backup_location(path, false)
+        self.document_backups_in(None, path)
     }
 
-    fn backup_location(&self, path: &Path, create: bool) -> io::Result<PathBuf> {
-        let root = private_directory(self.dir.join("Backups"), create)?;
-        if path.starts_with(&root) {
+    fn backup_root(&self, custom: Option<&Path>, create: bool) -> io::Result<PathBuf> {
+        let root = if let Some(parent) = custom {
+            if !parent.is_absolute() || !parent.symlink_metadata()?.is_dir() {
+                return Err(io::Error::other("Choose an existing backup directory"));
+            }
+            parent.canonicalize()?.join("NotepadRR Backups")
+        } else {
+            self.dir.join("Backups")
+        };
+        private_directory(root, create)
+    }
+
+    pub fn check_backup_folder(&self, parent: &Path) -> io::Result<()> {
+        let mut probe = NamedTempFile::new_in(self.backups_in(Some(parent))?)?;
+        probe.write_all(b"NotepadRR")?;
+        probe.as_file().sync_all()?;
+        probe.close()
+    }
+
+    pub fn backups_in(&self, custom: Option<&Path>) -> io::Result<PathBuf> {
+        self.backup_root(custom, true)
+    }
+
+    pub fn document_backups_in(&self, custom: Option<&Path>, path: &Path) -> io::Result<PathBuf> {
+        self.backup_location(custom, path, false)
+    }
+
+    fn backup_location(
+        &self,
+        custom: Option<&Path>,
+        path: &Path,
+        create: bool,
+    ) -> io::Result<PathBuf> {
+        let root = self.backup_root(custom, create)?;
+        if path.starts_with(&root) || path.canonicalize()?.starts_with(root.canonicalize()?) {
             return Err(io::Error::other("Save a copy outside Backups first"));
         }
         let title: String = path
@@ -86,8 +118,18 @@ impl Store {
         simple: bool,
         write: impl FnOnce(Source) -> Result<T, String>,
     ) -> Result<T, String> {
+        self.with_backup_in(None, source, simple, write)
+    }
+
+    pub fn with_backup_in<T>(
+        &self,
+        custom: Option<&Path>,
+        source: Source,
+        simple: bool,
+        write: impl FnOnce(Source) -> Result<T, String>,
+    ) -> Result<T, String> {
         let copy = self
-            .backup_before_save(&source)
+            .copy_previous(custom, &source)
             .map_err(|e| format!("Backup failed · {e}"))?;
         let original = source.clone();
         let result = write(source);
@@ -107,6 +149,10 @@ impl Store {
     }
 
     pub fn backup_before_save(&self, source: &Source) -> io::Result<PathBuf> {
+        self.copy_previous(None, source)
+    }
+
+    fn copy_previous(&self, custom: Option<&Path>, source: &Source) -> io::Result<PathBuf> {
         let path = source.path();
         let meta = path.symlink_metadata()?;
         let conflict = || io::Error::other("Cannot back up a protected or changed file");
@@ -120,7 +166,7 @@ impl Store {
         if files::version(&input.metadata()?) != source.stamp() {
             return Err(conflict());
         }
-        let folder = self.backup_location(path, true)?;
+        let folder = self.backup_location(custom, path, true)?;
         let mut output = NamedTempFile::new_in(&folder)?;
         let written = io::copy(&mut (&input).take(meta.len() + 1), &mut output)?;
         if written != meta.len()
@@ -154,6 +200,50 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn custom_folder_checks_writes_keeps_names_separate_and_recovers_old_bytes() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open(d.path().join("profile")).unwrap().store;
+        let root = d.path().join("archive");
+        assert!(store.check_backup_folder(&root).is_err());
+        fs::create_dir(&root).unwrap();
+        store.check_backup_folder(&root).unwrap();
+        for name in ["a", "b"] {
+            let folder = d.path().join(name);
+            fs::create_dir(&folder).unwrap();
+            let path = folder.join("ş.txt");
+            fs::write(&path, name).unwrap();
+            let (file, _) = Source::open_editor(&path).unwrap();
+            store
+                .with_backup_in(Some(&root), file, true, |mut f| f.save("new"))
+                .unwrap();
+        }
+        for name in ["a", "b"] {
+            let path = d.path().join(name).join("ş.txt");
+            let folder = store.document_backups_in(Some(&root), &path).unwrap();
+            assert!(folder.starts_with(root.canonicalize().unwrap()));
+            assert_eq!(fs::read_to_string(folder.join("latest.bak")).unwrap(), name);
+            assert!(store.document_backup_folder(&path).is_err());
+            fs::write(folder.join(".source"), "wrong").unwrap();
+            let (file, _) = Source::open_editor(&path).unwrap();
+            assert!(
+                store
+                    .with_backup_in(Some(&root), file, true, |_: Source| -> Result<(), String> {
+                        panic!("must not save")
+                    })
+                    .is_err()
+            );
+            assert_eq!(fs::read_to_string(folder.join("latest.bak")).unwrap(), name);
+        }
+        let link = d.path().join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        assert!(store.check_backup_folder(&link).is_err());
+        assert!(
+            store
+                .check_backup_folder(&d.path().join("a/ş.txt"))
+                .is_err()
+        );
+    }
     #[test]
     fn backup_preserves_bytes_and_rejects_stale_sources() {
         let d = tempfile::tempdir().unwrap();

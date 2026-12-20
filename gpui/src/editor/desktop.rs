@@ -63,7 +63,7 @@ pub(crate) fn route_files(requests: Receiver<Request>, cx: &mut App) {
                         .find(|e| Some(e.window) == cx.active_window())
                         .or_else(|| entries.last())?;
                     let view = entry.view.upgrade()?;
-                    if new_window && view.read(cx).loading() {
+                    if view.read(cx).loading() {
                         return None;
                     }
                     Some((entry.files.clone(), view))
@@ -75,7 +75,7 @@ pub(crate) fn route_files(requests: Receiver<Request>, cx: &mut App) {
                     .timer(std::time::Duration::from_millis(20))
                     .await;
             };
-            if new_window {
+            if new_window || cx.update(|cx| parent.read(cx).settings.extra.new_window) {
                 let task = cx.update(|cx| Pad::open_additional(parent.clone(), cx));
                 match task.await {
                     Ok((handle, _)) => {

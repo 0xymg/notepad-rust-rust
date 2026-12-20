@@ -390,7 +390,24 @@ impl Pad {
             cx.notify();
             return;
         }
-        self.run_batch(batch, w, cx);
+        if self.settings.prefs.confirm_save_all {
+            let tr = i18n::labels(self.settings.prefs.turkish);
+            let answer = w.prompt(
+                PromptLevel::Info,
+                tr("Save all modified documents?"),
+                Some(&format!("{} {}", batch.pending.len(), tr("documents"))),
+                &[tr("Save All"), tr("Cancel")],
+                cx,
+            );
+            cx.spawn_in(w, async move |view, cx| {
+                if matches!(answer.await, Ok(0)) {
+                    let _ = view.update_in(cx, |pad, w, cx| pad.run_batch(batch, w, cx));
+                }
+            })
+            .detach();
+        } else {
+            self.run_batch(batch, w, cx);
+        }
     }
 
     pub(super) fn run_batch(&mut self, mut batch: Batch, w: &mut Window, cx: &mut Context<Self>) {

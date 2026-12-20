@@ -1,12 +1,16 @@
+mod desktop;
 pub(super) mod styles;
 mod theme_xml;
 use super::*;
+pub(super) use desktop::{command_label, editor_action};
 use gpui_kit::component::{
     Sizable,
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
 };
 use gpui_kit::component::{Theme, ThemeMode};
+use input::{Input, InputState};
+use rspad::recovery::preferences::desktop::{Directory, Engine, Item, Options};
 use rspad::recovery::preferences::{
     Appearance, Indentation, Language, NewEncoding, NewEnding, Preferences, PrintField,
     PrintSettings as PrintPrefs, TabLayout, Typeface,
@@ -23,6 +27,14 @@ pub(super) enum Page {
     DarkMode,
     Margins,
     NewDocument,
+    Directory,
+    Instances,
+    Delimiter,
+    Performance,
+    Cloud,
+    Engine,
+    Misc,
+    Menus,
     Recent,
     FileAssociation,
     Language,
@@ -32,7 +44,6 @@ pub(super) enum Page {
     Backup,
     Print,
     Completion,
-    FileStatus,
     Style,
     Shortcuts,
 }
@@ -45,16 +56,23 @@ const PAGES: &[(Page, &str)] = &[
     (Page::DarkMode, "Dark Mode"),
     (Page::Margins, "Margins/Border/Edge"),
     (Page::NewDocument, "New Document"),
+    (Page::Directory, "Default Directory"),
     (Page::Recent, "Recent Files History"),
     (Page::FileAssociation, "File Association"),
     (Page::Language, "Language"),
     (Page::Indentation, "Indentation"),
     (Page::Highlighting, "Highlighting"),
+    (Page::Print, "Print"),
     (Page::Searching, "Searching"),
     (Page::Backup, "Backup"),
-    (Page::Print, "Print"),
     (Page::Completion, "Auto-Completion"),
-    (Page::FileStatus, "File Status"),
+    (Page::Instances, "Multi-Instance & Date"),
+    (Page::Delimiter, "Delimiter"),
+    (Page::Performance, "Performance"),
+    (Page::Cloud, "Cloud & Link"),
+    (Page::Engine, "Search Engine"),
+    (Page::Misc, "MISC."),
+    (Page::Menus, "Context Menus"),
     (Page::Style, "Style Configurator"),
     (Page::Shortcuts, "Shortcut Mapper"),
 ];
@@ -62,6 +80,9 @@ const PAGES: &[(Page, &str)] = &[
 #[derive(Default)]
 pub(super) struct Settings {
     pub prefs: Preferences,
+    pub extra: Options,
+    fields: Vec<Entity<InputState>>,
+    feedback: String,
     pub visible: bool,
     pub page: Page,
     finder_enabled: bool,
@@ -105,6 +126,9 @@ pub(super) enum Change {
     TagAttributes(bool),
     Toolbar(bool),
     BackupOnSave(bool, bool),
+    Limit(u16),
+    Confirm(bool),
+    ReverseDate(bool),
     Printing(PrintPrefs),
     Large(bool),
     Status(bool),
@@ -178,6 +202,9 @@ impl Change {
             Self::MatchTags(v) => prefs.match_tags = v,
             Self::TagAttributes(v) => prefs.tag_attributes = v,
             Self::Toolbar(v) => prefs.toolbar = v,
+            Self::Limit(mib) => prefs.large_limit_mib = mib,
+            Self::Confirm(confirm) => prefs.confirm_save_all = confirm,
+            Self::ReverseDate(reverse) => prefs.reverse_date = reverse,
             Self::BackupOnSave(enabled, simple) => {
                 prefs.backup_on_save = enabled;
                 prefs.simple_backup = simple;
@@ -292,6 +319,11 @@ impl Pad {
         if let Some(store) = &self.recovery.store {
             if let Err(e) = store.save_preferences(self.settings.prefs) {
                 self.status = format!("Could not save settings · {e}");
+            } else if let Some(path) = &self.settings.extra.cloud
+                && let Err(e) = store.write_portable(path, self.settings.prefs, false)
+            {
+                self.settings.feedback = format!("Cloud settings unavailable · {e}");
+                self.status = self.settings.feedback.clone();
             }
         } else {
             self.status = "Settings apply to this window only".into();
@@ -327,6 +359,11 @@ impl Pad {
             self.workspace.recent.truncate(prefs.recent_limit as usize);
             if prefs.recent_limit < old.recent_limit && !self.loading() {
                 self.write_later(true, cx);
+            }
+        }
+        if old.large_limit_mib != prefs.large_limit_mib {
+            for tab in &self.tabs {
+                tab.refresh_language(&self.definitions, prefs, true, cx);
             }
         }
         if old.auto_complete != prefs.auto_complete
@@ -423,6 +460,9 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(change, Change::Reset) {
+            self.change_desktop(cx, |opts| *opts = Options::default());
+        }
         let mut next = self.settings.prefs;
         change.apply(&mut next);
         if self.loading() {
@@ -553,6 +593,7 @@ impl Pad {
         self.begin_dialog(w, cx);
         self.settings.visible = true;
         self.settings.page = page;
+        self.desktop_fields(page, w, cx);
         if page == Page::Indentation {
             self.settings.indent_language = self
                 .tabs
@@ -698,6 +739,7 @@ impl Pad {
 
     fn choose_page(&mut self, id: Page, w: &mut Window, cx: &mut Context<Self>) {
         self.settings.page = id;
+        self.desktop_fields(id, w, cx);
         if id == Page::Completion {
             self.open_pairs(w, cx);
         }
@@ -1034,10 +1076,17 @@ impl Pad {
                             .child(option("+",false,Change::Minimum((prefs.completion_min+1).min(9))))))))
                 .child(tr("Control-Space shows suggestions on demand."))
                 .child(self.pair_panel(colors,cx)),
-            Page::FileStatus => panel.child(group("File Status Auto-Detection")
+            Page::Directory | Page::Instances | Page::Delimiter | Page::Performance | Page::Cloud | Page::Engine | Page::Menus => panel.child(self.desktop_page(page,colors,cx)),
+            Page::Misc => panel.child(group("File Status Auto-Detection")
                 .child(check("Update unmodified files silently",prefs.auto_reload,Change::AutoReload(!prefs.auto_reload)))
                 .when(prefs.auto_reload, |s| s.child(check("Scroll to the last line after update",prefs.reload_tail,Change::ReloadTail(!prefs.reload_tail))))
-                .child(tr("Modified tabs keep your edits and show a warning."))),
+                .child(tr("Modified tabs keep your edits and show a warning.")))
+                .child(group("Document Switcher")
+                    .child(check("Show switcher on Control-Tab",prefs.switcher,Change::Switcher(!prefs.switcher)))
+                    .child(check("Most recently used first",prefs.switcher_mru,Change::MostRecent(!prefs.switcher_mru))))
+                .child(check("Preview documents on hover",prefs.tab_preview,Change::Preview(!prefs.tab_preview)))
+                .child(check("Enable Save All confirmation",prefs.confirm_save_all,Change::Confirm(!prefs.confirm_save_all)))
+                .child(self.desktop_page(page,colors,cx)),
             Page::Backup => panel.child(group("Session snapshot and periodic backup")
                 .child(self.recovery.label().to_owned())
                 .child(row().child(button("Toggle local recovery…").on_click(cx.listener(|p,_,w,cx| p.toggle_recovery(w,cx))))))
@@ -1047,7 +1096,7 @@ impl Pad {
                     .child(radio("Simple backup",prefs.backup_on_save && prefs.simple_backup,Change::BackupOnSave(true,true)))
                     .child(radio("Verbose backup",prefs.backup_on_save && !prefs.simple_backup,Change::BackupOnSave(true,false)))
                     .child(tr("Simple keeps the previous version. Verbose keeps a dated copy on every save."))
-                    .child(tr("Save and Save All use a private folder on this Mac."))
+                    .child(self.desktop_page(page,colors,cx))
                     .child(row().child(button("Show Backups in Finder").on_click(cx.listener(|p,_,_,cx|p.show_backups(cx)))))),
             Page::Print => {
                 let print=prefs.printing;
@@ -1231,7 +1280,10 @@ impl Pad {
                                     .min_h_0()
                                     .overflow_y_scroll()
                                     .p_2()
-                                    .child(panel),
+                                    .child(panel)
+                                    .when(!self.settings.feedback.is_empty(), |el| {
+                                        el.child(div().py_2().child(self.settings.feedback.clone()))
+                                    }),
                             )
                             .child(
                                 div().flex().justify_center().flex_shrink_0().child(
@@ -1249,6 +1301,55 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{Change, Preferences, Settings, Typeface};
+    #[test]
+    fn preferences_follow_the_reference_order_and_reset_desktop_flags() {
+        let labels = super::PAGES
+            .iter()
+            .take(24)
+            .map(|p| p.1)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            labels,
+            [
+                "General",
+                "Toolbar",
+                "Tab Bar",
+                "Editing 1",
+                "Editing 2",
+                "Dark Mode",
+                "Margins/Border/Edge",
+                "New Document",
+                "Default Directory",
+                "Recent Files History",
+                "File Association",
+                "Language",
+                "Indentation",
+                "Highlighting",
+                "Print",
+                "Searching",
+                "Backup",
+                "Auto-Completion",
+                "Multi-Instance & Date",
+                "Delimiter",
+                "Performance",
+                "Cloud & Link",
+                "Search Engine",
+                "MISC."
+            ]
+        );
+        let mut prefs = Preferences::default();
+        for change in [
+            Change::Confirm(true),
+            Change::ReverseDate(true),
+            Change::Limit(2),
+        ] {
+            change.apply(&mut prefs);
+        }
+        assert!(prefs.confirm_save_all && prefs.reverse_date && prefs.restrict(2 << 20));
+        Change::Reset.apply(&mut prefs);
+        assert_eq!(prefs, Preferences::default());
+    }
+
     #[test]
     fn language_indent_survives_global_changes_and_can_inherit_again() {
         let rust = super::Language::from_id("rust");

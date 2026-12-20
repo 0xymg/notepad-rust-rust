@@ -153,6 +153,13 @@ impl Pad {
     }
 
     pub(super) fn remember(&mut self, entry: Recent, cx: &mut Context<Self>) {
+        if matches!(
+            self.settings.extra.directory,
+            rspad::recovery::preferences::desktop::Directory::Last
+        ) && let Some(folder) = entry.path.parent()
+        {
+            self.change_desktop(cx, |opts| opts.last = Some(folder.to_owned()));
+        }
         self.workspace
             .remember(entry, self.settings.prefs.recent_limit);
         self.schedule(cx);

@@ -823,3 +823,62 @@ Clear Change History	Değişiklik Geçmişini Temizle
 Import shortcuts.xml…	shortcuts.xml İçe Aktar…
 Export shortcuts.xml…	shortcuts.xml Dışa Aktar…
 Validate shortcuts.xml…	shortcuts.xml Doğrula…
+Default Directory	Varsayılan Klasör
+Multi-Instance & Date	Çoklu Pencere ve Tarih
+Delimiter	Ayraç
+Performance	Performans
+Cloud & Link	Bulut ve Bağlantılar
+Search Engine	Arama Motoru
+MISC.	Diğer
+Context Menus	Sağ Tık Menüleri
+Edit Context Menus…	Sağ Tık Menülerini Düzenle…
+Search on Internet	İnternette Ara
+Change Search Engine…	Arama Motorunu Değiştir…
+Open in Default Viewer	Varsayılan Görüntüleyicide Aç
+Launch in Browser	Tarayıcıda Aç
+Random Case	Rastgele Büyük/Küçük Harf
+Default Open/Save file Directory	Dosya açma ve kaydetme klasörü
+Follow current document	Geçerli belgenin klasörünü kullan
+Remember last used directory	Son kullanılan klasörü hatırla
+Always use this folder	Her zaman bu klasörü kullan
+Multi-instance settings	Pencere ayarları
+Use the active window	Etkin pencereyi kullan
+Open external files in a new window	Dışarıdan açılan dosyaları yeni pencerede göster
+Customize insert Date Time	Tarih ve saat ekleme
+Time before date (short and long)	Saati tarihten önce göster (kısa ve uzun)
+Set the custom format in Edit → Insert → Date Time (customized).	Özel biçimi Düzen → Ekle → Tarih ve Saat menüsünden ayarlayın.
+Word character list	Sözcük karakterleri
+Additional word characters	Sözcüğe dahil edilecek ek karakterler
+Delimiter selection (⌥ double-click)	Ayraçlar arasını seç (⌥ çift tık)
+Allow on several lines	Birden fazla satırda seçime izin ver
+Large File Restriction	Büyük dosya sınırlaması
+Disable syntax, completion and smart highlighting	Sözdizimi renklendirmesini, tamamlamayı ve akıllı vurgulamayı kapat
+Large file size (1–2046 MiB)	Büyük dosya eşiği (1–2046 MiB)
+Paged files always use plain text.	Sayfalı dosyalar her zaman düz metin olarak gösterilir.
+Settings on cloud	Bulutta saklanan ayarlar
+No Cloud	Bulut kullanma
+Choose a synced folder	Eşzamanlanan bir klasör seç
+An existing settings file will be loaded. Documents and local paths stay on this Mac.	Varsa mevcut ayar dosyası yüklenecek. Belgeler ve yerel dosya yolları bu Mac’te kalır.
+Clickable Link Settings	Tıklanabilir bağlantılar
+⌘ click to open HTTP and HTTPS links	HTTP ve HTTPS bağlantılarını ⌘ tıkla aç
+Custom HTTPS search URL	Özel HTTPS arama adresi
+Custom engine active	Özel arama motoru etkin
+Private local backup folder	Özel yerel yedek klasörü
+Use default folder	Varsayılan klasörü kullan
+Enable Save All confirmation	Tümünü kaydetmeden önce onay iste
+Updater proxy	Güncelleme için vekil sunucu
+HTTP proxy (host:port)	HTTP vekil sunucusu (sunucu:port)
+Use system settings	Sistem ayarlarını kullan
+Using system settings	Sistem ayarları kullanılıyor
+Custom proxy active	Özel vekil sunucu etkin
+Tab menu	Sekme menüsü
+Editor menu	Düzenleyici menüsü
+Reset tab menu	Sekme menüsünü sıfırla
+Reset editor menu	Düzenleyici menüsünü sıfırla
+Save all modified documents?	Değiştirilen tüm belgeler kaydedilsin mi?
+documents	belge
+Applied	Uygulandı
+Enter one character on each side.	Her iki alana birer karakter girin.
+Enter 1 to 2046 MiB.	1 ile 2046 MiB arasında bir değer girin.
+Use an HTTPS search URL with one $(CURRENT_WORD) in the query	Sorgusunda tek bir $(CURRENT_WORD) bulunan HTTPS arama adresi girin
+Update failed. Check Preferences → MISC. → Updater proxy.	Güncelleme kontrolü başarısız. Tercihler → Diğer → Güncelleme için vekil sunucu ayarını kontrol edin.

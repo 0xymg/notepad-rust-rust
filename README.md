@@ -34,6 +34,13 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo reverses the whole replay. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.40
+
+- Pick a default folder, set a large-file threshold or configure a synced settings folder. See the [preferences guide](docs/guide.md#desktop-preferences-in-0940).
+- Open saved files in the default viewer or in one of five browsers. **Search → Search on Internet** sends the selection or current word to your chosen engine only when you invoke the command.
+- **Settings → Edit Context Menus…** lets you arrange editor and tab commands separately. **Format → Random Case** works on Unicode text.
+- Choose a backup destination under **Backup** and an HTTP proxy for update checks under **MISC.**
+
 ## What's new in 0.9.39
 
 - **Edit range** opens the current page with its neighbors in UTF-8 and UTF-16 files above 128 MiB. Save writes the edited range and copies the rest byte for byte. The gutter shows absolute line numbers once the background scan finishes.
@@ -89,7 +96,7 @@ Open **Settings → Preferences…** (⌘,) to [configure the editor](docs/guide
 - **Find and Replace** remembers recent searches during this run. Swap the search and replacement fields, use separate direction buttons or stop after replacing one match.
 - **Preferences → Auto-Completion** offers three custom character pairs and optional HTML and XML closing tags. Use **⌥⌘↑** and **⌥⌘↓** to browse local function signatures.
 - **View → Move to Other View** opens an independent tab group. Drag tabs between groups, clone a document, resize the divider or choose **Rotate Views** to stack the editors. Hover over a filename to preview it. Hold Control and press Tab to switch by recent use.
-- **Preferences → File Status** can refresh unmodified files in the background. The default is to show a warning and wait for your decision.
+- **Preferences → MISC. → File Status Auto-Detection** can refresh unmodified files in the background. The default is to show a warning and wait for your decision.
 - This release introduced full-buffer editing up to 128 MiB, a 64 MiB search fallback and disk replacement up to 32 MiB. Version 0.9.39 adds streaming above those thresholds. See the [editor guide](docs/guide.md#monitoring-and-large-files) for memory and output limits.
 
 ## What's new in 0.9.29

@@ -468,7 +468,10 @@ impl Pad {
                     cx.notify();
                     return;
                 };
-                let task = cx.background_spawn(async move { store.document_backup_folder(&path) });
+                let custom = self.settings.extra.backups.clone();
+                let task = cx.background_spawn(async move {
+                    store.document_backups_in(custom.as_deref(), &path)
+                });
                 cx.spawn(async move |view, cx| {
                     let result = task.await;
                     let _ = view.update(cx, |p, cx| match result {
@@ -489,7 +492,12 @@ impl Pad {
     }
 
     pub(super) fn show_backups(&mut self, cx: &mut Context<Self>) {
-        match self.recovery.store.as_ref().map(|s| s.backup_folder()) {
+        match self
+            .recovery
+            .store
+            .as_ref()
+            .map(|s| s.backups_in(self.settings.extra.backups.as_deref()))
+        {
             Some(Ok(path)) => cx.open_with_system(&path),
             Some(Err(e)) => self.status = format!("Could not open backups · {e}"),
             None => self.status = "Backup folder unavailable".into(),

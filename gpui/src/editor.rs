@@ -1,6 +1,7 @@
 mod column;
 mod edit_extras;
 mod endings;
+mod external;
 use endings::Ending;
 mod inspection;
 use edit_extras::{Binary, Format, Paths, Stamp};
@@ -67,6 +68,9 @@ actions!(
     rspad,
     [
         ShowSettings,
+        SearchInternet,
+        ChangeEngine,
+        CustomizeMenus,
         MoveToTrash,
         ShortDate,
         LongDate,
@@ -374,6 +378,7 @@ fn help_menu() -> Menu {
 fn settings_menu() -> Menu {
     Menu::new("Settings").items([
         MenuItem::action("Preferences…", ShowSettings),
+        MenuItem::action("Edit Context Menus…", CustomizeMenus),
         MenuItem::action("Check for Updates…", CheckUpdates),
         MenuItem::action("Style Configurator…", ShowStyles),
         MenuItem::action("Shortcut Mapper…", ShowShortcuts),
@@ -487,6 +492,7 @@ fn file_menu(has_document: bool, paged: bool) -> Menu {
             MenuItem::action("Save Session…", SaveSession),
             MenuItem::action("Export Notepad++ Session…", ExportNppSession),
             MenuItem::action("Rename…", RenameFile),
+            MenuItem::action("Open in Default Viewer", external::Viewer::Default),
             MenuItem::submenu(Menu::new("Open Containing Folder").items([
                 MenuItem::action("Reveal in Finder", file_actions::Location::Finder),
                 MenuItem::action("Open Folder in Finder", file_actions::Location::Folder),
@@ -573,6 +579,9 @@ fn document_menus(
         ),
         Menu::new("Search").items(
             [
+                MenuItem::action("Search on Internet", SearchInternet),
+                MenuItem::action("Change Search Engine…", ChangeEngine),
+                MenuItem::Separator,
                 MenuItem::action("Go to Line…", GoLine),
                 MenuItem::action("Find", input::Search),
                 MenuItem::action("Replace", input::Replace),
@@ -600,6 +609,7 @@ fn document_menus(
             .chain(find::search_mark_menus()),
         ),
         Menu::new("View").items([
+            external::browsers(),
             MenuItem::action("Automatic Text Direction", AutoDirection)
                 .checked(tabs.get(active).is_some_and(|t| t.rtl.is_none())),
             MenuItem::action("Text Direction LTR", LeftToRight)
@@ -670,6 +680,7 @@ fn document_menus(
                 transform::Edit(transform::Op::Sentence(false)),
             ),
             MenuItem::action("Invert Case", transform::Edit(transform::Op::Invert)),
+            MenuItem::action("Random Case", transform::Edit(transform::Op::RandomCase)),
             MenuItem::Separator,
             MenuItem::action("Convert to LF", LineLf),
             MenuItem::action("Convert to CRLF", LineCrlf),
@@ -881,6 +892,7 @@ impl Pad {
             let from = parent.read(cx);
             let prefs = from.settings.prefs;
             pad.recovery = from.recovery.additional();
+            pad.settings.extra = from.settings.extra.clone();
             pad.definitions = from.definitions.clone();
             pad.shortcuts = from.shortcuts.additional();
             pad.commands = from.commands.clone();
@@ -890,12 +902,6 @@ impl Pad {
             pad.load_macro_library(cx);
         } else {
             pad.restore(window, cx);
-
-            if !cfg!(feature = "diagnostics")
-                || !std::env::args_os().any(|arg| arg == "--probe-quit")
-            {
-                cx.on_next_frame(window, |pad, _, cx| pad.check_updates(false, cx));
-            }
         }
         Self::watch_file(window, cx);
         let view = cx.weak_entity();
@@ -981,7 +987,7 @@ impl Pad {
             file.as_ref().map(Source::path),
             &value,
             manual_language.as_deref(),
-            paged,
+            paged || self.settings.prefs.restrict(value.len()),
         );
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
@@ -1081,40 +1087,51 @@ impl Pad {
                 pad.capture_edits(buffer.entity_id(), event, cx);
             },
         );
-        let changes = cx.subscribe_in(editor, window, |this, buffer, event: &InputEvent, w, cx| {
-            if matches!(event, InputEvent::Focus)
-                && this.panes.split()
-                && this.panes.review.is_none()
-                && buffer.focus_handle(cx).is_focused(w)
-                && let Some(i) = this.tabs.iter().position(|t| t.editor == *buffer)
-                && this.active != i
-            {
-                this.select(i, w, cx);
-            }
-
-            if matches!(event, InputEvent::Change)
-                && let Some(t) = this.tabs.iter_mut().find(|t| t.editor == *buffer)
-            {
-                if t.file.as_ref().is_some_and(Source::read_only_page) {
-                    return;
-                }
-                t.revision += 1;
-                if t.selection_anchor.take().is_some() {
-                    this.frame.dirty = true;
-                }
-                if !t.read_only
-                    && this
-                        .tabs
-                        .get(this.active)
-                        .is_some_and(|tab| tab.editor == *buffer)
+        let mut prior_size = editor.read(cx).text().len();
+        let changes = cx.subscribe_in(
+            editor,
+            window,
+            move |this, buffer, event: &InputEvent, w, cx| {
+                if matches!(event, InputEvent::Focus)
+                    && this.panes.split()
+                    && this.panes.review.is_none()
+                    && buffer.focus_handle(cx).is_focused(w)
+                    && let Some(i) = this.tabs.iter().position(|t| t.editor == *buffer)
+                    && this.active != i
                 {
-                    this.refresh_signature(buffer, w, cx);
+                    this.select(i, w, cx);
                 }
-                this.status.clear();
-                this.schedule(cx);
-                cx.notify();
-            }
-        });
+
+                if matches!(event, InputEvent::Change)
+                    && let Some(t) = this.tabs.iter_mut().find(|t| t.editor == *buffer)
+                {
+                    if t.file.as_ref().is_some_and(Source::read_only_page) {
+                        return;
+                    }
+                    let size = buffer.read(cx).text().len();
+                    let prefs = this.settings.prefs;
+                    if prefs.restrict(prior_size) != prefs.restrict(size) {
+                        t.refresh_language(&this.definitions, prefs, true, cx);
+                    }
+                    prior_size = size;
+                    t.revision += 1;
+                    if t.selection_anchor.take().is_some() {
+                        this.frame.dirty = true;
+                    }
+                    if !t.read_only
+                        && this
+                            .tabs
+                            .get(this.active)
+                            .is_some_and(|tab| tab.editor == *buffer)
+                    {
+                        this.refresh_signature(buffer, w, cx);
+                    }
+                    this.status.clear();
+                    this.schedule(cx);
+                    cx.notify();
+                }
+            },
+        );
         let mut last_map_view = None;
         let mut last_cursor = (editor.read(cx).cursor(), editor.read(cx).selected_range());
         let cursor = cx.observe(editor, move |pad, buffer, cx| {
@@ -1180,16 +1197,15 @@ impl Pad {
         self.choose_mode(OpenMode::Text(hint.to_owned()), w, cx)
     }
     fn choose_mode(&mut self, mode: OpenMode, w: &mut Window, cx: &mut Context<Self>) {
-        let dialog = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
+        let directory = self.settings.extra.folder(
+            self.tabs
+                .get(self.active)
+                .and_then(|t| t.file.as_ref())
+                .map(Source::path),
+        );
+        let dialog = external::choose(directory.as_deref());
         cx.spawn_in(w, async move |view, cx| {
-            if let Ok(Ok(Some(paths))) = dialog.await
-                && let Some(path) = paths.into_iter().next()
-            {
+            if let Ok(Some(path)) = dialog.recv().await {
                 let _ =
                     view.update_in(cx, |p, w, cx| p.load_task(path, mode, None, w, cx).detach());
             }
@@ -1375,13 +1391,21 @@ impl Pad {
         let snapshot = buffer.read(cx).text().clone();
         let existing = t.file.clone().filter(|_| mode == SaveMode::Save);
         let simple_backup = self.settings.prefs.simple_backup;
+        let backup_root = self.settings.extra.backups.clone();
         let backup = self.settings.prefs.backup_on_save
             && existing.as_ref().is_some_and(|s| !s.stamp().is_empty());
         let store = self.recovery.store.clone();
         let history_snapshot = t.history.borrow().generation();
         let dialog = existing.is_none().then(|| {
             let name = mode.suggestion(&t.title);
-            cx.prompt_for_new_path(&t.output_folder(), Some(&name))
+            cx.prompt_for_new_path(
+                &self
+                    .settings
+                    .extra
+                    .folder(t.file.as_ref().map(Source::path))
+                    .unwrap_or_else(|| t.output_folder()),
+                Some(&name),
+            )
         });
         t.saving = true;
         cx.notify();
@@ -1411,7 +1435,12 @@ impl Pad {
                                 store
                                     .as_ref()
                                     .ok_or("Backup folder unavailable")?
-                                    .with_backup(source, simple_backup, write)
+                                    .with_backup_in(
+                                        backup_root.as_deref(),
+                                        source,
+                                        simple_backup,
+                                        write,
+                                    )
                             } else {
                                 write(source)
                             }
@@ -1629,6 +1658,12 @@ impl Render for Pad {
             .on_action(cx.listener(|p, _: &ShowShortcuts, w, cx| {
                 p.open_settings(settings::Page::Shortcuts, w, cx)
             }))
+            .on_action(cx.listener(|p, _: &ChangeEngine, w, cx| {
+                p.open_settings(settings::Page::Engine, w, cx)
+            }))
+            .on_action(cx.listener(|p, _: &CustomizeMenus, w, cx| {
+                p.open_settings(settings::Page::Menus, w, cx)
+            }))
             .on_action(cx.listener(|p, _: &ShowSettings, w, cx| p.toggle_settings(w, cx)))
             .on_action(cx.listener(|p, a: &tools::Generate, w, cx| p.generate(a, w, cx)))
             .on_action(cx.listener(|p, _: &tools::RunCommand, w, cx| p.run_dialog(None, w, cx)))
@@ -1800,6 +1835,7 @@ impl Render for Pad {
                 {
                     p.select(i, w, cx);
                 }
+                p.text_gesture(e, w, cx);
                 p.gutter_click(e, w, cx)
             }))
             .on_action(cx.listener(|p, _: &CloneView, w, cx| p.clone_view(w, cx)))
@@ -1862,6 +1898,10 @@ impl Render for Pad {
                     .on_action(cx.listener(|p, _: &LineNonblank, w, cx| {
                         p.transform(transform::Op::Nonblank, w, cx)
                     }))
+                    .on_action(cx.listener(|p, _: &SearchInternet, _, cx| p.web_search(cx)))
+                    .on_action(
+                        cx.listener(|p, a: &external::Viewer, _, cx| p.launch_viewer(*a, cx)),
+                    )
                     .on_action(cx.listener(|p, _: &LineUpper, w, cx| {
                         p.transform(transform::Op::Upper, w, cx)
                     }))

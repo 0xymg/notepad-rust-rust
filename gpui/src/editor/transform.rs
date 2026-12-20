@@ -32,6 +32,7 @@ pub(super) enum Op {
     TrimEnd,
     TrimBoth,
     Invert,
+    RandomCase,
     Proper(bool),
     Sentence(bool),
     Unique,
@@ -210,6 +211,31 @@ pub(super) fn trim_menu() -> Menu {
     ])
 }
 
+fn random_case(body: &str) -> String {
+    // One random seed per command. Case choices do not need a system call per letter.
+    use std::hash::{BuildHasher, Hasher};
+    let mut bits = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish()
+        | 1;
+    let mut out = String::with_capacity(body.len());
+    for c in body.chars() {
+        if c.is_lowercase() || c.is_uppercase() {
+            bits ^= bits << 13;
+            bits ^= bits >> 7;
+            bits ^= bits << 17;
+            if bits & 1 == 0 {
+                out.extend(c.to_lowercase())
+            } else {
+                out.extend(c.to_uppercase())
+            }
+        } else {
+            out.push(c)
+        }
+    }
+    out
+}
+
 fn change_case(body: &str, op: Op) -> String {
     let mut result = String::with_capacity(body.len());
     let mut start = true;
@@ -294,7 +320,10 @@ struct Options {
 fn transform(text: &Rope, selected: Range<usize>, op: Op, options: Options) -> Option<Patch> {
     let len = text.len();
     let single = selected.is_empty();
-    let case = matches!(op, Upper | Lower | Invert | Proper(_) | Sentence(_));
+    let case = matches!(
+        op,
+        Upper | Lower | RandomCase | Invert | Proper(_) | Sentence(_)
+    );
     let line_scoped = matches!(
         op,
         Duplicate
@@ -341,6 +370,7 @@ fn transform(text: &Rope, selected: Range<usize>, op: Op, options: Options) -> O
     }
     let body = text.slice(range.clone()).to_string();
     let replacement = match op {
+        RandomCase => random_case(&body),
         Upper => body.to_uppercase(),
         Lower => body.to_lowercase(),
         Invert | Proper(_) | Sentence(_) => change_case(&body, op),
@@ -780,6 +810,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn random_case_preserves_unicode_boundaries_and_is_one_patch() {
+        let text = Rope::from("aß🦀éZ");
+        if let Some(patch) = transform(&text, 1..9, RandomCase, Options::default()) {
+            assert_eq!(patch.range, 1..9);
+        }
+        let s = apply("aß🦀éZ", 1..9, RandomCase);
+        assert!(s.starts_with('a') && s.ends_with('Z'));
+        assert_eq!(s.to_uppercase(), "ASS🦀ÉZ");
+    }
     #[test]
     fn sorting_and_cleanup() {
         assert_eq!(apply("z\r\na\nb", 0..0, Asc), "a\r\nb\nz");

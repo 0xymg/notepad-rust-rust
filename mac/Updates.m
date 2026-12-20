@@ -2,7 +2,18 @@
 
 // Called once per check. The completion owns the Rust context until it calls
 // back, including timeout, transport failure and HTTP error paths.
-void nrr_latest_release(void *context, bool releaseCandidate,
+static NSURLSessionConfiguration *updateConfiguration(const char *host, uint16_t port) {
+    NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    if (host && port) {
+        config.connectionProxyDictionary = @{
+            @"HTTPSEnable": @YES, @"HTTPSProxy": [NSString stringWithUTF8String:host], @"HTTPSPort": @(port),
+            @"HTTPEnable": @YES, @"HTTPProxy": [NSString stringWithUTF8String:host], @"HTTPPort": @(port)
+        };
+    }
+    return config;
+}
+
+void nrr_latest_release(void *context, bool releaseCandidate, const char *proxy, uint16_t port,
                         void (*complete)(void *, NSInteger, const unsigned char *, size_t)) {
     @autoreleasepool {
         NSURL *url = [NSURL URLWithString:releaseCandidate
@@ -13,7 +24,7 @@ void nrr_latest_release(void *context, bool releaseCandidate,
         [request setValue:@"NotepadRR" forHTTPHeaderField:@"User-Agent"];
         [request setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
 
-        NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        NSURLSessionConfiguration *config = updateConfiguration(proxy, port);
         config.timeoutIntervalForResource = 15;
         config.HTTPCookieStorage = nil;
         config.URLCredentialStorage = nil;

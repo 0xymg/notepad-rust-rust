@@ -90,7 +90,9 @@ Save All skips untouched blank tabs, locked tabs and read-only pages. Cancelling
 
 **Preferences → Backup** controls what happens before Save or Save All overwrites a file. **None** is the default. **Simple backup** keeps the previous disk bytes in `latest.bak`. **Verbose backup** keeps a timestamped copy per save. Existing profiles with backup enabled keep verbose mode. Switching modes leaves existing backups in place. If copying fails, the save stops. A failed save does not replace the previous simple backup. An interrupted save or failed rotation can leave an additional timestamped copy.
 
-Copies are private to the local profile and organized by source path. Each folder includes a hidden `.source` file identifying the original path. Use **File → Open Containing Folder → Show Backups for This File** to inspect copies for the current path. **Show Backups in Finder** under Backup opens the full collection, including older versions created before 0.9.35 and files saved under previous names. Open the backup in a separate tab and use **Save a Copy As…** to recover it to another path. Copies can contain sensitive data and are independent of draft recovery.
+By default, copies stay in the local profile. **Browse…** selects an existing directory and tests a write inside its private `NotepadRR Backups` subfolder. Choose a trusted location. If a cloud provider syncs that folder, it can also sync the contents of the backups. Picking a location leaves the backup mode unchanged. **Use default folder** switches back to the profile. Switching folders leaves previous copies in place. Select the previous directory again to browse them.
+
+Copies are organized by source path. Each folder includes a hidden `.source` file identifying the original path. Use **File → Open Containing Folder → Show Backups for This File** to inspect copies for the current path. **Show Backups in Finder** under Backup opens the full collection, including older versions created before 0.9.35 and files saved under previous names. Open the backup in a separate tab and use **Save a Copy As…** to recover it to another path. Copies can contain sensitive data and are independent of draft recovery.
 
 **File → Move to Trash…** asks for confirmation on a saved, unlocked file. Stop monitoring first. A changed file or an unsafe link cancels the move. Use Finder to recover a file from the Trash.
 
@@ -102,7 +104,9 @@ Printing and PDF export capture the current text, including unsaved edits. The s
 
 ## Updates
 
-After the first frame of each launch, NotepadRR checks the latest public release on GitHub over HTTPS. The request contains no document text, file paths or account credentials. Editing and session recovery continue while the request runs. Automatic checks stay quiet unless a newer eligible version is available. Regular builds follow stable releases. An RC build checks the 30 most recent releases for a newer stable version or a later candidate with the same major, minor and patch numbers. For example, 1.0.0-rc.1 can offer 1.0.0-rc.2 and 1.0.0. It ignores 1.1.0-rc.1.
+**Preferences → MISC. → Updater proxy** follows macOS network settings by default. To use an HTTP proxy for the HTTPS update request, enter a host and port such as `proxy.example.org:3128` and choose **Apply**. Credentials and URL prefixes are rejected. **Use system settings** removes the override. Use **Check for Updates…** to see a connection failure and retry. The setting affects the next request, including the first one after a restart.
+
+Once preferences load on each launch, NotepadRR checks the latest public release on GitHub over HTTPS. The request contains no document text, file paths or account credentials. Editing and session recovery continue while the request runs. Automatic checks stay quiet unless a newer eligible version is available. Regular builds follow stable releases. An RC build checks the 30 most recent releases for a newer stable version or a later candidate with the same major, minor and patch numbers. For example, 1.0.0-rc.1 can offer 1.0.0-rc.2 and 1.0.0. It ignores 1.1.0-rc.1.
 
 Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings → Check for Updates…** inside the window to see the result. If a check is already running, the command shows its progress. Choose **Retry** after a connection error, **View Release** to open the matching GitHub page, or **Dismiss** to close the banner. Download and installation are manual.
 
@@ -216,7 +220,7 @@ The first window prepares Metal pipelines in parallel with AppKit startup. If th
 
 ### Monitoring and large files
 
-NotepadRR checks open files in the background about every two seconds. An exclamation mark on a tab indicates an external change or an inaccessible file. Choose **Preferences → File Status → Update unmodified files silently** to reload clean tabs automatically. You can also scroll to the end after each refresh. With that option off, the editor tries to retain your cursor and scroll position. A missing file, modified buffer or cloned document keeps its contents and displays a warning. Monitoring has its own refresh cycle.
+NotepadRR checks open files in the background about every two seconds. An exclamation mark on a tab indicates an external change or an inaccessible file. Choose **Preferences → MISC. → File Status Auto-Detection → Update unmodified files silently** to reload clean tabs automatically. You can also scroll to the end after each refresh. With that option off, the editor tries to retain your cursor and scroll position. A missing file, modified buffer or cloned document keeps its contents and displays a warning. Monitoring has its own refresh cycle.
 
 To change a paged document, stop monitoring and choose **File → Edit Large File**. The editor checks the disk revision. Up to 128 MiB on disk, it loads the whole file in the background with a 192 MiB decoded limit. Saving in this mode also checks the encoded size.
 
@@ -255,6 +259,25 @@ Open Settings → Preferences… (⌘,) or click the toolbar gear. Select a cate
 **Import theme XML…** reads Notepad++ XML themes up to 2 MiB in UTF-8 or UTF-16 with a byte order mark. It maps the default style and recognized lexer styles into the available token categories. Several source styles can map to one category. Fonts and other interface colors are skipped. Check the preview before applying, as applying an import replaces your saved styles.
 
 **Settings → Shortcut Mapper…** filters commands by name or key. Click a command to replace its bindings or choose **Add** to keep the defaults and assign an alternate. Use a Command or Control combination or a function key from F1 through F24. Escape cancels capture. Clear a conflicting assignment before reusing a shortcut. **Clear** removes the bindings and **Reset** restores the defaults. Mappings persist in `shortcuts-v1.json`. Saved macros use their own shortcut controls. **Window → Activate Tab 1** through **Activate Tab 9** refer to positions in the window receiving the shortcut. A missing position does nothing. Next Tab and Previous Tab are also available. Under Run, assigning a key to a named command opens the command for review. Rename keeps the key and deleting the command removes it from all open windows.
+
+### Desktop preferences in 0.9.40
+
+Open **Settings → Preferences…**. Buttons and checkboxes take effect immediately. Finish text fields with **Apply**. **General → Reset preferences** restores local defaults for these options and disconnects a synced folder. It leaves backup copies and the portable file in place.
+
+| Page | How to use it |
+| --- | --- |
+| Default Directory | For Open, Save As and Save a Copy, follow the current file, remember the last document directory or choose a fixed folder. A regular Save keeps the current path. |
+| Multi-Instance & Date | Route incoming Finder and CLI requests to new windows. A single CLI request groups its files. Already open files retain their original window. Show the time first in short and long date stamps. Edit the custom date format through **Edit → Insert → Date Time (customized)**. |
+| Delimiter | Enter an opening and closing character. Option-double-click inside a pair to select its contents. Nested distinct pairs and optional multiline selection work within 64 KiB on either side. Additional word characters affect double-click and web search word selection. |
+| Performance | Choose 1–2046 MiB and apply the threshold to disable syntax, completion and smart highlighting on large buffers. Clear the checkbox to turn off this optional restriction. Paged files keep their own restrictions. |
+| Cloud & Link | Select a folder managed by your sync provider. NotepadRR loads an existing `NotepadRR-settings-v1.json` or creates one from current editor preferences. It reads the file at startup and updates it when editor preferences change. The last writer wins. Keep documents, local paths, context menus, proxy, shortcuts and commands separate. **No Cloud** stops mirroring. Enable ⌘-click to open HTTP and HTTPS links. |
+| Search Engine | Choose DuckDuckGo, Google, Yahoo!, Stack Overflow or a custom HTTPS URL with one `$(CURRENT_WORD)` in its query. Only **Search on Internet** submits a query. The command uses the selected text or the word at the caret, up to 4096 UTF-8 bytes. |
+| MISC. | Set automatic file reload and scroll behavior, Control-Tab ordering, tab previews, confirmation before Save All and the updater proxy. |
+| Context Menus | Toggle commands and use the arrows to reorder them. At least one command stays in each menu. Reset the editor or tab menu independently. Invalid lists revert to their own defaults. The Finder extension has separate menus. |
+
+**File → Open in Default Viewer** checks whether NotepadRR itself owns the file type. **View → Launch in Browser** offers Safari, Chrome, Firefox, Edge and Brave. Both commands require a saved, unchanged tab. They pass a local file URL to macOS. An unavailable application or an attempt to open the document in NotepadRR again produces a status message.
+
+**Format → Random Case** changes the selection or the current line when there is no selection. A changed result uses one editor replacement. The command leaves punctuation and emoji in place. Choose **Settings → Edit Context Menus…** to add it to the editor menu.
 
 ### Notepad++ shortcuts.xml
 

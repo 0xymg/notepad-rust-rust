@@ -1,4 +1,6 @@
 #import "DocumentActions.m"
+#import "Updates.m"
+#import <CFNetwork/CFNetwork.h>
 #include <assert.h>
 
 static void receivePDF(void *context, const uint8_t *bytes, size_t count) {
@@ -55,6 +57,20 @@ int main(void) {
         assert([debug containsString:@"Encodings: 53"] && ![debug containsString:NSHomeDirectory()]);
         NSLog(@"About panel and diagnostic report passed");
         NSDate *now = NSDate.date;
+        assert(stampString(now, 3, nil).length && stampString(now, 4, nil).length);
+        assert(viewerStatus(nil,nil)==1);
+        NSURL *other=[NSURL fileURLWithPath:@"/Applications/Safari.app"];
+        assert(viewerStatus(other,@"com.apple.Safari")==0);
+        assert(viewerStatus(other,@"me.ymg.notepadrr")==2);
+        assert(viewerStatus(NSBundle.mainBundle.bundleURL,nil)==2);
+        NSDictionary *proxy=updateConfiguration("localhost",3128).connectionProxyDictionary;
+        assert([proxy[@"HTTPSProxy"] isEqual:@"localhost"] && [proxy[@"HTTPSPort"] intValue]==3128 && [proxy[@"HTTPSEnable"] boolValue]);
+        NSURL *endpoint=[NSURL URLWithString:@"https://api.github.com/repos/0xymg/notepadrr/releases/latest"];
+        NSArray *routes=CFBridgingRelease(CFNetworkCopyProxiesForURL((__bridge CFURLRef)endpoint,(__bridge CFDictionaryRef)proxy));
+        NSDictionary *first=routes.firstObject;
+        assert([first[(__bridge NSString *)kCFProxyHostNameKey] isEqual:@"localhost"]);
+        assert([first[(__bridge NSString *)kCFProxyPortNumberKey] intValue]==3128);
+        assert(!updateConfiguration(NULL,0).connectionProxyDictionary[@"HTTPSEnable"]);
         assert(stampString(now, 0, nil).length && stampString(now, 1, nil).length);
         assert(stampString(now, 2, @"yyyy-MM-dd HH:mm:ss").length == 19);
         assert(!stampString(now, 2, @"") && !stampString(now, 2, @"a\nb"));

@@ -199,6 +199,7 @@ impl Pad {
         let available = !self.panes.comparing()
             && !state.is_composing()
             && !tab.reading
+            && !prefs.restrict(active.bytes)
             && active.bytes <= MAX_BYTES
             && active.bytes > 0;
         let selected = state.selected_range();
