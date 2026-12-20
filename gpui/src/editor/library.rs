@@ -29,6 +29,15 @@ pub(super) struct Library {
 pub(super) struct RunSaved(pub String);
 
 impl Library {
+    // The saved commands belong to the profile. Panel state and keystroke
+    // subscriptions belong to a single window. An in-flight list may be stale.
+    pub(super) fn additional(&self) -> Option<Self> {
+        (!self.busy).then(|| Self {
+            items: self.items.clone(),
+            ..Self::default()
+        })
+    }
+
     pub(super) fn menu(&self) -> Menu {
         let mut items = vec![
             MenuItem::action("Start or Stop Recording", RecordMacro),
@@ -78,6 +87,11 @@ impl Pad {
     }
 
     pub(super) fn load_macro_library(&mut self, cx: &mut Context<Self>) {
+        self.bind_macro_shortcuts(cx);
+        self.update_library(LibraryAction::List, cx);
+    }
+
+    pub(super) fn bind_macro_shortcuts(&mut self, cx: &mut Context<Self>) {
         let window = self.handle;
         let pad = cx.weak_entity();
         self.library.shortcuts = Some(cx.intercept_keystrokes(move |ev, w, cx| {
@@ -111,7 +125,6 @@ impl Pad {
                 pad.play_steps(&steps, Repeat::Count(1), w, cx)
             });
         }));
-        self.update_library(LibraryAction::List, cx);
     }
 
     fn macro_for_shortcut(&self, stroke: &Keystroke, cx: &App) -> Option<&Saved> {
@@ -611,6 +624,28 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{Library, MenuItem, RunSaved, Saved, i18n};
+
+    #[test]
+    fn new_window_is_ready_for_transfer_and_keeps_saved_macro_shortcuts() {
+        let mut source = Library::default();
+        assert!(source.additional().unwrap().items.is_empty());
+        source.items.push(Saved {
+            name: "Insert marker".into(),
+            steps: vec![rspad::recovery::macros::Step::Type {
+                typed: "marker".into(),
+            }],
+            shortcut: Some("ctrl-9".into()),
+        });
+        source.capture = Some("Insert marker".into());
+        let target = source.additional().unwrap();
+        assert_eq!(target.items, source.items);
+        assert!(!target.busy);
+        assert!(target.capture.is_none());
+        assert!(target.shortcuts.is_none());
+        source.busy = true;
+        assert!(source.additional().is_none());
+    }
+
     #[test]
     fn saved_menu_names_are_not_localized_or_tied_to_indexes() {
         let mut library = Library::default();

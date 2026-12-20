@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** [0.9.47 (68)][build68] · **Next check** Graphical Mac verification and RC decision · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06 · **Public test** 1.0.0-rc.1
+**Current build** 0.9.48 (69) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Graphical Mac verification and RC decision · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -104,6 +104,12 @@ Complete the outstanding interactive H04, P01–P03, D01 and V01–V06 cases abo
 - [ ] **R01** Use [the packaging script](scripts/package-dmg.sh) and [notarization script](scripts/notarize.sh) for an authorized Developer ID build. Verify the app, both extensions, bundle versions, entitlements, ticket, stapling, Gatekeeper and checksum on the downloaded image.
 - [ ] **R02** Install cleanly and upgrade from the previous build with a disposable profile. Check drafts, preferences, shortcuts, associations and extension registration. Rehearse rollback without overwriting the test profile.
 - [ ] **R03** Test startup and manual checks against a controlled release feed with a real DMG. Verify stable/RC filtering, missing assets, offline retry, download and manual installation. Track the separate public-feed check under RC02.
+
+## 0.9.48 — Window fixes
+
+On the Mac, moving an unsaved tab to a new window preserved the text in single and split views. A saved macro ran once in the new window and Undo restored the original. Both drafts reopened in separate windows. In Turkish, **Pencere** and **Yardım** fit at 1,000 points. At 440 points, **… → Pencere** opened the same move command. The wider window displayed the filename beside the app name.
+
+See the [window regression checks](docs/parity.md#window-checks-in-0948). Build 69 now belongs to 0.9.48. Use a higher build number for the actual RC.
 
 ## 1.0.0-rc.1 — Public test
 

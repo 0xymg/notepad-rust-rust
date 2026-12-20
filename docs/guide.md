@@ -656,6 +656,8 @@ Mark All with Bookmark line and Invert Bookmarks allow up to 10,000 resulting bo
 
 ### Multiple windows and Clone View
 
+The window header gives menus priority over the document title. When space runs out, the filename stays visible on its tab. Look under **…** for menus that no longer fit. The macOS menu bar keeps its full set of menus.
+
 - **File → New Window** (⇧⌘N) opens a separate welcome screen. Open files from Finder in the active window. If a file is already open, NotepadRR brings its window and tab forward.
 - Right-click a tab or open the **Window** menu. **Move Tab to New Window** detaches the live editor. **Move Tab to Other Window…** lists destinations by their current tab, or opens a new window if this is the only one. Finish saves and comparisons before moving a tab.
 - **View → Move to Other View** moves a tab to the other group. Drag a tab between strips or double-click unused space to create a document in that group. Drag the divider to resize. **View → Rotate Views** switches between side-by-side and stacked panes.

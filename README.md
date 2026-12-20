@@ -34,6 +34,11 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.48
+
+- **Move Tab to New Window** carries the open document into the new window. Saved macro shortcuts work there too.
+- The title bar makes room for translated menus. When the window is narrow, open **…** to reach the remaining commands.
+
 ## What's new in 0.9.47
 
 - Update checks wait for the matching Apple Silicon DMG and checksum to finish uploading. If either is missing, a manual check explains why and offers Retry.

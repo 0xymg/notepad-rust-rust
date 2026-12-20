@@ -906,8 +906,16 @@ impl Pad {
             pad.commands = from.commands.clone();
             pad.workspace.recent = from.workspace.recent.clone();
             pad.counter = from.counter;
+            let library = from.library.additional();
             pad.restore_settings(Ok(prefs), window, cx);
-            pad.load_macro_library(cx);
+            // A redundant asynchronous List makes the destination busy just
+            // as Move Tab to New Window tries to attach the document.
+            if let Some(library) = library {
+                pad.library = library;
+                pad.bind_macro_shortcuts(cx);
+            } else {
+                pad.load_macro_library(cx);
+            }
         } else {
             pad.restore(window, cx);
         }

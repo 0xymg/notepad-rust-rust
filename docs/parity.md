@@ -16,6 +16,11 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
 
+### Window checks in 0.9.48
+
+- Restore two unsaved documents. Move one to a new window from its tab menu, run a saved macro by shortcut and undo it. Verify only the moved document changes. Repeat from the right side of a split editor. Quit and confirm each draft appears exactly once in the saved session.
+- Switch to Turkish. At 1,000 points, check the boundary between **Pencere**, **Yardım** and the title. At 440 points, use **…** to open an overflow menu. Widen the window and check menu order and the full macOS menu bar.
+
 ### Distribution rehearsal in 0.9.47
 
 - Test a newer release without its installer, with a missing or empty checksum, with different build numbers, and with both files uploaded. Startup should stay silent for incomplete pairs. A manual check should offer Retry. Recheck candidate ordering when the newest release is incomplete.

@@ -5,6 +5,9 @@ use gpui_kit::component::{GlobalState, Icon, menu::AppMenuBar, tooltip::Tooltip}
 
 pub(super) struct Frame {
     menus: Entity<AppMenuBar>,
+    menu_widths: Vec<Pixels>,
+    visible_menus: usize,
+    title_space: Pixels,
     drag: bool,
     pub dirty: bool,
 }
@@ -14,16 +17,52 @@ impl Frame {
         window.set_native_titlebar_visibility(false);
         Self {
             menus: AppMenuBar::new(cx),
+            menu_widths: Vec::new(),
+            visible_menus: 0,
+            title_space: Pixels::ZERO,
             drag: false,
             dirty: true,
         }
     }
 }
 
+// Fit whole buttons only. Keep the native macOS menus independent of this
+// window's width and reserve space for dragging even at minimum width.
+fn fit_menus(widths: &[Pixels], available: Pixels, overflow: Pixels) -> (usize, Pixels) {
+    let total: Pixels = widths.iter().sum();
+    if total <= available {
+        return (widths.len(), total);
+    }
+    let mut used = overflow;
+    for (index, width) in widths.iter().enumerate() {
+        if used + *width > available {
+            return (index, used);
+        }
+        used += *width;
+    }
+    (widths.len(), total)
+}
+
+fn window_menus(mut menus: Vec<Menu>, visible: usize) -> Vec<Menu> {
+    if visible < menus.len() {
+        let rest = menus.split_off(visible);
+        menus.push(Menu::new("…").items(rest.into_iter().map(MenuItem::submenu)));
+    }
+    menus
+}
+
 impl Pad {
     pub(super) fn update_menus(&mut self, w: &mut Window, cx: &mut App) {
-        if !std::mem::take(&mut self.frame.dirty) {
-            return;
+        let dirty = std::mem::take(&mut self.frame.dirty);
+        let rem = w.rem_size();
+        let available = w.viewport_size().width - px(60.) - rem;
+        let layout = |widths: &[Pixels]| fit_menus(widths, available - px(48.), rem * 2.25);
+        if !dirty {
+            let (visible, used) = layout(&self.frame.menu_widths);
+            self.frame.title_space = available - used;
+            if visible == self.frame.visible_menus {
+                return;
+            }
         }
         let selected = self
             .tabs
@@ -67,8 +106,37 @@ impl Pad {
             };
             i18n::menus(menus, turkish)
         };
-        GlobalState::global_mut(cx).set_app_menus(menus().into_iter().map(Menu::owned).collect());
+        let bar = menus();
+        if dirty {
+            // AppMenuBar uses small compact buttons (14 pt at 16 pt rem),
+            // 0.75 rem horizontal padding and a 0.25 rem gap.
+            let style = w.text_style();
+            self.frame.menu_widths = bar
+                .iter()
+                .map(|menu| {
+                    let text = w.text_system().shape_line(
+                        menu.name.clone(),
+                        rem * 0.875,
+                        &[style.to_run(menu.name.len())],
+                        None,
+                    );
+                    (text.width().ceil() + rem * 0.75).max(rem * 1.5) + rem * 0.25
+                })
+                .collect();
+        }
+        let (visible, used) = layout(&self.frame.menu_widths);
+        self.frame.visible_menus = visible;
+        self.frame.title_space = available - used;
+        GlobalState::global_mut(cx).set_app_menus(
+            window_menus(bar, visible)
+                .into_iter()
+                .map(Menu::owned)
+                .collect(),
+        );
         self.frame.menus.update(cx, |bar, cx| bar.reload(cx));
+        if !dirty {
+            return;
+        }
         let menus = menus();
         w.on_next_frame(move |w, cx| {
             if w.is_window_active() {
@@ -122,6 +190,9 @@ impl Pad {
         let fullscreen = w.is_fullscreen();
         let current = self.tabs.get(self.active);
         let dirty = current.is_some_and(Tab::dirty);
+        // Keep a gap before the title, even when a long filename is truncated.
+        let title_space = self.frame.title_space;
+        let filename_width = (title_space - px(132.)).min(px(166.));
         let tr = i18n::labels(self.settings.prefs.turkish);
         let light = |label: &'static str, color: u32, glyph: &'static str, enabled: bool| {
             div()
@@ -278,20 +349,42 @@ impl Pad {
                     .pr_4()
                     .text_size(px(12.))
                     .text_color(rgb(muted))
-                    .when_some(
-                        current.filter(|_| w.viewport_size().width >= px(1000.)),
-                        |s, tab| {
-                            s.child(
-                                div().max_w(px(166.)).truncate().child(
-                                    tab.display_title(self.settings.prefs.first_line_title, cx),
-                                ),
-                            )
-                            .child(div().px_2().opacity(0.6).child("—"))
-                        },
-                    )
-                    .when(w.viewport_size().width >= px(820.), |s| {
-                        s.child(PRODUCT.trim())
-                    }),
+                    .when_some(current.filter(|_| filename_width >= px(72.)), |s, tab| {
+                        s.child(
+                            div()
+                                .max_w(filename_width)
+                                .truncate()
+                                .child(tab.display_title(self.settings.prefs.first_line_title, cx)),
+                        )
+                        .child(div().px_2().opacity(0.6).child("—"))
+                    })
+                    .when(title_space >= px(108.), |s| s.child(PRODUCT.trim())),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Menu, MenuItem, fit_menus, px, window_menus};
+
+    #[test]
+    fn menu_overflow_keeps_whole_labels_and_restores_them_at_full_width() {
+        let widths = [px(59.), px(73.), px(58.)];
+        assert_eq!(fit_menus(&widths, px(190.), px(36.)), (3, px(190.)));
+        assert_eq!(fit_menus(&widths, px(189.), px(36.)), (2, px(168.)));
+        assert_eq!(fit_menus(&widths, px(167.), px(36.)), (1, px(95.)));
+        assert_eq!(fit_menus(&widths, px(94.), px(36.)), (0, px(36.)));
+        let menus = ["Dosya", "Pencere", "Yardım"].map(Menu::new);
+        let bar = window_menus(menus.into(), 1);
+        assert_eq!(bar.len(), 2);
+        assert_eq!(bar[0].name.as_ref(), "Dosya");
+        assert_eq!(bar[1].name.as_ref(), "…");
+        assert_eq!(bar[1].items.len(), 2);
+        for (item, expected) in bar[1].items.iter().zip(["Pencere", "Yardım"]) {
+            let MenuItem::Submenu(menu) = item else {
+                panic!()
+            };
+            assert_eq!(menu.name.as_ref(), expected);
+        }
     }
 }

@@ -4,6 +4,8 @@ use async_channel::{Receiver, Sender};
 use finder::Request;
 use rspad::search::Hit;
 
+const MOVE_BLOCKED: &str = "Finish file operations and close Compare before moving a tab";
+
 struct Entry {
     window: AnyWindowHandle,
     view: WeakEntity<Pad>,
@@ -253,9 +255,20 @@ impl Pad {
         })
     }
 
+    fn transfer_blocked(&self) -> bool {
+        self.busy() || self.loading() || self.panes.comparing()
+    }
+
     pub(super) fn new_window(&mut self, tab: Option<EntityId>, cx: &mut Context<Self>) {
         if self.loading() {
             self.status = "Wait for session restore to finish".into();
+            cx.notify();
+            return;
+        }
+        // Avoid opening an empty window for a move we already know will fail.
+        // Recheck both ends in transfer after asynchronous window creation.
+        if tab.is_some() && self.transfer_blocked() {
+            self.status = MOVE_BLOCKED.into();
             cx.notify();
             return;
         }
@@ -332,12 +345,9 @@ impl Pad {
         if from == dest {
             return;
         }
-        if [&source, &target].iter().any(|view| {
-            let p = view.read(cx);
-            p.busy() || p.loading() || p.panes.comparing()
-        }) {
+        if source.read(cx).transfer_blocked() || target.read(cx).transfer_blocked() {
             source.update(cx, |p, cx| {
-                p.status = "Finish file operations and close Compare before moving a tab".into();
+                p.status = MOVE_BLOCKED.into();
                 cx.notify();
             });
             return;
