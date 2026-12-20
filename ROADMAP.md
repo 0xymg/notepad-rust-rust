@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** [0.9.47 (68)][build68] · **Next check** Clean installation, upgrade and live Mac checks · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06 · **Public test** 1.0.0-rc.1
+**Current build** [0.9.47 (68)][build68] · **Next check** Graphical Mac verification and RC decision · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -110,6 +110,19 @@ Complete the outstanding interactive H04, P01–P03, D01 and V01–V06 cases abo
 - [ ] **RC01** Review every open ID, list residual differences with impact and obtain a release decision for any deferral. Rebuild and notarize the exact RC artifact. Verify the RC version, numeric bundle versions, signatures and checksum again.
 - [ ] **RC02** Publish the approved GitHub prerelease with the verified DMG, checksum, release notes, known limitations and feedback instructions. Repeat startup and manual update checks against GitHub. Download the published asset, compare the checksum and verify the upgrade from an earlier test candidate. Confirm stable users do not receive RC prompts.
 
+### Pre-RC review of 0.9.47, 2026-12-20
+
+The [rehearsal tests][preRC68] used the notarized Apple Silicon build. The separate RC packaging exercise used a temporary copy with a local signature. No release decision or deferrals are recorded.
+
+| Open IDs | What remains to check | User impact |
+| --- | --- | --- |
+| H04, P01–P03, D01 | Dispatch shortcuts in a second window, reopen preferences, change themes and token styles, launch an external viewer and undo a context-menu edit. | A command could target the wrong tab, a theme change may be incomplete or a preference could fail to persist. Token family and size are editor-wide. |
+| V01–V03 | Round-trip split sessions through Windows Notepad++, transfer binary content between apps and compare Print Preview with PDF output. | A restored view, binary representation or printed page may differ. Binary bytes that cannot be represented as text use a reversible data URL. |
+| V04–V06, A01–A03 | Check result focus, clipboard preservation on failure, path opening, parallel edits, cancellation and dialog clipping at both widths and in both themes. Review remaining untranslated errors. | Users could lose their place in results, copy stale text or miss controls in narrow windows. |
+| A04, A05, A07 | Exercise macro cancellation and per-tab undo, large-file selection across edit windows, virtual space, completion and print controls. | Clone switching in macros remains unsupported. Large-file edits use bounded windows. Verify saved bytes and drafts after real interaction. |
+| Q01–Q03, R02 | Run [desktop checks](CONTRIBUTING.md#desktop-regression-checks) and the [interactive Mac scenarios](docs/parity.md#keep-working-on-macos) in a disposable login. Compare cold and warm launch, typing, scrolling, cancellation and memory with 0.9.36. | Bundle replacement and profile storage tests cannot confirm live extension registration, default apps, window restoration or interactive latency. |
+| R01, R03, RC01–RC02 | Exercise HTTPS delivery with an actual release pair, then obtain a release decision. Sign and notarize the exact approved RC and verify the downloaded assets after publication. | The 0.9.47 ticket only covers that image. No RC has been distributed. |
+
 ## Verification log
 
 The reproduction cases above establish the starting behavior. Append a row for each completed task or blocked verification.
@@ -174,7 +187,11 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | R03 partial | [68][build68] | `incomplete_update_is_silent_and_can_be_retried`, `requires_uploaded_matching_image_and_checksum` | Six updater tests passed. Checked real local DMG metadata with the release parser and notice state, copied the file via a local fixture and checked its checksum. Simulated complete release metadata separately. Real HTTPS delivery, graphical checks and manual installation of a notarized build remain open. |
 | R01 partial | [68][build68] | Developer ID build on macOS, 2026-12-20 | Apple accepted the signed DMG. Stapling and ticket validation passed. Gatekeeper accepted both the final image and the mounted app as Notarized Developer ID. The mounted app and both extensions passed signature, entitlement and version checks. Verified the final SHA-256 and image checksum. Recheck a downloaded copy when available. |
 | R03 partial | [68][build68] | Offline feed using the final DMG and checksum file names and sizes | The automatic and manual update paths offered 0.9.47 to 0.9.46. On 0.9.47, startup stayed quiet and the manual check reported current. The live feed and installation checks remain open. |
+| Q01–Q03 partial | [Pre-RC][preRC68] | [Performance](PERFORMANCE.md), full and reduced suites, [desktop checks](scripts/test-desktop.sh) | Passed 132 core tests plus the 1 GiB fixture, 286 editor, two grammar and 258 reduced editor tests, all benchmarks, formatting, Clippy, minimal build, CLI, Finder harness, Quick Look and native document actions. Finder icon checks passed in both appearances and association checks covered 394 extensions. The isolated desktop run could not connect to HIServices or the pasteboard. |
+| R01–R02 partial | [Pre-RC][preRC68] | SHA-256, disk image, [bundle checks](scripts/verify-bundle.py) and [upgrade test](tests/upgrade.rs) | Read-only mounting was unavailable in the test shell. Extracted the HFS+ contents from the verified notarized DMG and rechecked Developer ID signatures, versions, entitlements and the Applications link. Clean CLI install, upgrade and rollback passed with copies of 0.9.35 and 0.9.46. The storage harness retained drafts, settings, a shortcut and the original snapshot. No changes were made to the installed app. |
+| RC01 partial | [Pre-RC][preRC68] | Temporary version and build metadata exercise | In an isolated source copy, 1.0.0-rc.1 (69) passed 286 editor and two grammar tests, CLI checks, Finder and Quick Look harnesses apart from the unavailable pasteboard. The three bundles reported marketing version 1.0.0 and full release 1.0.0-rc.1. Offline upgrade from 0.9.47 and rollback passed. No tag or public artifact was created. |
 
+[preRC68]: https://github.com/0xymg/notepadrr/commit/50ff02ada39d1b99692dc396b0ba8063b5a13dda
 [build68]: https://github.com/0xymg/notepadrr/commit/adbba9a4cb6337c5b1adf2cb0be755e0d3cc38c1
 [build67]: https://github.com/0xymg/notepadrr/commit/cb4a208b5f53fae9e55bd8499bca27d5fe112506
 [build66]: https://github.com/0xymg/notepadrr/commit/50e54fcdbca9be299afc3938c0fae7efb0a99446
