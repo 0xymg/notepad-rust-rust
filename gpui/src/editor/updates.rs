@@ -11,6 +11,7 @@ pub(super) enum ResultKind {
     Available(String),
     Current,
     Unpublished,
+    Incomplete,
     Failed,
 }
 
@@ -39,6 +40,35 @@ fn eligible<'a>(item: &'a Value, local: &Version) -> Option<(Version, &'a str)> 
     allowed.then_some((version, tag))
 }
 
+// Only advertise release artifacts that follow the notarization script's
+// naming convention. The banner opens the fixed GitHub release page. Asset
+// names and upload states indicate availability, not signature validity.
+fn has_installer(item: &Value, version: &Version) -> bool {
+    let Some(assets) = item["assets"].as_array() else {
+        return false;
+    };
+    let uploaded =
+        |a: &&Value| a["state"] == "uploaded" && a["size"].as_u64().is_some_and(|n| n > 0);
+    let names = assets
+        .iter()
+        .filter(uploaded)
+        .filter_map(|a| a["name"].as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let prefix = format!("NotepadRR-{version}-");
+    names.iter().any(|name| {
+        let Some(build) = name
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix("-arm64-notarized.dmg"))
+        else {
+            return false;
+        };
+        !build.starts_with('0')
+            && build.bytes().all(|b| b.is_ascii_digit())
+            && build.parse::<u64>().is_ok()
+            && names.contains(format!("{name}.sha256").as_str())
+    })
+}
+
 fn interpret(status: isize, body: &[u8], installed: &str) -> ResultKind {
     if status == 404 {
         return ResultKind::Unpublished;
@@ -52,26 +82,37 @@ fn interpret(status: isize, body: &[u8], installed: &str) -> ResultKind {
     ) else {
         return ResultKind::Failed;
     };
-    let best = if is_candidate(&local) {
+    let items = if is_candidate(&local) {
         let Some(list) = data.as_array() else {
             return ResultKind::Failed;
         };
         if list.is_empty() {
             return ResultKind::Unpublished;
         }
-        list.iter()
-            .filter_map(|release| eligible(release, &local))
-            .max_by(|a, b| a.0.cmp_precedence(&b.0))
+        list.as_slice()
     } else {
-        eligible(&data, &local)
+        std::slice::from_ref(&data)
     };
-    match best {
-        Some((version, tag)) if version.cmp_precedence(&local).is_gt() => {
-            ResultKind::Available(tag.to_owned())
+    let mut fallback = ResultKind::Failed;
+    let mut best: Option<(Version, &str)> = None;
+    for item in items {
+        let Some((version, tag)) = eligible(item, &local) else {
+            continue;
+        };
+        if !version.cmp_precedence(&local).is_gt() {
+            if fallback == ResultKind::Failed {
+                fallback = ResultKind::Current;
+            }
+        } else if !has_installer(item, &version) {
+            fallback = ResultKind::Incomplete;
+        } else if best
+            .as_ref()
+            .is_none_or(|(v, _)| version.cmp_precedence(v).is_gt())
+        {
+            best = Some((version, tag));
         }
-        Some(_) => ResultKind::Current,
-        None => ResultKind::Failed,
     }
+    best.map_or(fallback, |(_, tag)| ResultKind::Available(tag.to_owned()))
 }
 
 #[cfg(target_os = "macos")]
@@ -222,6 +263,10 @@ impl Pad {
             State::Notice(ResultKind::Unpublished) => {
                 format!("No public release found on GitHub. You have {CURRENT}.")
             }
+            State::Notice(ResultKind::Incomplete) => {
+                tr("A newer release is missing its Mac installer or checksum. Try again later.")
+                    .to_owned()
+            }
             State::Notice(ResultKind::Failed) if self.settings.extra.proxy.is_some() => {
                 tr("Update failed. Check Preferences → MISC. → Updater proxy.").to_owned()
             }
@@ -278,7 +323,7 @@ impl Pad {
                         .on_click(move |_, _, cx| cx.open_url(&url)),
                 );
             }
-            State::Notice(ResultKind::Failed) => {
+            State::Notice(ResultKind::Failed | ResultKind::Incomplete) => {
                 bar = bar.child(
                     button("Retry").on_click(cx.listener(|p, _, _, cx| p.check_updates(true, cx))),
                 );
@@ -306,8 +351,73 @@ mod tests {
     use super::{CURRENT, ResultKind, State, interpret};
     use ResultKind::*;
 
+    #[test]
+    fn incomplete_update_is_silent_and_can_be_retried() {
+        let data = br#"{"tag_name":"v0.9.47","draft":false,"prerelease":false,"assets":[]}"#;
+        let mut state = State::default();
+        assert!(state.start(false));
+        state.finish(interpret(200, data, "0.9.46"));
+        assert!(matches!(state, State::Idle));
+        assert!(state.start(true));
+        state.finish(interpret(0, b"", "0.9.46"));
+        assert!(matches!(state, State::Notice(Failed)));
+        assert!(state.start(true));
+        state.finish(release("v0.9.47", "0.9.46"));
+        assert!(matches!(state, State::Notice(Available(_))));
+    }
+
+    fn fixture(tag: &str, pre: bool, draft: bool) -> serde_json::Value {
+        let version = tag.strip_prefix('v').unwrap_or(tag);
+        let dmg = format!("NotepadRR-{version}-68-arm64-notarized.dmg");
+        serde_json::json!({"tag_name": tag, "prerelease": pre, "draft": draft, "assets":[
+            {"name":dmg, "state":"uploaded","size":12345},
+            {"name":format!("{dmg}.sha256"),"state":"uploaded","size":110}
+        ]})
+    }
+
+    #[test]
+    fn requires_uploaded_matching_image_and_checksum() {
+        let item = fixture("v1.0.0", false, false);
+        let check =
+            |data: &serde_json::Value| interpret(200, &serde_json::to_vec(data).unwrap(), "0.9.46");
+        assert_eq!(check(&item), Available("v1.0.0".into()));
+        for (index, key, value) in [
+            (0, "state", serde_json::json!("starter")),
+            (1, "size", serde_json::json!(0)),
+            (
+                1,
+                "name",
+                serde_json::json!("NotepadRR-1.0.0-69-arm64-notarized.dmg.sha256"),
+            ),
+        ] {
+            let mut bad = item.clone();
+            bad["assets"][index][key] = value;
+            assert_eq!(check(&bad), Incomplete);
+        }
+        for wrong in [
+            "1.0.1-68-arm64-notarized",
+            "1.0.0-68-arm64-local",
+            "1.0.0-68-arm64-signed",
+            "1.0.0-68-intel-notarized",
+            "1.0.0-x-arm64-notarized",
+        ] {
+            let mut bad = item.clone();
+            bad["assets"][0]["name"] = format!("NotepadRR-{wrong}.dmg").into();
+            bad["assets"][1]["name"] = format!("NotepadRR-{wrong}.dmg.sha256").into();
+            assert_eq!(check(&bad), Incomplete);
+        }
+        let mut missing = item;
+        missing["assets"] = serde_json::json!([]);
+        let rc = fixture("v1.0.0-rc.2", true, false);
+        let list = serde_json::json!([missing, rc]);
+        assert_eq!(
+            interpret(200, &serde_json::to_vec(&list).unwrap(), "1.0.0-rc.1"),
+            Available("v1.0.0-rc.2".into())
+        );
+    }
+
     fn release(tag: &str, installed: &str) -> ResultKind {
-        let json = serde_json::json!({"tag_name": tag, "prerelease": false, "draft": false, "html_url": "https://example.com"});
+        let json = fixture(tag, false, false);
         let data = if super::is_candidate(&semver::Version::parse(installed).unwrap()) {
             serde_json::json!([json])
         } else {
@@ -328,7 +438,10 @@ mod tests {
     #[test]
     fn candidates_follow_their_own_series_and_stable_releases() {
         let check = |rows: &[(&str, bool, bool)]| {
-            let list=rows.iter().map(|(tag,pre,draft)|serde_json::json!({"tag_name":tag,"prerelease":pre,"draft":draft})).collect::<Vec<_>>();
+            let list = rows
+                .iter()
+                .map(|(tag, pre, draft)| fixture(tag, *pre, *draft))
+                .collect::<Vec<_>>();
             interpret(200, &serde_json::to_vec(&list).unwrap(), "1.0.0-rc.2")
         };
         let mut rows = vec![

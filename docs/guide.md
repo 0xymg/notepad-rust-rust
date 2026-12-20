@@ -114,7 +114,7 @@ Once preferences load on each launch, NotepadRR checks the latest public release
 
 Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings → Check for Updates…** inside the window to see the result. If a check is already running, the command shows its progress. Choose **Retry** after a connection error, **View Release** to open the matching GitHub page, or **Dismiss** to close the banner. Download and installation are manual.
 
-For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.12` and attach the corresponding DMG. The checker accepts tags with or without a leading `v` and ignores drafts. Mark a candidate such as `v1.0.0-rc.1` as a prerelease on GitHub. Publish a stable version with a matching numeric tag and the prerelease flag off. The Releases button provides a manual link if the check fails or no release exists. Pushing a commit or a tag alone does not trigger a notification.
+For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.47` and upload both `NotepadRR-0.9.47-68-arm64-notarized.dmg` and the matching `.dmg.sha256` file, substituting the release version and build number. The checker waits for a nonempty uploaded pair with the same build and version. Local and intermediate signed images do not trigger a banner. This checks availability only. Verify the downloaded image separately. The checker accepts tags with or without a leading `v` and ignores drafts. Mark a candidate such as `v1.0.0-rc.1` as a prerelease on GitHub. Publish a stable version with a matching numeric tag and the prerelease flag off. The Releases button provides a manual link if the check fails or no release exists. Pushing a commit or a tag alone does not trigger a notification.
 
 ## Finder integration
 
@@ -176,11 +176,29 @@ Use a Mac with one valid **Developer ID Application** identity and its private k
 scripts/notarize.sh TEAM_ID
 # To use a different existing notarytool keychain profile
 scripts/notarize.sh TEAM_ID PROFILE_NAME
+# Reuse a trusted local build that passed the checks below
+scripts/notarize.sh TEAM_ID PROFILE_NAME --prepared-app /path/to/NotepadRR.app
 ```
 
 Replace `TEAM_ID` with the ten-character team identifier. The default profile is `notepadrr`. If unavailable, the script offers interactive setup with your Apple Account email and an app-specific password. Enter that password only at the secure notarytool prompt. Press Return at the email prompt to stop without updating the profile.
 
 The script signs both embedded extensions and the app with hardened runtime and secure timestamps, signs the DMG and checks the app signature inside a read-only mount. It sends the signed DMG to Apple and records the submission under `target/notary/`. The `-signed.dmg` is an intermediate artifact. Distribute the `-notarized.dmg` in `dist/` after the script reports success. Its SHA-256 checksum covers the stapled image.
+
+The prepared app must match the current project version, build, architecture, identifiers and entitlements. Use only a trusted build you produced. The packager signs a staging copy and leaves the original in place. To repeat the release checks on a downloaded image, place the checksum beside it and run the following command from the project root.
+
+```sh
+bash scripts/verify-release.sh /path/to/NotepadRR-0.9.47-68-arm64-notarized.dmg TEAM_ID
+```
+
+The check compares the filename and checksum, validates the outer signature, ticket and Gatekeeper assessment, mounts the image read-only and verifies both extensions and the app. It does not open the editor.
+
+Rehearse an upgrade with two trusted bundles in a temporary directory. The test uses a disposable home for the CLI and the current Rust recovery store for both profile snapshots. Live Finder registration, user defaults and graphical session restoration need a separate Mac test.
+
+```sh
+NRR_UPGRADE_FROM=/path/to/previous/NotepadRR.app \
+NRR_UPGRADE_TO=/path/to/candidate/NotepadRR.app \
+cargo test --locked --test upgrade -- --ignored
+```
 
 If a submission is interrupted, check its ID with `xcrun notarytool info SUBMISSION_ID --keychain-profile PROFILE_NAME`. For rejected submissions, use `xcrun notarytool log` with the same arguments. See [Apple’s distribution guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
 

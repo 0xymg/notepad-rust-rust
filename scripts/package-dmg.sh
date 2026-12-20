@@ -3,20 +3,30 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 identity=
 suffix=
-if (( $# )); then
-    if [[ $# != 3 || $1 != --developer-id || ! $2 =~ ^[A-Fa-f0-9]{40}$ || ! $3 =~ ^[A-Z0-9]{10}$ ]]; then
-        echo "Usage: scripts/package-dmg.sh [--developer-id IDENTITY_SHA1 TEAM_ID]" >&2
-        exit 2
-    fi
+usage() {
+    echo "Usage: scripts/package-dmg.sh [--developer-id IDENTITY_SHA1 TEAM_ID] [--prepared-app APP]" >&2
+    exit 2
+}
+if [[ ${1:-} == --developer-id ]]; then
+    [[ $# -ge 3 && $2 =~ ^[A-Fa-f0-9]{40}$ && $3 =~ ^[A-Z0-9]{10}$ ]] || usage
     identity=$2
     team=$3
     suffix=-signed
+    shift 3
 fi
-scripts/package-gpui.sh
 name=$(cat PRODUCT_NAME)
 app="dist/gpui/$name.app"
-version=$(plutil -extract NRRReleaseVersion raw "$app/Contents/Info.plist")
-build=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
+if (( $# )); then
+    [[ $# == 2 && $1 == --prepared-app && -d $2 && ! -L $2 ]] || usage
+    app=$2
+else
+    scripts/package-gpui.sh
+fi
+version=$(awk -F '"' '/^version = "/ {print $2; exit}' gpui/Cargo.toml)
+build=$(sed -n 's|^<key>CFBundleVersion</key><string>\([0-9]*\)</string>$|\1|p' scripts/package-gpui.sh)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ && $build =~ ^[1-9][0-9]*$ ]] || exit 1
+python3 scripts/verify-bundle.py "$app" "$version" "$build"
+mkdir -p target dist
 arch=$(lipo -archs "$app/Contents/MacOS/$name")
 [[ "$arch" == arm64 ]] || { echo "Expected an Apple Silicon build." >&2; exit 1; }
 image="dist/$name-$version-$build-$arch$suffix.dmg"
@@ -41,15 +51,15 @@ if [[ -n "$identity" ]]; then
     codesign --force --timestamp --options runtime --sign "$identity" \
         --entitlements mac/QuickLook/Extension.entitlements "$preview"
     codesign --force --timestamp --options runtime --sign "$identity" "$copy"
-    for component in "$plugin" "$preview" "$copy"; do
-        details=$(codesign -dv --verbose=4 "$component" 2>&1)
-        grep -q '^Authority=Developer ID Application:' <<<"$details"
-        grep -qx "TeamIdentifier=$team" <<<"$details"
-        grep -q '^Timestamp=' <<<"$details"
-        grep -q 'flags=.*runtime' <<<"$details"
-    done
 fi
-codesign --verify --deep --strict "$copy"
+verify_bundle() {
+    if [[ -n "$identity" ]]; then
+        python3 scripts/verify-bundle.py "$1" "$version" "$build" --team "$team"
+    else
+        python3 scripts/verify-bundle.py "$1" "$version" "$build"
+    fi
+}
+verify_bundle "$copy"
 dmg="$stage/package.dmg"
 # DiscRecording's makehybrid adds FinderInfo to every bundle entry, which
 # breaks strict signature validation when the image is copied to Applications.
@@ -63,7 +73,7 @@ hdiutil verify "$dmg"
 hdiutil attach "$dmg" -readonly -nobrowse -noautoopen -mountpoint "$stage/check"
 mounted=1
 [[ "$(readlink "$stage/check/Applications")" == /Applications ]]
-codesign --verify --deep --strict "$stage/check/$name.app"
+verify_bundle "$stage/check/$name.app"
 hdiutil detach "$stage/check"
 mounted=0
 mv "$dmg" "$image"

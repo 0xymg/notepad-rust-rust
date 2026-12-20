@@ -5,8 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 team=$(printf '%s' "${1:-}")
 profile=${2:-notepadrr}
-if [[ ! "$team" =~ ^[A-Z0-9]{10}$ || $# -gt 2 ]]; then
-    echo "Usage: scripts/notarize.sh TEAM_ID [KEYCHAIN_PROFILE]" >&2
+if [[ ! "$team" =~ ^[A-Z0-9]{10}$ || ( $# -gt 2 && ( $# != 4 || $3 != --prepared-app ) ) ]]; then
+    echo "Usage: scripts/notarize.sh TEAM_ID [KEYCHAIN_PROFILE [--prepared-app APP]]" >&2
     exit 2
 fi
 identities=$(security find-identity -v -p codesigning | awk -v team="$team" \
@@ -23,9 +23,11 @@ if ! xcrun notarytool history --keychain-profile "$profile" >/dev/null; then
     # notarytool itself prompts for an app-specific password without echo.
     xcrun notarytool store-credentials "$profile" --apple-id "$account" --team-id "$team"
 fi
-scripts/package-dmg.sh --developer-id "$identities" "$team"
 name=$(cat PRODUCT_NAME)
-info="dist/gpui/$name.app/Contents/Info.plist"
+app="dist/gpui/$name.app"
+if [[ $# == 4 ]]; then app=$4; fi
+scripts/package-dmg.sh --developer-id "$identities" "$team" "${@:3}"
+info="$app/Contents/Info.plist"
 version=$(plutil -extract NRRReleaseVersion raw "$info")
 build=$(plutil -extract CFBundleVersion raw "$info")
 base="$name-$version-$build-arm64"
@@ -50,10 +52,10 @@ work=$(mktemp -d "$PWD/target/notary/staple.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cp "$signed" "$work/release.dmg"
 xcrun stapler staple "$work/release.dmg"
-xcrun stapler validate "$work/release.dmg"
-codesign --verify --strict "$work/release.dmg"
-hdiutil verify "$work/release.dmg"
-spctl --assess --type open --context context:primary-signature --verbose=2 "$work/release.dmg"
-mv "$work/release.dmg" "$final"
-(cd dist && shasum -a 256 "$base-notarized.dmg" > "$base-notarized.dmg.sha256")
+file=$(basename "$final")
+mv "$work/release.dmg" "$work/$file"
+(cd "$work" && shasum -a 256 "$file" > "$file.sha256")
+bash scripts/verify-release.sh "$work/$file" "$team"
+mv "$work/$file" "$final"
+mv "$work/$file.sha256" "$final.sha256"
 echo "Notarized and verified: $final"

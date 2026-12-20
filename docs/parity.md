@@ -2,7 +2,7 @@
 
 Track open work, acceptance cases and completion evidence in the [release plan](../ROADMAP.md). This document preserves the comparison and regression scenarios for each build.
 
-Reference snapshot for NotepadRR 0.9.46, build 67, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
+Reference snapshot for NotepadRR 0.9.47, build 68, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
 ## Second review before 1.0.0-rc.1
 
@@ -15,6 +15,12 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | Clipboard | Paste binary data containing NUL bytes. | The text buffer displays a reversible Base64 data URL. Hex remains a separate command. |
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
+
+### Distribution rehearsal in 0.9.47
+
+- Test a newer release without its installer, with a missing or empty checksum, with different build numbers, and with both files uploaded. Startup should stay silent for incomplete pairs. A manual check should offer Retry. Recheck candidate ordering when the newest release is incomplete.
+- Run the [offline upgrade test](../tests/upgrade.rs) with the previous and candidate app bundles. Check a fresh CLI installation, then replace the executable bundle and restore the old one. Verify the CLI link and declared file types at each stage. The profile test uses the same Rust storage code across both versions.
+- The local 0.9.47 image passed checksum, file content, executable bit, Applications link, signature, version and entitlement checks after extraction. The local image has ad hoc signatures. The Developer ID timestamp, Apple submission, stapling, Gatekeeper, live installation and public download checks remain open.
 
 ### Search layout and language checks in 0.9.46
 

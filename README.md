@@ -34,6 +34,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.47
+
+- Update checks wait for the matching Apple Silicon DMG and checksum to finish uploading. If either is missing, a manual check explains why and offers Retry.
+- The [distribution checks](docs/guide.md#notarizing-a-release) verify the app, Finder and Quick Look extension identities, versions and entitlements. Maintainers can sign the same prepared app they tested.
+- A new offline upgrade test checks the CLI link, file type list, preferences, shortcuts and unsaved drafts across an app replacement and rollback.
+
 ## What's new in 0.9.46
 
 - Find and Replace give the input fields a full row in narrow windows. Tab and Shift-Tab move between the visible search fields.
