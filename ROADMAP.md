@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** [0.9.43 (64)][build64] · **Next implementation** A05 large documents · **Desktop verification** A01–A04 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06 · **Public test** 1.0.0-rc.1
+**Current build** [0.9.44 (65)][build65] · **Next implementation** A07 remaining editor and print controls · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -86,7 +86,7 @@ See the [language coverage matrix](docs/language-coverage.md). D01 needs a graph
 ## 0.9.44 — Large documents and remaining settings
 
 - [ ] **A05** Extend editing beyond the current 128 MiB whole-document limit. Use a disk-backed edit model with bounded memory. Check 129 MiB and 1 GiB fixtures, cross-page selection, undo, external revisions, low space, recovery and atomic saves.
-- [ ] **A06** Expand streamed regex handling. Compare match offsets and substitutions with bounded in-memory fixtures, including long lines, anchors, UTF-16 and page seams. Keep cancellation, explicit unsupported-pattern errors and replacement limits.
+- [x] **A06** Expand streamed regex handling. Compare match offsets and substitutions with bounded in-memory fixtures, including long lines, anchors, UTF-16 and page seams. Keep cancellation, explicit unsupported-pattern errors and replacement limits.
 - [ ] **A07** Review remaining Preferences, print and completion controls after A05 and A06. Cover virtual space, per-feature large-file switches, backup intervals, first-line titles, print colors and form feeds.
 
 ## 0.9.45 — Dialog and localization review
@@ -158,7 +158,12 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | A04 partial | [64][build64] | `navigation_menu_actions_round_trip`, `bookmark_navigation_tracks_inserted_lines_and_wraps`, `reversed_selection_uses_the_caret_in_each_document` | Reproduced the unsupported menu action 43006 in build 63. Next and previous bookmarks now follow edits. XML preserves commands 43006, 43007, 44072 and 44086–44096. |
 | A04 partial | [64][build64] | `tab_order_wrap_and_each_views_last_document_are_resolved_in_advance`, `cross_tab_clipboard_uses_each_selection_and_late_failure_discards_every_patch`, `changed_selection_revision_marks_or_unavailable_target_veto_the_whole_batch` | Fixed-count navigation across independent tabs and views. Each visited document is checked before any writes. Clone switching remains unsupported. Live keyboard dispatch, Escape, read-only tabs and per-tab Undo remain open. |
 | Q01–Q03 partial | [64][build64] | Local Apple Silicon test bundle | Passed 120 core, 274 editor, two grammar and 246 reduced editor tests, all three benchmarks, minimal build, formatting, Clippy, native document actions, CLI, Finder and Quick Look tests. Checked the ad hoc signature and all three bundle versions. Reused the matching Metal library. The isolated desktop probe could not connect to macOS services in this environment. |
+| A05 partial | [65][build65] | `multi_range_utf16_recovery_undo_and_atomic_save`, `multi_range_one_gib_utf8`, `recovery_restores_active_and_staged_large_ranges`, `adjacent_windows_do_not_overlap_and_stale_sources_keep_drafts`, `no_space_during_streamed_save_keeps_original_and_cleans_temp` | Tests checked saved bytes across 129 MiB and 1 GiB, restored drafts, rejected stale writes and simulated low space. Check cross-page selection, Undo and recovery after forced quit on the desktop. Editing above 128 MiB uses bounded ranges. |
+| A06 | [65][build65] | `adaptive_stream_matches_buffer_offsets_anchors_and_captures`, `wider_bounded_multiline_pattern_crosses_page_and_can_be_cancelled`, `adaptive_window_stops_at_budget_without_partial_matches`, `entry_file_output_and_patch_limits_are_independent` | Streamed offsets and substitutions matched the in-memory results on long lines in UTF-8 and both UTF-16 byte orders. Checked page boundaries, cancellation and limit failures. The new scan window grows to 8 MiB. Whole-file fallback is still limited to 64 MiB. |
+| A07 partial | [65][build65] | `recovery_interval_and_feature_defaults_are_backward_compatible`, `checkpoint_deadline_preserves_the_idle_delay`, `untitled_labels_are_bounded_and_do_not_scan_following_lines` | Added per-feature performance controls, recovery timing and optional first-line titles. Check both Preferences widths and themes. Virtual space, additional print colors and form feeds remain open. |
+| Q01–Q03 partial | [65][build65] | Local Apple Silicon test bundle, Rust 1.95.0 and Swift 6.2.1 | Passed 130 core tests plus the separate 1 GiB test, 278 editor, two grammar and 250 reduced editor tests, three benchmarks and the reduced benchmark. Minimal build, formatting, Clippy, native document actions, CLI, Finder and Quick Look passed except the cross-board test skipped without a pasteboard server. Checked the ad hoc signature and all three bundle versions. Reused the matching Metal library. Live desktop checks remain open. |
 
+[build65]: https://github.com/0xymg/notepadrr/commit/6f04bc363e0c8fd384083a40b7d6924a38a4f31d
 [build64]: https://github.com/0xymg/notepadrr/commit/aa3a045abc59f149c537a705faa3eb98004b20c4
 [build63]: https://github.com/0xymg/notepadrr/commit/26642ccbbbb22f2676b9284732d2253e1918194d
 [build62]: https://github.com/0xymg/notepadrr/commit/38fd80c559fbf603e5b30e6be3f829204f2e467e
