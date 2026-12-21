@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** 0.9.52 (73) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Manual installation in a disposable macOS login · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
+**Current build** 0.9.53 (74) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Manual installation in a disposable macOS login · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** P01–P02, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -41,7 +41,7 @@ These are observed results from the 0.9.36 Rust core. The disk cases use separat
 - [x] **H01** Extend [Change History](gpui/src/editor/history.rs) with saved and unsaved gutter indicators, combined next/previous navigation and Clear Change History. Check edit, undo, redo, save during editing, clone, wrap and clear. Clearing markers must preserve text, dirty state and undo.
 - [x] **H02** Inventory recordable commands against the upstream command handlers. Extend [macro playback](gpui/src/editor/macros.rs) and [storage](src/recovery/macros.rs) so navigation, selection, edits and search replay by intent on different input. Keep old recordings readable. Report unsupported steps and prevent unintended writes.
 - [x] **H03** Import, validate and export Notepad++ `shortcuts.xml` for macros, key bindings and Run entries. Round-trip a real fixture, detect conflicts and unknown actions, preview differences and leave settings unchanged on cancel or malformed XML. Never execute commands during import.
-- [ ] **H04** Extend [Shortcut Mapper](gpui/src/editor/shortcuts.rs) to named Run commands and dynamic tab actions. Verify rename, reset, deletion, conflicts, persistence and dispatch in another window. **Build 58** ships the actions. A second mapper resolves both kinds, but real two-window keyboard dispatch remains unverified because HIServices and LaunchServices failed in the test session. See the [Mac checks](docs/parity.md#compatibility-checks-for-0938). Continue P01 independently.
+- [x] **H04** Extend [Shortcut Mapper](gpui/src/editor/shortcuts.rs) to named Run commands and dynamic tab actions. Verify rename, reset, deletion, conflicts, persistence and dispatch in another window. See the [two-window checks](docs/parity.md#shortcut-and-menu-checks-in-0953).
 
 ## 0.9.39 — Large files and monitoring
 
@@ -55,7 +55,7 @@ These are observed results from the 0.9.36 Rust core. The disk cases use separat
 
 - [ ] **P01** Map each [upstream preferences category](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/WinControls/Preference/preferenceDlg.cpp) to [its macOS controls](gpui/src/editor/settings.rs). Cover Default Directory, Multi-Instance & Date, Delimiter, Performance, Cloud & Link, Search Engine and MISC. Reuse existing controls. Test a real behavior change, save, restart and reset for each setting. Document platform-specific differences individually. **Pending** Exercise each control in a live window and repeat after relaunch.
 - [ ] **P02** Add Open in Default Viewer, Launch in Browser, Search on Internet and Change Search Engine. Test installed and absent browsers, URL encoding, non-ASCII paths, unsaved tabs and NotepadRR itself as the default viewer. Send selected text only on an explicit search command. **Pending** Verify the Launch Services handoff from the installed app.
-- [ ] **P03** Add Random Case and editable editor context menus. Verify Unicode selection boundaries, single undo, command ordering, invalid configuration recovery and reset. Check both the editor and tab menus separately from Finder. **Pending** Click through both menus and undo one Random Case change in the editor.
+- [x] **P03** Add Random Case and editable editor context menus. Verify Unicode selection boundaries, single undo, command ordering, invalid configuration recovery and reset. Check both the editor and tab menus separately from Finder.
 - [x] **P04** Add a custom backup folder with write checks, collision handling and recovery of previous copies. Add updater proxy preferences and verify default system behavior, configured routing, failure feedback and reset.
 
 ## 0.9.41 — Languages and styles
@@ -91,7 +91,7 @@ See the [language coverage matrix](docs/language-coverage.md). D01 needs a graph
 
 ## 0.9.45 — Dialog and localization review
 
-Complete the outstanding interactive H04, P01–P03, D01 and V01–V06 cases above. Compare reference dialogs at normal and minimum widths. Record platform-specific differences and fix clipping, focus and translation gaps.
+Complete the outstanding interactive P01–P02, D01 and V01–V06 cases above. Compare reference dialogs at normal and minimum widths. Record platform-specific differences and fix clipping, focus and translation gaps.
 
 ## 0.9.46 — Release regression
 
@@ -139,6 +139,12 @@ Build 72 adds a [repeatable update check](CONTRIBUTING.md#rehearse-updates). The
 - [x] Keep file association lookup available on the installer, prevent default changes there and direct Finder setup to the installed copy. Preserve the first-run request for the installed app.
 - [x] Check the expected release and build before querying PlugInKit. Flag mismatched registration versions when present.
 - [ ] **Q03 / R02 / R03** Run the [installed candidate checks](docs/parity.md#installation-checks-in-0952) in a disposable macOS login. Repeat the Finder actions and Space preview after installing, upgrading and rolling back. Confirm the preferred extension paths and the default handler after each change.
+
+## 0.9.53 — Keyboard shortcuts and context menus
+
+- [x] **H04** Preserve skipped assignments on disk during named command edits. Verify live keyboard dispatch in a second window and keep the warning visible in Shortcut Mapper.
+- [x] **P03** Exercise Random Case, undo, menu order and tab pinning in isolated desktop profiles.
+- [ ] **P01** The Preferences sidebar now reveals the selected category when reopened. Complete the individual control, restart and reset checks above.
 
 ## 1.0.0-rc.1 — Public test
 
@@ -234,6 +240,9 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | R03 partial | 72 | [Controlled delivery](scripts/test-updates.py) and diagnostic window | A local HTTPS download of build 68 passed SHA-256 verification. A truncated copy failed. The downloaded app passed isolated upgrade and rollback from 0.9.46. In Turkish, a manual offline check offered retry, missing checksums suppressed the release link, and a simulated newer release appeared on retry and at startup. At 440 points the older release reported current on demand. Manual installation and public delivery remain open. |
 | Q03, R02 partial | 72 | [Recovery lock](src/recovery.rs) and [upgrade](tests/upgrade.rs) | Reproduced the duplicate descriptor failure and verified exclusive access across close and reopen. The local image passed isolated upgrade and rollback from builds 68 and 71. The installed app was unchanged. |
 | Q03, R02 partial | 73 | [Installation tests](scripts/test-installation.py), native tests and graphical checks | Build 73 passed isolated fresh profile, CLI, Finder, Quick Look, 394 extensions and upgrade and rollback from 68 and 72. Its diagnostic app displayed current TXT and CSV handlers and blocked changes. A private pasteboard test transferred two paths once. On installed build 68, Finder showed all three New File items and the TXT and CSV commands, hid the command on mixed TXT and PNG selection, and displayed Unicode with Space. PlugInKit was unavailable to the shell. The preview provider identity and a live installation of build 73 remain unverified. |
+| H04 | 74 | [Shortcut Mapper](gpui/src/editor/shortcuts.rs), `named_edits_preserve_skipped_keys_and_warning_in_peer_windows`, build 58 tests and [desktop checks](docs/parity.md#shortcut-and-menu-checks-in-0953) | Two tab keys selected the correct documents in the second window. The renamed command opened for review there. The skipped Split View conflict remained on disk and inactive. |
+| P03, P01 partial | 73–74 | [Context menu checks](docs/parity.md#shortcut-and-menu-checks-in-0953), build 60 tests and `sidebar_positions_follow_the_visible_preferences_categories` | On 73, one undo restored the Unicode selection after Random Case and the tab menu pinned the tab. On 74, reordering appeared in the editor menu. Reopening Preferences revealed the last category and manual scrolling still worked. |
+| Q01, Q03 partial | 74 | Rust, GPUI, package tests and local HTTPS update rehearsal | 135 core, 292 editor and 2 grammar tests passed. The reduced editor passed 264 plus 2 grammar tests. All three editor benchmarks passed. The local image passed bundle, CLI, Finder, Quick Look, document and offline upgrade and rollback checks from 68 and 73. The shell lacked a pasteboard server for cross-board transfer. Installed checks remain open. |
 
 [preRC68]: https://github.com/0xymg/notepadrr/commit/50ff02ada39d1b99692dc396b0ba8063b5a13dda
 [build68]: https://github.com/0xymg/notepadrr/commit/adbba9a4cb6337c5b1adf2cb0be755e0d3cc38c1

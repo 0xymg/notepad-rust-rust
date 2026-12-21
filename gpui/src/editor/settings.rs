@@ -77,6 +77,12 @@ const PAGES: &[(Page, &str)] = &[
     (Page::Shortcuts, "Shortcut Mapper"),
 ];
 
+fn sections() -> impl Iterator<Item = &'static (Page, &'static str)> {
+    PAGES
+        .iter()
+        .filter(|(id, _)| !matches!(id, Page::Style | Page::Shortcuts))
+}
+
 fn preferences_bounds(
     viewport: Size<Pixels>,
     compact: bool,
@@ -108,12 +114,23 @@ pub(super) struct Settings {
     position: Option<Point<Pixels>>,
     grab: Option<Point<Pixels>>,
     pub page: Page,
+    sections_scroll: ScrollHandle,
     finder_enabled: bool,
     indent_language: Language,
     designer: Option<styles::Designer>,
     pub(super) signature_index: Option<(EntityId, usize, i32)>,
     pub(super) pair_fields: Option<completion::PairFields>,
     pending: Vec<Change>,
+}
+
+impl Settings {
+    fn select_page(&mut self, page: Page) {
+        self.page = page;
+        // Only reveal on navigation. Scrolling the list must not snap back on redraw.
+        if let Some(index) = sections().position(|&(id, _)| id == page) {
+            self.sections_scroll.scroll_to_item(index);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -669,7 +686,7 @@ impl Pad {
         self.begin_dialog(w, cx);
         self.settings.grab = None;
         self.settings.visible = true;
-        self.settings.page = page;
+        self.settings.select_page(page);
         self.desktop_fields(page, w, cx);
         if page == Page::Indentation {
             self.settings.indent_language = self
@@ -821,7 +838,7 @@ impl Pad {
     }
 
     fn choose_page(&mut self, id: Page, w: &mut Window, cx: &mut Context<Self>) {
-        self.settings.page = id;
+        self.settings.select_page(id);
         self.desktop_fields(id, w, cx);
         if id == Page::Completion {
             self.open_pairs(w, cx);
@@ -1246,46 +1263,42 @@ impl Pad {
             return Some(self.tool_card(title, 780., body, cx));
         }
         let compact = w.viewport_size().width < px(if prefs.turkish { 740. } else { 690. });
-        let sections = || {
-            PAGES
-                .iter()
-                .filter(|(id, _)| !matches!(id, Page::Style | Page::Shortcuts))
+        let sidebar = || {
+            div()
+                .id("preferences-sections")
+                .track_scroll(&self.settings.sections_scroll)
+                .flex()
+                .flex_col()
+                .p_1()
+                .w(px(if prefs.turkish { 194. } else { 168. }))
+                .flex_shrink_0()
+                .overflow_y_scroll()
+                .bg(rgb(bg))
+                .border_1()
+                .rounded_sm()
+                .border_color(rgb(line))
+                .children(sections().map(|&(id, label)| {
+                    div()
+                        .id(label)
+                        .role(Role::Button)
+                        .aria_label(tr(label))
+                        .aria_selected(page == id)
+                        .cursor_pointer()
+                        .px_2()
+                        .min_h(px(23.))
+                        .flex_shrink_0()
+                        .whitespace_normal()
+                        .flex()
+                        .items_center()
+                        .rounded_sm()
+                        .when(page == id, |s| s.bg(rgb(ink)).text_color(rgb(bg)))
+                        .when(page != id, |s| s.hover(move |s| s.bg(rgb(line))))
+                        .child(tr(label))
+                        .on_click(cx.listener(move |p, _, w, cx| {
+                            p.choose_page(id, w, cx);
+                        }))
+                }))
         };
-        let sidebar =
-            || {
-                div()
-                    .id("preferences-sections")
-                    .w(px(if prefs.turkish { 194. } else { 168. }))
-                    .flex_shrink_0()
-                    .overflow_y_scroll()
-                    .bg(rgb(bg))
-                    .border_1()
-                    .rounded_sm()
-                    .border_color(rgb(line))
-                    .child(div().flex().flex_col().p_1().children(sections().map(
-                        |&(id, label)| {
-                            div()
-                                .id(label)
-                                .role(Role::Button)
-                                .aria_label(tr(label))
-                                .aria_selected(page == id)
-                                .cursor_pointer()
-                                .px_2()
-                                .min_h(px(23.))
-                                .flex_shrink_0()
-                                .whitespace_normal()
-                                .flex()
-                                .items_center()
-                                .rounded_sm()
-                                .when(page == id, |s| s.bg(rgb(ink)).text_color(rgb(bg)))
-                                .when(page != id, |s| s.hover(move |s| s.bg(rgb(line))))
-                                .child(tr(label))
-                                .on_click(cx.listener(move |p, _, w, cx| {
-                                    p.choose_page(id, w, cx);
-                                }))
-                        },
-                    )))
-            };
         let bounds = preferences_bounds(w.viewport_size(), compact, self.settings.position);
         let card = div()
             .absolute()
@@ -1457,6 +1470,16 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{Change, Preferences, Settings, Typeface, point, preferences_bounds, px, size};
+    #[test]
+    fn sidebar_positions_follow_the_visible_preferences_categories() {
+        use super::{Page, sections};
+        let pages = sections().map(|&(page, _)| page).collect::<Vec<_>>();
+        assert_eq!(pages.first(), Some(&Page::General));
+        assert_eq!(pages.last(), Some(&Page::Menus));
+        assert!(!pages.contains(&Page::Style) && !pages.contains(&Page::Shortcuts));
+        assert_eq!(pages.len(), 25);
+    }
+
     #[test]
     fn preferences_drag_preserves_grab_point_and_stays_inside_resized_window() {
         let desktop = size(px(1200.), px(800.));

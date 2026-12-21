@@ -46,6 +46,10 @@ enum Group {
 pub(super) struct Mapper {
     group: Group,
     extra: Overrides,
+    // Preserve the actual file for optimistic concurrency when startup skipped
+    // a conflicting key or migrated an old command ID.
+    original: Option<Overrides>,
+    load_warning: Option<&'static str>,
     defaults: Vec<KeyBinding>,
     listener: Option<Subscription>,
     message: String,
@@ -67,7 +71,11 @@ impl Command {
     fn title(&self, turkish: bool) -> SharedString {
         let tr = |s: &SharedString| i18n::display(s.clone(), turkish);
         let mut parts = self.path.iter().map(tr).collect::<Vec<_>>();
-        let label = if self.action.as_any().is::<syntax::SetLanguage>()
+        let label = if let Some(slot) = self.action.as_any().downcast_ref::<ActivateSlot>() {
+            i18n::labels(turkish)("Activate Tab {}")
+                .replace("{}", &slot.0.to_string())
+                .into()
+        } else if self.action.as_any().is::<syntax::SetLanguage>()
             || self.action.as_any().is::<tools::SavedCommand>()
         {
             self.label.clone()
@@ -249,6 +257,8 @@ impl Mapper {
         Self {
             names: self.names.clone(),
             extra: self.extra.clone(),
+            original: self.original.clone(),
+            load_warning: self.load_warning,
             defaults: self.defaults.clone(),
             ..Self::default()
         }
@@ -280,19 +290,20 @@ impl Mapper {
     pub fn restore(&mut self, saved: std::io::Result<Overrides>, cx: &mut App) {
         self.defaults = cx.key_bindings().borrow().bindings().cloned().collect();
         let Ok(saved) = saved else {
-            self.message = "Could not read custom shortcuts".into();
+            self.load_warning = Some("Could not read custom shortcuts");
             return;
         };
         if saved.is_empty() {
             return;
         }
-        let mut overrides = migrate(saved, self.entries());
+        let mut overrides = migrate(saved.clone(), self.entries());
         // Remove invalid overrides before installing anything. Recompute the
         // defaults after each rejection so a corrupt replacement cannot
         // silently disable its original key.
         loop {
             match self.plan(&overrides, cx) {
                 Ok(bindings) => {
+                    self.original = (overrides != saved).then_some(saved);
                     self.extra = overrides;
                     cx.clear_key_bindings();
                     cx.bind_keys(bindings);
@@ -300,9 +311,25 @@ impl Mapper {
                 }
                 Err(id) => {
                     overrides.remove(&id);
-                    self.message = "Skipped invalid or conflicting shortcuts".into();
+                    self.load_warning = Some("Skipped invalid or conflicting shortcuts");
                 }
             }
+        }
+    }
+
+    fn named_edit(&self, old: Option<&str>, new: Option<&str>) -> Option<Overrides> {
+        let mut raw = self.original.clone()?;
+        if let Some(old) = old {
+            rename_run(&mut raw, old, new);
+        }
+        Some(raw)
+    }
+
+    fn set_saved(&mut self, active: Overrides, raw: Option<Overrides>) {
+        self.original = raw.filter(|saved| *saved != active);
+        self.extra = active;
+        if self.original.is_none() {
+            self.load_warning = None;
         }
     }
 
@@ -361,11 +388,16 @@ impl Pad {
         }
     }
 
-    fn install_snapshot(&mut self, next: &Bindings, cx: &mut Context<Self>) {
+    fn install_snapshot(
+        &mut self,
+        next: &Bindings,
+        raw: Option<Overrides>,
+        cx: &mut Context<Self>,
+    ) {
         self.commands = next.commands.clone();
         self.shortcuts.cancel();
         self.shortcuts.set_commands(&self.commands);
-        self.shortcuts.extra = next.shortcuts.clone();
+        self.shortcuts.set_saved(next.shortcuts.clone(), raw);
         if self.library.items != next.macros {
             self.library.close();
             self.library.items = next.macros.clone();
@@ -378,23 +410,31 @@ impl Pad {
         &mut self,
         before: &Bindings,
         next: &Bindings,
+        raw: Option<Overrides>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         if self.library.busy || &self.binding_snapshot() != before {
             return Err("Settings changed. Review again.".into());
         }
         let bindings = self.check_plan(next, cx)?;
-        self.recovery
-            .store
-            .as_ref()
-            .ok_or("Settings unavailable")?
-            .apply_bindings(before, next)
-            .map_err(|e| e.to_string())?;
+        let store = self.recovery.store.as_ref().ok_or("Settings unavailable")?;
+        if let Some(original) = &self.shortcuts.original {
+            let mut disk_before = before.clone();
+            disk_before.shortcuts.clone_from(original);
+            let mut disk_next = next.clone();
+            if let Some(saved) = &raw {
+                disk_next.shortcuts.clone_from(saved);
+            }
+            store.apply_bindings(&disk_before, &disk_next)
+        } else {
+            store.apply_bindings(before, next)
+        }
+        .map_err(|e| e.to_string())?;
         cx.clear_key_bindings();
         cx.bind_keys(bindings);
-        self.install_snapshot(next, cx);
+        self.install_snapshot(next, raw.clone(), cx);
         for peer in self.peers(cx) {
-            peer.update(cx, |p, cx| p.install_snapshot(next, cx));
+            peer.update(cx, |p, cx| p.install_snapshot(next, raw.clone(), cx));
         }
         Ok(())
     }
@@ -412,7 +452,7 @@ impl Pad {
         if let Some(old) = old {
             rename_run(&mut next.shortcuts, old, new);
         }
-        self.commit_bindings(&before, &next, cx)
+        self.commit_bindings(&before, &next, self.shortcuts.named_edit(old, new), cx)
     }
 
     pub(super) fn prepare_shortcut_filter(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -467,12 +507,12 @@ impl Pad {
         } else if let Err(e) = store.save_shortcuts(&overrides) {
             self.shortcuts.message = format!("{} · {e}", tr("Could not save shortcut"));
         } else {
-            self.shortcuts.extra = overrides;
+            self.shortcuts.set_saved(overrides, None);
             cx.clear_key_bindings();
             cx.bind_keys(bindings);
             for peer in self.peers(cx) {
                 peer.update(cx, |p, cx| {
-                    p.shortcuts.extra = self.shortcuts.extra.clone();
+                    p.shortcuts.set_saved(self.shortcuts.extra.clone(), None);
                     p.frame.dirty = true;
                     cx.notify();
                 });
@@ -631,7 +671,10 @@ impl Pad {
     ) -> impl IntoElement + use<> {
         let tr = i18n::labels(self.settings.prefs.turkish);
         let msg = if self.shortcuts.message.is_empty() {
-            tr("Click a name to set or replace its shortcuts. Add keeps the defaults.")
+            tr(self
+                .shortcuts
+                .load_warning
+                .unwrap_or("Click a name to set or replace its shortcuts. Add keeps the defaults."))
         } else {
             &self.shortcuts.message
         };
@@ -639,6 +682,7 @@ impl Pad {
         let tabs = div()
             .flex()
             .gap_1()
+            .flex_wrap()
             .id("shortcut-tabs")
             .role(Role::TabList)
             .children(
@@ -887,6 +931,29 @@ mod tests {
     }
 
     #[test]
+    fn named_edits_preserve_skipped_keys_and_warning_in_peer_windows() {
+        let mut mapper = super::Mapper::default();
+        let mut keys = Overrides::from([(super::run_id("Old"), "cmd-alt-8".into())]);
+        let mut disk = keys.clone();
+        disk.insert("nrr.slot.2".into(), "cmd-alt-2".into());
+        mapper.load_warning = Some("Skipped invalid or conflicting shortcuts");
+        mapper.set_saved(keys.clone(), Some(disk.clone()));
+        let mut peer = mapper.additional();
+        peer.cancel();
+        assert_eq!(peer.load_warning, mapper.load_warning);
+        assert_eq!(peer.named_edit(None, None), Some(disk));
+        super::rename_run(&mut keys, "Old", Some("New"));
+        peer.set_saved(keys.clone(), peer.named_edit(Some("Old"), Some("New")));
+        let raw = peer.original.as_ref().unwrap();
+        assert_eq!(raw["nrr.slot.2"], "cmd-alt-2");
+        assert_eq!(raw["nrr.run.New"], "cmd-alt-8");
+        assert!(!raw.contains_key("nrr.run.Old"));
+        assert!(!peer.extra.contains_key("nrr.slot.2"));
+        peer.set_saved(keys, None);
+        assert!(peer.load_warning.is_none() && peer.original.is_none());
+    }
+
+    #[test]
     fn named_runs_and_slots_follow_window_state() {
         let mut m = super::Mapper::default();
         m.set_commands(&[("Original".into(), "/bin/echo".into())].into());
@@ -919,6 +986,13 @@ mod tests {
             .downcast_ref::<super::ActivateSlot>()
             .unwrap();
         assert_eq!((slot.index(1), slot.index(3)), (None, Some(1)));
+        let item = peer
+            .entries()
+            .iter()
+            .find(|c| c.id == "nrr.slot.2")
+            .unwrap();
+        assert!(item.title(true).ends_with("2. sekmeyi etkinleştir"));
+        assert!(item.title(false).ends_with("Activate Tab 2"));
         super::rename_run(&mut m.extra, "Yeni", None);
         m.set_commands(&Default::default());
         assert!(m.extra.is_empty() && !m.entries().iter().any(|e| e.id.starts_with("nrr.run.")));

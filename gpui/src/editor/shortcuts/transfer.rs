@@ -108,7 +108,7 @@ impl Pad {
                 });
             }else if apply{
                 let _=view.update(cx,|pad,cx|{
-                    pad.status=pad.commit_bindings(&before,&next,cx).map(|_|"Imported shortcuts.xml".to_owned()).unwrap_or_else(|e|format!("Import failed · {e}"));
+                    pad.status=pad.commit_bindings(&before,&next,None,cx).map(|_|"Imported shortcuts.xml".to_owned()).unwrap_or_else(|e|format!("Import failed · {e}"));
                     cx.notify();
                 });
             }

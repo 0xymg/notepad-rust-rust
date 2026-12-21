@@ -16,6 +16,13 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
 
+### Shortcut and menu checks in 0.9.53
+
+1. In a disposable profile, bind Activate Tab 1 and 2 to ⌥⌘1 and ⌥⌘7 and a saved Run command to ⌥⌘8. With the app closed, add a conflicting ⌥⌘2 for tab 3 in `shortcuts-v1.json`. Relaunch and rename the command. Verify that only its name changes in the shortcut file. Open Shortcut Mapper in Turkish, filter for `sekmeyi etkinleştir` and check that tab 3 has no key and the conflict warning remains visible.
+2. Open a second window with two distinct documents. Switch between them with the two assigned keys. Press ⌥⌘8 and verify the new command name, then cancel without running it.
+3. Select **Context Menus** at the bottom of Preferences. Close and reopen Preferences with ⌘, and verify that the selected row is visible. Scroll up without selecting another category. Move Random Case below Undo and check the editor menu order.
+4. Apply Random Case to a selection containing accented Latin and Japanese text. Undo once and compare with the original. Right-click a tab and pin it. Check the tab order separately from the editor menu.
+
 ### Installation checks in 0.9.52
 
 1. In a disposable macOS login, record the default apps for TXT and CSV. Launch the installer copy. Check that the installation hint can be dismissed and that searching for `.CSV` shows the current handler with changes disabled. Quit and verify both defaults are unchanged.

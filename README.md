@@ -34,6 +34,11 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.53
+
+- Reopening Preferences brings the selected category back into view. You can still scroll through the list without changing the selection.
+- Renaming a saved Run command keeps its shortcut even if another key conflicted at startup. Shortcut Mapper shows a warning for skipped keys and lists tab positions in Turkish when selected.
+
 ## What's new in 0.9.52
 
 - If you launch NotepadRR from the installer, you can still edit and look up file associations. Open the installed copy to change defaults or set up Finder shortcuts.
