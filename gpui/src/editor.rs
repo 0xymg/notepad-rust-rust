@@ -1475,6 +1475,7 @@ impl Pad {
                 tab.saving = false;
                 match result {
                     Some(Ok(SaveResult::Copy(path))) => {
+                        p.remember_directory(&path, cx);
                         p.status = format!("Copy saved to {}", path.display());
                     }
                     Some(Ok(SaveResult::Document(source))) => {

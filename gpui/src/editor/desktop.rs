@@ -35,6 +35,19 @@ pub(super) fn register(cx: &mut App) {
     .detach();
 }
 
+// Decide before allocating a window. receive_item and focus_existing still
+// handle activation, line positions and monitoring in the owning window.
+fn needs_window(batch: &[Request], mut is_open: impl FnMut(&std::path::Path) -> bool) -> bool {
+    use rspad::cli::Item;
+    batch.is_empty()
+        || batch.iter().any(|request| match request {
+            Request::Open(path) | Request::Terminal(Item::File(path, _) | Item::Log(path)) => {
+                !is_open(path)
+            }
+            _ => true,
+        })
+}
+
 pub(crate) fn route_files(requests: Receiver<Request>, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok(request) = requests.recv().await {
@@ -77,7 +90,20 @@ pub(crate) fn route_files(requests: Receiver<Request>, cx: &mut App) {
                     .timer(std::time::Duration::from_millis(20))
                     .await;
             };
-            if new_window || cx.update(|cx| parent.read(cx).settings.extra.new_window) {
+            let allocate = cx.update(|cx| {
+                (new_window || parent.read(cx).settings.extra.new_window)
+                    && needs_window(&batch, |path| {
+                        cx.global::<Desktop>().windows.iter().any(|entry| {
+                            entry.view.upgrade().is_some_and(|view| {
+                                view.read(cx)
+                                    .tabs
+                                    .iter()
+                                    .any(|tab| tab.file.as_ref().is_some_and(|s| s.path() == path))
+                            })
+                        })
+                    })
+            });
+            if allocate {
                 let task = cx.update(|cx| Pad::open_additional(parent.clone(), cx));
                 match task.await {
                     Ok((handle, _)) => {
@@ -409,5 +435,32 @@ impl Pad {
                 p.write_later(false, cx);
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Request, needs_window};
+    use rspad::cli::Item;
+    use std::path::Path;
+
+    #[test]
+    fn already_open_batches_do_not_leave_empty_windows() {
+        let open = |p: &Path| p == Path::new("/test/İzmir.txt");
+        let mut batch = vec![Request::Open("/test/İzmir.txt".into())];
+        assert!(!needs_window(&batch, open));
+        batch.push(Request::Terminal(Item::File(
+            "/test/İzmir.txt".into(),
+            Some((8, 3)),
+        )));
+        batch.push(Request::Terminal(Item::Log("/test/İzmir.txt".into())));
+        assert!(!needs_window(&batch, open));
+        batch.push(Request::Terminal(Item::File("/test/new.txt".into(), None)));
+        assert!(needs_window(&batch, open));
+        assert!(needs_window(
+            &[Request::Terminal(Item::Text("draft".into()))],
+            open
+        ));
+        assert!(needs_window(&[], open));
     }
 }

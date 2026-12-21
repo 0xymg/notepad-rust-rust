@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** 0.9.54 (75) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Manual installation in a disposable macOS login · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** P01–P02, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
+**Current build** 0.9.55 (76) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Manual installation in a disposable macOS login · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** P01–P02, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -51,9 +51,9 @@ These are observed results from the 0.9.36 Rust core. The disk cases use separat
 
 ## 0.9.40 — Preferences and missing commands
 
-[Build 60][build60] implements P01–P04. The [category map and remaining manual cases](docs/parity.md#preferences-and-commands-in-0940) distinguish shipped behavior from outstanding desktop checks. Use disposable files and a disposable sync folder.
+[Build 60][build60] implements P01–P04. The [category map and remaining manual cases](docs/parity.md#preferences-and-commands-in-0940) distinguish shipped behavior from outstanding desktop checks. Use disposable files and a dedicated test profile. Cloud synchronization is outside the RC scope.
 
-- [ ] **P01** Map each [upstream preferences category](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/WinControls/Preference/preferenceDlg.cpp) to [its macOS controls](gpui/src/editor/settings.rs). Cover Default Directory, Multi-Instance & Date, Delimiter, Performance, Cloud & Link, Search Engine and MISC. Reuse existing controls. Test a real behavior change, save, restart and reset for each setting. Document platform-specific differences individually. **Pending** Exercise each control in a live window and repeat after relaunch.
+- [ ] **P01** Map each [upstream preferences category](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/WinControls/Preference/preferenceDlg.cpp) to [its macOS controls](gpui/src/editor/settings.rs). Cover Default Directory, Multi-Instance & Date, Delimiter, Performance, clickable links, Search Engine and MISC. Reuse existing controls. Test a real behavior change, save, restart and reset for each setting. Document platform-specific differences individually. **Pending** Exercise each control in a live window and repeat after relaunch.
 - [ ] **P02** Add Open in Default Viewer, Launch in Browser, Search on Internet and Change Search Engine. Test installed and absent browsers, URL encoding, non-ASCII paths, unsaved tabs and NotepadRR itself as the default viewer. Send selected text only on an explicit search command. **Pending** Verify the Launch Services handoff from the installed app.
 - [x] **P03** Add Random Case and editable editor context menus. Verify Unicode selection boundaries, single undo, command ordering, invalid configuration recovery and reset. Check both the editor and tab menus separately from Finder.
 - [x] **P04** Add a custom backup folder with write checks, collision handling and recovery of previous copies. Add updater proxy preferences and verify default system behavior, configured routing, failure feedback and reset.
@@ -149,8 +149,14 @@ Build 72 adds a [repeatable update check](CONTRIBUTING.md#rehearse-updates). The
 ## 0.9.54 — Preferences and external applications
 
 - [x] Remember a disabled large-file threshold across restarts. Confirm reset on disk and keep save failures visible. Check the [browser and file-change cases](docs/parity.md#preferences-and-viewer-checks-in-0954).
-- [ ] **P01** Finish the full control matrix in both themes and widths, including folder pickers, cloud sync and external file routing.
+- [ ] **P01** Finish the full control matrix in both themes and widths, including folder pickers and external file routing.
 - [ ] **P02** Repeat the diagnostic Launch Services checks on the installed candidate in a disposable login. Verify an explicit search with a synthetic query in the browser.
+
+## 0.9.55 — Style Configurator and window preferences
+
+- [x] Drag Style Configurator by its title bar. Keep its position separate from Preferences and other windows. Show the style preview below the two lists at narrow widths.
+- [x] Remember the folder of a successful copy without rebinding the tab. Avoid a blank window when every requested file is already open.
+- [ ] **P01, D01** Complete the [folder, external routing and theme checks](docs/parity.md#style-and-window-checks-in-0955) in a disposable login. Repeat the import with both appearances and verify language overrides after relaunch.
 
 ## 1.0.0-rc.1 — Public test
 
@@ -252,6 +258,8 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | P01 partial | 75 | `disabled_limit_survives_relaunch_until_reset`, `disabled_limit_round_trips_without_enabling_restrictions` and diagnostic app | Reproduced 32 MiB reverting to 1 MiB. On relaunch, the corrected build kept 32 MiB disabled, the custom word character and Google selection. Applied a test proxy. Reset restored both settings files to defaults for the tested controls. |
 | P02 partial | 75 | [Viewer checks](docs/parity.md#preferences-and-viewer-checks-in-0954), `metadata_refresh_requires_same_identity_and_exact_clean_bytes`, `clickable_links_keep_balanced_punctuation` | Safari rendered the Unicode sample. Firefox was absent. The editor refused a recursive TXT launch, a dirty file and an unsaved tab. A metadata update left the HTML tab unchanged. A real same-size TXT edit raised the warning and Reload showed the new content. |
 | Q01, Q03 partial | 75 | Rust, GPUI, package checks and local HTTPS update tests | Passed 137 core, 294 editor and 2 grammar tests, 266 plus 2 in the reduced editor and three editor benchmarks. CLI, Finder, Quick Look, document actions, offline upgrade and rollback from 68 and 74 passed. Cross-board transfer was skipped without a pasteboard server. |
+| P01, D01 partial | 76 | `style_drag_keeps_the_grab_point_and_clamps_to_the_window`, `last_directory_tracks_successful_copies_and_survives_restart`, `already_open_batches_do_not_leave_empty_windows` and diagnostic app | Dragged the panel to the edges and reopened it independently of Preferences. A second window opened with centered controls and the applied XML style. Verified the unknown widget report and cancelled a draft edit. Loaded the saved style at 440 points in Turkish, checked the İstanbul preview and closed the panel after dragging. |
+| Q01, Q03 partial | 76 | Rust, GPUI, package checks and local HTTPS update tests | Passed 138 core, 296 editor and 2 grammar tests, 268 plus 2 in the reduced editor and three editor benchmarks. Verified local DMG contents and checksum, CLI, Finder, Quick Look, document actions, offline upgrade and rollback from 68 and 75. Finder cross-board transfer was skipped without a pasteboard server. |
 
 [preRC68]: https://github.com/0xymg/notepadrr/commit/50ff02ada39d1b99692dc396b0ba8063b5a13dda
 [build68]: https://github.com/0xymg/notepadrr/commit/adbba9a4cb6337c5b1adf2cb0be755e0d3cc38c1

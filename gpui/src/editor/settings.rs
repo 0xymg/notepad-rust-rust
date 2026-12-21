@@ -83,14 +83,27 @@ fn sections() -> impl Iterator<Item = &'static (Page, &'static str)> {
         .filter(|(id, _)| !matches!(id, Page::Style | Page::Shortcuts))
 }
 
-fn preferences_bounds(
+#[derive(Clone, Copy)]
+enum Panel {
+    Preferences,
+    Styles,
+}
+
+fn panel_bounds(
+    panel: Panel,
     viewport: Size<Pixels>,
     compact: bool,
     position: Option<Point<Pixels>>,
 ) -> Bounds<Pixels> {
+    let (width, height) = match (panel, compact) {
+        (Panel::Preferences, false) => (874., 446.),
+        (Panel::Preferences, true) => (874., 540.),
+        (Panel::Styles, false) => (780., 460.),
+        (Panel::Styles, true) => (780., 628.),
+    };
     let dimensions = size(
-        px(874.).min((viewport.width - px(24.)).max(px(0.))),
-        px(if compact { 540. } else { 446. }).min((viewport.height - px(24.)).max(px(0.))),
+        px(width).min((viewport.width - px(24.)).max(px(0.))),
+        px(height).min((viewport.height - px(24.)).max(px(0.))),
     );
     let right = viewport.width - dimensions.width;
     let bottom = viewport.height - dimensions.height;
@@ -112,6 +125,7 @@ pub(super) struct Settings {
     pub(super) feedback: String,
     pub visible: bool,
     position: Option<Point<Pixels>>,
+    style_position: Option<Point<Pixels>>,
     grab: Option<Point<Pixels>>,
     pub page: Page,
     sections_scroll: ScrollHandle,
@@ -896,6 +910,7 @@ impl Pad {
                 .hover(move |s| s.bg(rgb(line)))
                 .child(tr(label))
         };
+        let compact_style = page == Page::Style && w.viewport_size().width < px(680.);
         let option = |label: &'static str, active: bool, action: Change| {
             div()
                 .id(label)
@@ -906,7 +921,7 @@ impl Pad {
                 .min_h(px(27.))
                 .max_w_full()
                 .whitespace_normal()
-                .px_3()
+                .px(px(if compact_style { 7. } else { 12. }))
                 .flex()
                 .items_center()
                 .border_1()
@@ -964,8 +979,21 @@ impl Pad {
                 .child(div().min_w_0().whitespace_normal().child(tr(label)))
                 .on_click(cx.listener(move |p, _, w, cx| p.change_settings(change, w, cx)))
         };
+        let style_group = |label| {
+            if compact_style {
+                div().flex().w_full().items_center().gap_1().child(
+                    div()
+                        .w(px(85.))
+                        .flex_shrink_0()
+                        .text_color(rgb(muted))
+                        .child(tr(label)),
+                )
+            } else {
+                group(label)
+            }
+        };
         let fonts = || {
-            group("Font").child(
+            style_group("Font").child(
                 row().children(
                     [Typeface::Menlo, Typeface::Monaco, Typeface::Courier]
                         .map(|font| option(font.name(), prefs.font == font, Change::Font(font))),
@@ -973,7 +1001,7 @@ impl Pad {
             )
         };
         let size = || {
-            group("Size").child(
+            style_group("Size").child(
                 row()
                     .child(option("−", false, Change::Zoom(-1)))
                     .child(div().px_2().child(format!("{} px", prefs.size)))
@@ -982,7 +1010,7 @@ impl Pad {
             )
         };
         let themes = || {
-            group("Appearance").child(
+            style_group("Appearance").child(
                 row().children(
                     [
                         ("System", Appearance::System),
@@ -1264,11 +1292,11 @@ impl Pad {
             }
             Page::Style => panel
                 .child(row().child(themes()).child(fonts()).child(size()))
-                .child(self.token_panel(colors,cx)),
+                .child(self.token_panel(colors,compact_style,cx)),
             Page::Shortcuts => panel.child(self.shortcut_panel(colors,cx)),
         };
         let title = PAGES.iter().find(|(id, _)| *id == page).unwrap().1;
-        if matches!(page, Page::Style | Page::Shortcuts) {
+        if page == Page::Shortcuts {
             let body = div().flex().flex_col().gap_3().p_3().child(panel).child(
                 div().flex().justify_end().child(
                     button("Close").on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
@@ -1276,7 +1304,16 @@ impl Pad {
             );
             return Some(self.tool_card(title, 780., body, cx));
         }
-        let compact = w.viewport_size().width < px(if prefs.turkish { 740. } else { 690. });
+        let styles = page == Page::Style;
+        let (kind, compact, position) = if styles {
+            (Panel::Styles, compact_style, self.settings.style_position)
+        } else {
+            (
+                Panel::Preferences,
+                w.viewport_size().width < px(if prefs.turkish { 740. } else { 690. }),
+                self.settings.position,
+            )
+        };
         let sidebar = || {
             div()
                 .id("preferences-sections")
@@ -1313,7 +1350,7 @@ impl Pad {
                         }))
                 }))
         };
-        let bounds = preferences_bounds(w.viewport_size(), compact, self.settings.position);
+        let bounds = panel_bounds(kind, w.viewport_size(), compact, position);
         let card = div()
             .absolute()
             .left(bounds.origin.x)
@@ -1343,13 +1380,17 @@ impl Pad {
                     .font_weight(FontWeight::MEDIUM)
                     .child(
                         div()
-                            .id("preferences-title")
+                            .id(if styles {
+                                "style-title"
+                            } else {
+                                "preferences-title"
+                            })
                             .flex_1()
                             .h_full()
                             .flex()
                             .items_center()
                             .cursor_grab()
-                            .child(tr("Preferences"))
+                            .child(tr(if styles { title } else { "Preferences" }))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |p, ev: &MouseDownEvent, w, cx| {
@@ -1361,9 +1402,17 @@ impl Pad {
                     )
                     .child(
                         div()
-                            .id("close-preferences")
+                            .id(if styles {
+                                "close-tool"
+                            } else {
+                                "close-preferences"
+                            })
                             .role(Role::Button)
-                            .aria_label(tr("Close preferences"))
+                            .aria_label(tr(if styles {
+                                "Close dialog"
+                            } else {
+                                "Close preferences"
+                            }))
                             .cursor_pointer()
                             .px_1()
                             .rounded_sm()
@@ -1378,9 +1427,15 @@ impl Pad {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .p(px(if compact { 6. } else { 12. }))
+                    .p(px(if styles {
+                        12.
+                    } else if compact {
+                        6.
+                    } else {
+                        12.
+                    }))
                     .gap_3()
-                    .when(!compact, |s| s.child(sidebar()))
+                    .when(!styles && !compact, |s| s.child(sidebar()))
                     .child(
                         div()
                             .flex()
@@ -1388,7 +1443,7 @@ impl Pad {
                             .flex_1()
                             .min_w_0()
                             .gap_2()
-                            .when(compact, |s| {
+                            .when(!styles && compact, |s| {
                                 let pad = cx.weak_entity();
                                 s.child(
                                     div().flex().flex_shrink_0().child(
@@ -1433,7 +1488,7 @@ impl Pad {
                                     .flex_1()
                                     .min_h_0()
                                     .overflow_y_scroll()
-                                    .p_2()
+                                    .when(!styles, |s| s.p_2())
                                     .child(panel),
                             )
                             .when(!self.settings.feedback.is_empty(), |el| {
@@ -1451,12 +1506,16 @@ impl Pad {
                                 )
                             })
                             .child(
-                                div().flex().justify_center().flex_shrink_0().child(
-                                    button("Close")
-                                        .w(px(84.))
-                                        .text_center()
-                                        .on_click(cx.listener(|p, _, w, cx| p.close_tools(w, cx))),
-                                ),
+                                div()
+                                    .flex()
+                                    .justify_center()
+                                    .when(styles, |s| s.justify_end())
+                                    .flex_shrink_0()
+                                    .child(
+                                        button("Close").w(px(84.)).text_center().on_click(
+                                            cx.listener(|p, _, w, cx| p.close_tools(w, cx)),
+                                        ),
+                                    ),
                             ),
                     ),
             );
@@ -1469,10 +1528,13 @@ impl Pad {
                         p.settings.grab = None;
                         return;
                     }
-                    p.settings.position = Some(
-                        preferences_bounds(w.viewport_size(), compact, Some(ev.position - delta))
-                            .origin,
-                    );
+                    let origin =
+                        panel_bounds(kind, w.viewport_size(), compact, Some(ev.position - delta))
+                            .origin;
+                    match kind {
+                        Panel::Styles => p.settings.style_position = Some(origin),
+                        Panel::Preferences => p.settings.position = Some(origin),
+                    }
                     cx.stop_propagation();
                     cx.notify();
                 }))
@@ -1491,7 +1553,33 @@ impl Pad {
 }
 #[cfg(test)]
 mod tests {
-    use super::{Change, Preferences, Settings, Typeface, point, preferences_bounds, px, size};
+    use super::{Change, Panel, Preferences, Settings, Typeface, panel_bounds, point, px, size};
+
+    #[test]
+    fn style_drag_keeps_the_grab_point_and_clamps_to_the_window() {
+        let desktop = size(px(1200.), px(800.));
+        let centered = panel_bounds(Panel::Styles, desktop, false, None);
+        assert_eq!(centered.origin, point(px(210.), px(170.)));
+        let grab = point(px(115.), px(15.));
+        let pointer = point(px(263.), px(70.));
+        let moved = panel_bounds(Panel::Styles, desktop, false, Some(pointer - grab));
+        assert_eq!(moved.origin + grab, pointer);
+        let edge = panel_bounds(
+            Panel::Styles,
+            desktop,
+            false,
+            Some(point(px(-99.), px(900.))),
+        );
+        assert_eq!(edge.origin, point(px(0.), px(340.)));
+        let narrow = panel_bounds(
+            Panel::Styles,
+            size(px(440.), px(320.)),
+            true,
+            Some(moved.origin),
+        );
+        assert_eq!(narrow.size, size(px(416.), px(296.)));
+        assert_eq!(narrow.origin, point(px(24.), px(24.)));
+    }
     #[test]
     fn sidebar_positions_follow_the_visible_preferences_categories() {
         use super::{Page, sections};
@@ -1505,16 +1593,26 @@ mod tests {
     #[test]
     fn preferences_drag_preserves_grab_point_and_stays_inside_resized_window() {
         let desktop = size(px(1200.), px(800.));
-        let centered = preferences_bounds(desktop, false, None);
+        let centered = panel_bounds(Panel::Preferences, desktop, false, None);
         assert_eq!(centered.origin, point(px(163.), px(177.)));
         let pointer = point(px(221.), px(191.));
         let grab = pointer - centered.origin;
         let moved_to = point(px(140.), px(120.));
-        let moved = preferences_bounds(desktop, false, Some(moved_to - grab));
+        let moved = panel_bounds(Panel::Preferences, desktop, false, Some(moved_to - grab));
         assert_eq!(moved.origin + grab, moved_to);
-        let edge = preferences_bounds(desktop, false, Some(point(px(-40.), px(980.))));
+        let edge = panel_bounds(
+            Panel::Preferences,
+            desktop,
+            false,
+            Some(point(px(-40.), px(980.))),
+        );
         assert_eq!(edge.origin, point(px(0.), px(354.)));
-        let small = preferences_bounds(size(px(440.), px(320.)), true, Some(moved.origin));
+        let small = panel_bounds(
+            Panel::Preferences,
+            size(px(440.), px(320.)),
+            true,
+            Some(moved.origin),
+        );
         assert_eq!(small.size, size(px(416.), px(296.)));
         assert_eq!(small.origin, point(px(24.), px(24.)));
     }

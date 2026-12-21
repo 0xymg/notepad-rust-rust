@@ -131,6 +131,14 @@ fn read_tabs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Item>, D::Err
     read_layout(d, TABS, TABS)
 }
 impl Options {
+    pub fn remember_directory(&mut self, file: &Path) {
+        if self.directory == Directory::Last
+            && let Some(parent) = file.parent().filter(|p| p.is_absolute())
+        {
+            self.last = Some(parent.to_owned());
+        }
+    }
+
     pub fn folder(&self, current: Option<&Path>) -> Option<PathBuf> {
         let active = current.and_then(Path::parent);
         match &self.directory {
@@ -253,6 +261,33 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn last_directory_tracks_successful_copies_and_survives_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("profile");
+        let file = dir.path().join("original.txt");
+        let copy = dir.path().join("Kopya/İzmir.txt");
+        let mut options = Options {
+            directory: Directory::Last,
+            ..Default::default()
+        };
+        options.remember_directory(&file);
+        options.remember_directory(&copy);
+        Store::open(profile.clone())
+            .unwrap()
+            .store
+            .save_desktop(&options)
+            .unwrap();
+        let mut restored = Store::open(profile).unwrap().store.desktop().unwrap();
+        assert_eq!(restored.folder(Some(&file)).as_deref(), copy.parent());
+        restored.directory = Directory::Fixed(dir.path().to_owned());
+        restored.remember_directory(&file);
+        assert_eq!(restored.last.as_deref(), copy.parent());
+        assert_eq!(restored.folder(Some(&copy)).as_deref(), file.parent());
+        restored.directory = Directory::Current;
+        assert_eq!(restored.folder(Some(&copy)).as_deref(), copy.parent());
+    }
+
     #[test]
     fn desktop_restart_reset_and_portable_scope() {
         let d = tempfile::tempdir().unwrap();

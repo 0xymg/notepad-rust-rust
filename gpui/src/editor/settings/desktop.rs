@@ -144,7 +144,7 @@ impl Pad {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose".into()),
+            prompt: Some(i18n::labels(self.settings.prefs.turkish)("Choose").into()),
         });
         let prefs = self.settings.prefs;
         cx.spawn_in(w, async move |view, cx| {
@@ -340,10 +340,13 @@ impl Pad {
                 body.child(group("Default Open/Save file Directory")
                 .child(select("Follow current document",o.directory==Directory::Current,true).on_click(cx.listener(|p,_,_,cx|p.change_desktop(cx,|o|{o.directory=Directory::Current;o.last=None}))))
                 .child(select("Remember last used directory",o.directory==Directory::Last,true).on_click(cx.listener(|p,_,_,cx|{
+                    if p.settings.extra.directory == Directory::Last { return; }
                     let last=p.workspace.recent.first().and_then(|r|r.path.parent()).map(|p|p.to_owned());
                     p.change_desktop(cx,|o|{o.directory=Directory::Last;o.last=last});
                 })))
-                .child(current(if let Directory::Fixed(path)=&o.directory{Some(path)}else{None},"Always use this folder"))
+                .when(o.directory==Directory::Last && o.last.is_some(), |s| s.child(current(o.last.as_ref(),"")))
+                .child(select("Always use this folder",matches!(o.directory,Directory::Fixed(_)),true).on_click(cx.listener(move|p,_,w,cx|p.set_folder(Page::Directory,w,cx))))
+                .when_some(if let Directory::Fixed(path)=&o.directory{Some(path)}else{None},|s,path|s.child(current(Some(path),"")))
                 .child(row().child(choose())))
             },
             Page::Instances => {

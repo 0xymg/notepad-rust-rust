@@ -34,6 +34,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.55
+
+- Drag **Style Configurator** by its title bar to see the text beneath it. It remembers its own position in each editor window. At narrow widths the language and style lists share a row above the preview.
+- **Remember last used directory** now follows **Save a Copy As** without changing the open document. Preferences shows the remembered folder.
+- Reopening files that already have tabs no longer creates an empty extra window when new-window routing is enabled.
+
 ## What's new in 0.9.54
 
 - Turning off large-file restrictions keeps your chosen threshold for the next launch. Preferences shows save errors and reset confirmation below the controls.

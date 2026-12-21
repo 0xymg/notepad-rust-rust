@@ -16,6 +16,13 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
 
+### Style and window checks in 0.9.55
+
+1. Drag **Style Configurator** by its title bar. Verify the pointer stays at the grab point, the dialog stops at the window edges and the close button still works. Reopen it and check that moving Preferences has no effect on its position. Resize to 440 points and check that the lists and color fields remain usable.
+2. In both appearances, import a test theme with a default foreground, a caret color, a lexer keyword and an unknown widget. Verify the preview and unmapped list. Close without applying, then reopen. Import again, apply and relaunch. Check that the saved styles and appearance return.
+3. Select **Remember last used directory**, save a copy elsewhere and check the next Open dialog. Check the original tab path. Repeat in fixed and current document modes. Reopen the app with the same test profile.
+4. Enable new-window routing. Request an already open file, a line position and an open log. Check for stray windows. Request a mix of existing and new files and confirm that only the new files need an additional window.
+
 ### Preferences and viewer checks in 0.9.54
 
 1. Set a 32 MiB restriction and switch it off. Change an individual restriction, the search provider and the additional word characters. Quit and reopen the same test profile. Check that the threshold still reads 32 MiB and the checkbox stays clear. Re-enable it and check the boundary at 32 MiB.

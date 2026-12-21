@@ -22,7 +22,7 @@ const CLASSES: &[(&str, &str, &str)] = &[
     ("", "Default Style", "sample text"),
     ("keyword", "Keyword", "return"),
     ("comment", "Comment", "// example"),
-    ("string", "String", "\"İzmir\""),
+    ("string", "String", "\"İstanbul\""),
     ("number", "Number", "42"),
     ("constant", "Constant", "TRUE"),
     ("function", "Function", "read_file"),
@@ -287,7 +287,12 @@ impl Pad {
         .detach();
     }
 
-    pub(super) fn token_panel(&self, c: chrome::Colors, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn token_panel(
+        &self,
+        c: chrome::Colors,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(form) = self.settings.designer.as_ref() else {
             return div().into_any_element();
         };
@@ -328,13 +333,14 @@ impl Pad {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .w(px(width))
+                .when(compact, |s| s.flex_1().min_w_0())
+                .when(!compact, |s| s.w(px(width)))
                 .child(div().text_color(rgb(c.muted)).child(tr(label)))
         };
         let scroll = |id: &'static str| {
             div()
                 .id(id)
-                .h(px(254.))
+                .h(px(if compact { 123. } else { 254. }))
                 .p_1()
                 .border_1()
                 .border_color(rgb(c.line))
@@ -394,11 +400,14 @@ impl Pad {
         let flags = preview.font.unwrap_or_default();
         let right = div()
             .id("style-details")
-            .max_h(px(280.))
-            .overflow_y_scroll()
+            .when(!compact, |s| {
+                s.max_h(px(280.))
+                    .overflow_y_scroll()
+                    .flex_1()
+                    .min_w(px(280.))
+            })
+            .when(compact, |s| s.w_full().flex_shrink_0())
             .flex()
-            .flex_1()
-            .min_w(px(280.))
             .flex_col()
             .gap_2()
             .child(
@@ -528,7 +537,8 @@ impl Pad {
                 el.child(
                     row()
                         .child(format!(
-                            "Unmapped or merged ({}) · {} / {}",
+                            "{} ({}) · {} / {}",
+                            tr("Unmapped or merged"),
                             form.skipped.len(),
                             form.report_page + 1,
                             pages
@@ -555,10 +565,20 @@ impl Pad {
                         }),
                 )
             });
-        row()
+        div()
+            .flex()
+            .gap_2()
             .items_start()
-            .child(left)
-            .child(middle)
+            .when(compact, |s| s.flex_col())
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .when(compact, |s| s.w_full())
+                    .child(left)
+                    .child(middle),
+            )
             .child(right)
             .into_any_element()
     }

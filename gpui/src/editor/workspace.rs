@@ -152,14 +152,16 @@ impl Pad {
         cx.notify();
     }
 
-    pub(super) fn remember(&mut self, entry: Recent, cx: &mut Context<Self>) {
-        if matches!(
-            self.settings.extra.directory,
-            rspad::recovery::preferences::desktop::Directory::Last
-        ) && let Some(folder) = entry.path.parent()
+    pub(super) fn remember_directory(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        if self.settings.extra.directory == rspad::recovery::preferences::desktop::Directory::Last
+            && self.settings.extra.last.as_deref() != path.parent()
         {
-            self.change_desktop(cx, |opts| opts.last = Some(folder.to_owned()));
+            self.change_desktop(cx, |opts| opts.remember_directory(path));
         }
+    }
+
+    pub(super) fn remember(&mut self, entry: Recent, cx: &mut Context<Self>) {
+        self.remember_directory(&entry.path, cx);
         self.workspace
             .remember(entry, self.settings.prefs.recent_limit);
         self.schedule(cx);
