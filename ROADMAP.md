@@ -1,10 +1,10 @@
 # NotepadRR release plan
 
-**Published** [1.0.0-rc.1 (78)](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.1) · Apple Silicon · macOS 14+ · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
+**Published** [1.0.0-rc.1 (79)](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.1) · Apple Silicon · macOS 14+ · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
 
 ## RC1 release plan
 
-Use build 78 for the first public test. Keep stable update notifications on the stable channel. The historical milestones below document earlier checks. Follow the [open issues](https://github.com/0xymg/notepadrr/issues) for the next round of work.
+Use build 79 for the first public test. Keep stable update notifications on the stable channel. The historical milestones below document earlier checks. Follow the [open issues](https://github.com/0xymg/notepadrr/issues) for the next round of work.
 
 | Priority | Release decision | Evidence or next action |
 | --- | --- | --- |
@@ -204,6 +204,8 @@ Build 72 adds a [repeatable update check](CONTRIBUTING.md#rehearse-updates). The
 - [x] **RC02** Publish the approved GitHub prerelease with the verified DMG, checksum, release notes, known limitations and feedback instructions. Repeat startup and manual update checks against GitHub. Download the published asset, compare the checksum and verify the upgrade from an earlier test candidate. Confirm stable users do not receive RC prompts.
 
 ### Published 2026-12-21
+
+[Build 79](https://github.com/0xymg/notepadrr/commit/a0a6c052363cceb0b1c04cbf956a2fd21cac6d2a) updates the Dock, welcome screen and Finder artwork. The app and both extensions use bundle version 79. Apple accepted the new DMG and its downloaded copy matched the local checksum. Users of build 78 can install the new DMG manually.
 
 [Build 78](https://github.com/0xymg/notepadrr/commit/6f6dcff942dd26b442bb76d1dd00d3c0121fee68) passed Apple notarization. The packaging script verified the ticket and Gatekeeper before moving the release pair to its final destination. The downloaded DMG and checksum matched the original files byte for byte. The app, Finder extension and Quick Look extension matched the tested executable UUIDs, Developer ID team and build numbers.
 

@@ -21,9 +21,9 @@
 
 ## Try the 1.0 release candidate
 
-**[Download NotepadRR 1.0.0-rc.1](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.1/NotepadRR-1.0.0-rc.1-78-arm64-notarized.dmg)** · Apple Silicon · macOS 14 or newer · 20.2 MiB
+**[Download NotepadRR 1.0.0-rc.1 (build 79)](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.1/NotepadRR-1.0.0-rc.1-79-arm64-notarized.dmg)** · Apple Silicon · macOS 14 or newer · 20.3 MiB
 
-[Release notes](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.1) · [SHA-256](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.1/NotepadRR-1.0.0-rc.1-78-arm64-notarized.dmg.sha256) · [Report a bug](https://github.com/0xymg/notepadrr/issues/new?template=report.md) · [Help test](CONTRIBUTING.md#test-a-release-candidate)
+[Release notes](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.1) · [SHA-256](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.1/NotepadRR-1.0.0-rc.1-79-arm64-notarized.dmg.sha256) · [Report a bug](https://github.com/0xymg/notepadrr/issues/new?template=report.md) · [Help test](CONTRIBUTING.md#test-a-release-candidate)
 
 The first public test targets safe saves, session recovery and the familiar Notepad++ editing workflow. Save your documents before upgrading and try the candidate on copies. The DMG is signed with Developer ID and notarized by Apple. See [installation](#install-on-macos) for Finder setup.
 
@@ -44,6 +44,10 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
 ## What's new in 1.0.0-rc.1
+
+Build 79 gives the crab a larger silhouette and a diagonal pencil so it’s easier to spot in the Dock. The welcome screen and Finder menu use the same artwork.
+
+Already using RC1 build 78? Download build 79 and replace the app in **Applications**. Both builds report the same release version, so the update checker won’t prompt you.
 
 When local recovery is unavailable, **Discard and Quit** now checks all windows again. A new window, a changed tab or project, or a pending file operation cancels an outdated confirmation. Review your edits before trying again.
 
