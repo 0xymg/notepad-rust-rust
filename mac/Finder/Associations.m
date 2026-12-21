@@ -1,4 +1,4 @@
-#import <AppKit/AppKit.h>
+#import "WelcomePanel.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 // Resolve only the requested type. A dynamic type is specific to its extension.
@@ -57,6 +57,7 @@ static BOOL isCurrentApp(NSURL *url) {
 @property NSTextField *status;
 @property NSButton *done;
 @property BOOL pending;
+@property BOOL canSetDefaults;
 @end
 
 @implementation NRRAssociations
@@ -68,6 +69,7 @@ static BOOL isCurrentApp(NSURL *url) {
     self.title = @"File Associations";
     self.hidesOnDeactivate = NO;
     self.releasedWhenClosed = NO;
+    self.canSetDefaults = canConfigureCurrentMacApp();
     self.languages = languages;
     self.search = [[NSSearchField alloc] initWithFrame:NSMakeRect(18, 395, 614, 28)];
     self.search.placeholderString = @"Search by extension or language";
@@ -133,6 +135,8 @@ static BOOL isCurrentApp(NSURL *url) {
     self.status.stringValue = self.visibleExtensions.count
         ? [NSString stringWithFormat:@"%lu of %lu extensions", (unsigned long)self.visibleExtensions.count,
            (unsigned long)self.languages.count] : @"No matching extensions";
+    if (!self.canSetDefaults && self.visibleExtensions.count)
+        self.status.stringValue = @"Open NotepadRR from Applications to change defaults.";
     [self.table reloadData];
     if (self.visibleExtensions.count) [self.table scrollRowToVisible:0];
 }
@@ -160,7 +164,7 @@ static BOOL isCurrentApp(NSURL *url) {
             button.identifier = ext;
             button.accessibilityLabel = [NSString stringWithFormat:@"%@ %@", name, button.title];
             button.controlSize = NSControlSizeSmall;
-            button.enabled = type && !current && !self.pending;
+            button.enabled = self.canSetDefaults && type && !current && !self.pending;
             button.toolTip = type ? affectedExtensions(ext, type.tags[UTTagClassFilenameExtension])
                                   : @"macOS did not find a matching document type.";
             return button;
@@ -179,7 +183,7 @@ static BOOL isCurrentApp(NSURL *url) {
 
 - (void)choose:(NSButton *)sender {
     NSString *ext = sender.identifier;
-    if (self.pending || self.attachedSheet || !self.languages[ext]) return;
+    if (!self.canSetDefaults || self.pending || self.attachedSheet || !self.languages[ext]) return;
     UTType *type = fileType(ext);
     if (!type || isCurrentApp([self.workspace URLForApplicationToOpenContentType:type])) {
         [self.table reloadData];

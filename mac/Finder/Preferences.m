@@ -14,7 +14,19 @@ int nrr_finder_enabled(void) {
     return FIFinderSyncController.isExtensionEnabled ? 1 : 0;
 }
 
+static void showInstallHint(NSWindow *window) {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Open NotepadRR from Applications";
+    alert.informativeText = @"Copy NotepadRR to Applications, quit this copy and eject the installer. Open the installed app to set up Finder and file associations.";
+    [alert addButtonWithTitle:@"Continue Editing"];
+    [alert beginSheetModalForWindow:window completionHandler:nil];
+}
+
 void nrr_manage_finder(void) {
+    if (!canConfigureCurrentMacApp()) {
+        if (NSApp.keyWindow && !NSApp.keyWindow.attachedSheet) showInstallHint(NSApp.keyWindow);
+        return;
+    }
     [FIFinderSyncController showExtensionManagementInterface];
 }
 
@@ -25,6 +37,10 @@ int nrr_is_default_text(void) {
 }
 
 void nrr_request_plain_text(void (^completion)(BOOL changed, NSError *error)) {
+    if (!canConfigureCurrentMacApp()) {
+        completion(NO, nil);
+        return;
+    }
     [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:NSBundle.mainBundle.bundleURL
         toOpenContentType:plainText() completionHandler:^(NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -41,6 +57,10 @@ static BOOL tryStartupCheck(void) {
     NSWindow *window = NSApp.keyWindow;
     if (!window.isVisible || window.attachedSheet || window.sheetParent ||
         [window isKindOfClass:NSPanel.class]) return NO;
+    if (!canConfigureCurrentMacApp()) {
+        showInstallHint(window);
+        return YES;
+    }
     if (beginTextSetup(NSUserDefaults.standardUserDefaults, NSBundle.mainBundle.bundleURL)
         && !nrr_is_default_text()) {
         // Give the system consent panel priority over our own welcome sheet.

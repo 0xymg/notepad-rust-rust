@@ -16,6 +16,13 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
 
+### Installation checks in 0.9.52
+
+1. In a disposable macOS login, record the default apps for TXT and CSV. Launch the installer copy. Check that the installation hint can be dismissed and that searching for `.CSV` shows the current handler with changes disabled. Quit and verify both defaults are unchanged.
+2. Copy to Applications, eject the installer and open the installed app. Check the first TXT request and Finder setup. Verify the default after accepting or declining. Reopen to check that the request does not repeat.
+3. Run `python3 scripts/check-installation.py --expect 0.9.52 73`. Both preferred extension paths should point into the installed app. Test all three **New File** choices, **Open with NotepadRR** for TXT and CSV, and a mixed selection including a PNG. Press Space on a Unicode file. A working preview alone does not identify its provider.
+4. Repeat on upgrade and rollback using the corresponding version and build. Restore any changed defaults in the test account.
+
 ### Update checks in 0.9.51
 
 - Run the [controlled download](../CONTRIBUTING.md#rehearse-updates) and verify that a truncated image fails with the original checksum.

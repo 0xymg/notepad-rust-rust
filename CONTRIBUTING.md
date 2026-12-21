@@ -12,6 +12,7 @@ scripts/gpui.sh clippy --locked --all-targets -- -D warnings
 scripts/gpui.sh check --locked --no-default-features
 scripts/gpui.sh test --locked --no-default-features --features editor
 scripts/test-document-actions.sh
+python3 scripts/test-installation.py
 ```
 
 ## Desktop regression checks
@@ -34,6 +35,8 @@ For the CLI, Finder and Quick Look tests, point `NRR_TEST_APP` at a verified cop
 ```
 
 These checks exercise the executable, bundle resources and native test harnesses. Check live extension registration, Finder menus, Quick Look and user defaults separately in a test login.
+
+The installation unit tests simulate PlugInKit records. For the [live installation checks](docs/parity.md#installation-checks-in-0952), run `python3 scripts/check-installation.py --expect 0.9.52 73` from Terminal in the test login, substituting the exact release and build under test. An unavailable PlugInKit connection leaves the check incomplete.
 
 ## Rehearse updates
 

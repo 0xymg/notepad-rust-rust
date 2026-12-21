@@ -69,6 +69,15 @@ int main(int argc, char **argv) {
         [panel choose:button];
         assert(!panel.pending && !panel.mock.writes);
         panel.confirmChange = YES;
+        panel.canSetDefaults = NO;
+        [panel filter];
+        NSButton *blocked = [panel.table viewAtColumn:3 row:0 makeIfNecessary:YES];
+        assert(!blocked.enabled && [panel.status.stringValue containsString:@"Applications"]);
+        [panel choose:blocked];
+        assert(!panel.pending && !panel.mock.writes);
+        panel.canSetDefaults = YES;
+        [panel filter];
+        button = [panel.table viewAtColumn:3 row:0 makeIfNecessary:YES];
         panel.mock.decline = YES;
         [panel choose:button];
         assert(panel.pending && !panel.done.enabled);

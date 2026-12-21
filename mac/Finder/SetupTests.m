@@ -5,6 +5,13 @@ int main(void) {
     NSString *suite = [@"me.ymg.notepadrr.tests." stringByAppendingString:NSUUID.UUID.UUIDString];
     NSUserDefaults *settings = [[NSUserDefaults alloc] initWithSuiteName:suite];
     NSURL *installed = [NSURL fileURLWithPath:@"/Applications/NotepadRR.app"];
+    NSString *identifier = @"me.ymg.notepadrr";
+    assert(canConfigureMac(installed, NO, identifier));
+    assert(!canConfigureMac(installed, YES, identifier));
+    assert(!canConfigureMac(installed, NO, @"me.ymg.notepadrr.check.test-gpui-123"));
+    assert(!canConfigureMac([NSURL fileURLWithPath:@"/Volumes/NotepadRR 0.9.52 (73)/NotepadRR.app"], NO, identifier));
+    assert(!canConfigureMac([NSURL fileURLWithPath:@"/private/tmp/AppTranslocation/uuid/d/NotepadRR.app"], NO, identifier));
+    assert(canConfigureMac([NSURL fileURLWithPath:@"/Volumes/Work/Applications/NotepadRR.app"], NO, identifier));
     assert(!beginTextSetup(settings, [NSURL fileURLWithPath:@"/Volumes/Setup/NotepadRR.app"]));
     assert(!beginTextSetup(settings, [NSURL fileURLWithPath:@"/tmp/NotepadRR.app"]));
     assert(beginTextSetup(settings, installed));

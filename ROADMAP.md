@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** 0.9.51 (72) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Manual installation in a disposable macOS login · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
+**Current build** 0.9.52 (73) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Manual installation in a disposable macOS login · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -134,6 +134,12 @@ Build 72 adds a [repeatable update check](CONTRIBUTING.md#rehearse-updates). The
 - [x] Release the profile lock on close even when a duplicate descriptor remains open. Check that the next writer still has exclusive access.
 - [ ] **R03** Complete manual installation of a verified download in a disposable login and run the live Finder and Quick Look checks under Q03 / R02. Keep public GitHub verification under RC02.
 
+## 0.9.52 — Installation checks and file associations
+
+- [x] Keep file association lookup available on the installer, prevent default changes there and direct Finder setup to the installed copy. Preserve the first-run request for the installed app.
+- [x] Check the expected release and build before querying PlugInKit. Flag mismatched registration versions when present.
+- [ ] **Q03 / R02 / R03** Run the [installed candidate checks](docs/parity.md#installation-checks-in-0952) in a disposable macOS login. Repeat the Finder actions and Space preview after installing, upgrading and rolling back. Confirm the preferred extension paths and the default handler after each change.
+
 ## 1.0.0-rc.1 — Public test
 
 - [ ] **RC01** Review every open ID, list residual differences with impact and obtain a release decision for any deferral. Rebuild and notarize the exact RC artifact. Verify the RC version, numeric bundle versions, signatures and checksum again.
@@ -227,6 +233,7 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | Q02–Q03, R02 partial | 71 | [Graphical launches](PERFORMANCE.md#graphical-launches-on-0950-2026-12-21), selection transfer and rollback | The shell lacked HIServices and pasteboard access. In a separate graphical run the private pasteboard delivered two paths once and rejected replay. Both diagnostic versions read the split session and build 68 restored edits from build 71. Focus passed on seven launches. The clean first launch took 1.35 s. Live installation in a disposable login and matched performance measurements remain open. |
 | R03 partial | 72 | [Controlled delivery](scripts/test-updates.py) and diagnostic window | A local HTTPS download of build 68 passed SHA-256 verification. A truncated copy failed. The downloaded app passed isolated upgrade and rollback from 0.9.46. In Turkish, a manual offline check offered retry, missing checksums suppressed the release link, and a simulated newer release appeared on retry and at startup. At 440 points the older release reported current on demand. Manual installation and public delivery remain open. |
 | Q03, R02 partial | 72 | [Recovery lock](src/recovery.rs) and [upgrade](tests/upgrade.rs) | Reproduced the duplicate descriptor failure and verified exclusive access across close and reopen. The local image passed isolated upgrade and rollback from builds 68 and 71. The installed app was unchanged. |
+| Q03, R02 partial | 73 | [Installation tests](scripts/test-installation.py), native tests and graphical checks | Build 73 passed isolated fresh profile, CLI, Finder, Quick Look, 394 extensions and upgrade and rollback from 68 and 72. Its diagnostic app displayed current TXT and CSV handlers and blocked changes. A private pasteboard test transferred two paths once. On installed build 68, Finder showed all three New File items and the TXT and CSV commands, hid the command on mixed TXT and PNG selection, and displayed Unicode with Space. PlugInKit was unavailable to the shell. The preview provider identity and a live installation of build 73 remain unverified. |
 
 [preRC68]: https://github.com/0xymg/notepadrr/commit/50ff02ada39d1b99692dc396b0ba8063b5a13dda
 [build68]: https://github.com/0xymg/notepadrr/commit/adbba9a4cb6337c5b1adf2cb0be755e0d3cc38c1

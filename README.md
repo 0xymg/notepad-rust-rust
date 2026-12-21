@@ -34,6 +34,11 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.52
+
+- If you launch NotepadRR from the installer, you can still edit and look up file associations. Open the installed copy to change defaults or set up Finder shortcuts.
+- The [installation check](docs/guide.md#finder-integration) can now verify the exact version and build you installed and flag an older extension registration at the same path.
+
 ## What's new in 0.9.51
 
 - Reopening a session no longer has to wait for another process to close an inherited copy of the lock file. A second writer still cannot open an active profile.
