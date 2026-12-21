@@ -7,6 +7,19 @@ use rspad::search::Hit;
 
 const MOVE_BLOCKED: &str = "Finish file operations and close Compare before moving a tab";
 
+type Revisions = (Vec<(EntityId, u64)>, [u64; 3]);
+
+// A discard prompt can outlive edits, project changes and entire windows.
+// Only the exact set of idle windows seen at prompt time can be discarded.
+#[derive(PartialEq, Eq)]
+pub(super) struct QuitSnapshot(Vec<(EntityId, Revisions)>);
+
+impl QuitSnapshot {
+    pub(super) fn permits(&self, current: Option<Self>) -> bool {
+        current.as_ref() == Some(self)
+    }
+}
+
 struct Entry {
     window: AnyWindowHandle,
     view: WeakEntity<Pad>,
@@ -215,7 +228,17 @@ impl Pad {
         self.writing_files || self.peers(cx).iter().any(|p| p.read(cx).writing_files)
     }
 
-    fn revisions(&self) -> (Vec<(EntityId, u64)>, [u64; 3]) {
+    pub(super) fn quit_snapshot(&self, cx: &Context<Self>) -> Option<QuitSnapshot> {
+        let capture =
+            |pad: &Pad, id| (!pad.busy() && !pad.loading()).then(|| (id, pad.revisions()));
+        let mut windows = vec![capture(self, cx.entity_id())?];
+        for peer in self.peers(cx) {
+            windows.push(capture(peer.read(cx), peer.entity_id())?);
+        }
+        Some(QuitSnapshot(windows))
+    }
+
+    fn revisions(&self) -> Revisions {
         (
             self.tabs
                 .iter()
@@ -487,6 +510,27 @@ mod tests {
     use super::needs_window;
     use rspad::cli::Item;
     use std::path::Path;
+
+    #[test]
+    fn discard_confirmation_expires_when_any_window_changes() {
+        use super::{EntityId, QuitSnapshot};
+        let window = |id: u64, revision, project| {
+            (
+                EntityId::from(id),
+                (vec![(EntityId::from(id + 10), revision)], [0, project, 0]),
+            )
+        };
+        let first = window(1, 1, 0);
+        let other = window(2, 3, 1);
+        let approved = QuitSnapshot(vec![first.clone(), other.clone()]);
+        assert!(approved.permits(Some(QuitSnapshot(vec![first.clone(), other.clone()]))));
+        assert!(!approved.permits(None));
+        assert!(!approved.permits(Some(QuitSnapshot(vec![first.clone()]))));
+        for changed in [window(2, 4, 1), window(2, 3, 2), window(3, 3, 1)] {
+            assert!(!approved.permits(Some(QuitSnapshot(vec![first.clone(), changed]))));
+        }
+        assert!(!approved.permits(Some(QuitSnapshot(vec![first, other, window(3, 0, 0)]))));
+    }
 
     #[test]
     fn already_open_batches_do_not_leave_empty_windows() {

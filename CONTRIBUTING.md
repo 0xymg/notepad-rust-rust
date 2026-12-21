@@ -1,5 +1,15 @@
 # Contributing to NotepadRR
 
+## Test a release candidate
+
+You can help without building the app. Pick a [help wanted issue](https://github.com/0xymg/notepadrr/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) and leave a comment with your Mac model, macOS version, NotepadRR build and result. A reproducible failure or a successful check on another Mac is useful.
+
+- Start with a scratch document and a temporary directory. Save important work first. For tests that change defaults or replace the app, use a separate macOS login.
+- When reporting an issue, include exact steps and a small synthetic example. For a layout problem include the language, window size and appearance. Redact personal paths and never submit recovery data.
+- For a fix, reference the issue, add a focused regression test where possible and describe what you verified. Keep unrelated formatting out of the patch.
+
+## Build and test locally
+
 Start with the [macOS build](README.md#build-on-macos). The Rust core and GPUI application have separate manifests and lockfiles. Run these checks from the repository root.
 
 ```sh

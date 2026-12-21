@@ -1,8 +1,14 @@
 # Editor guide
 
-Local development builds for Apple Silicon, macOS 14 or newer. Both use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle displays **NotepadRR** and uses **nrr** as its short name. The app identifier is `me.ymg.notepadrr`.
+NotepadRR runs on Apple Silicon with macOS 14 or newer. Both app builds use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle displays **NotepadRR** and uses **nrr** as its short name. The app identifier is `me.ymg.notepadrr`.
 
 Before switching from `notepad-rust-rust.app`, save any unsaved tabs, quit the old app and disable its Finder extension to prevent duplicate menus. Install `NotepadRR.app` and enable its extension separately. The new app starts with fresh settings and session storage. Your previous profile stays on disk. If you used the old app as your default editor, select NotepadRR again.
+
+### Testing a release candidate
+
+Save important files and quit the editor before upgrading. Existing users can copy `~/Library/Application Support/me.ymg.notepadrr` to a private backup location while the app is closed. The profile may contain unsaved text. Keep it out of issue reports.
+
+If you see **Discard and Quit**, local recovery could not save your edits. Cancel and save your work if you want to keep it. If a document, project or window changes while the confirmation is open, the editor cancels the exit. Review all windows before quitting again.
 
 ### Terminal command
 
@@ -124,7 +130,7 @@ The Finder extension includes the editor's built-in filename extensions. It chec
 
 If shortcuts disappear after an upgrade, run `python3 scripts/check-installation.py` from the project directory in Terminal. Optionally pass the installed app path. The check verifies the bundle and reports the preferred Finder and Quick Look registrations and any additional copies. It changes no settings. A connection error leaves registration unverified.
 
-To check a specific installation, run `python3 scripts/check-installation.py --expect 0.9.56 77` with the release and build you copied. The check stops if a different build is installed. It also reports an outdated extension version when PlugInKit supplies one. A second registration alone is informational if the correct copy is preferred.
+To check a specific installation, run `python3 scripts/check-installation.py --expect 1.0.0-rc.1 78` with the release and build you copied. The check stops if a different build is installed. It also reports an outdated extension version when PlugInKit supplies one. A second registration alone is informational if the correct copy is preferred.
 
 If you open NotepadRR from its disk image, a read-only volume or a temporary macOS App Translocation folder, choose **Continue Editing** to use the editor. You can search file associations and see current defaults. To change them or configure Finder, copy the app to Applications, quit the temporary copy, eject the installer and open the installed copy.
 

@@ -1223,6 +1223,7 @@ Save changes before closing?	Kapatmadan önce değişiklikler kaydedilsin mi?
 Discard	Kaydetme
 Discard unsaved changes and quit?	Kaydedilmemiş değişikliklerden vazgeçip çıkılsın mı?
 Recovery is off or unavailable. Save your changes before quitting.	Kurtarma kapalı veya kullanılamıyor. Çıkmadan önce değişikliklerinizi kaydedin.
+Quit cancelled. Review changes in all windows and try again.	Çıkış iptal edildi. Tüm pencerelerdeki değişiklikleri kontrol edip tekrar deneyin.
 Discard and Quit	Kaydetmeden Çık
 Discard changes in this window?	Bu penceredeki değişikliklerden vazgeçilsin mi?
 Unsaved documents and projects in this window will be removed from recovery.	Bu penceredeki kaydedilmemiş belgeler ve projeler kurtarma kaydından silinecek.

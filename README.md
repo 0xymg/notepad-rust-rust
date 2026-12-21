@@ -18,6 +18,12 @@
   <a href="LICENSE">MIT license</a>
 </p>
 
+## Try the 1.0 release candidate
+
+**Apple Silicon · macOS 14 or newer** · [Releases](https://github.com/0xymg/notepadrr/releases) · [Report a bug](https://github.com/0xymg/notepadrr/issues/new?template=report.md) · [Help test](CONTRIBUTING.md#test-a-release-candidate)
+
+The first public test targets safe saves, session recovery and the familiar Notepad++ editing workflow. Save your documents before upgrading and try the candidate on copies. For the installer, choose the notarized ARM64 DMG and its matching checksum in Releases. See [installation](#install-on-macos) for Finder setup.
+
 ## What can I do with it?
 
 Open a log, pull a few lines into a scratch tab, and compare them with yesterday’s output. Record a repetitive edit as a macro. Quit with ⌘Q and pick up your unsaved tabs when you come back.
@@ -33,6 +39,10 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Clean up a list | **Lines** sorts text or numbers and removes duplicates or blank lines. |
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
+
+## What's new in 1.0.0-rc.1
+
+When local recovery is unavailable, **Discard and Quit** now checks all windows again. A new window, a changed tab or project, or a pending file operation cancels an outdated confirmation. Review your edits before trying again.
 
 ## What's new in 0.9.56
 
@@ -389,7 +399,7 @@ Open the Apple Silicon DMG, drag the app to **Applications**, eject the image an
 
 ## Build on macOS
 
-This project is in **pre-1.0 development**. The build targets Apple Silicon and macOS 14 or newer. Install Rust 1.95 or newer, Python 3 and full Xcode with the Metal toolchain.
+The release candidate targets Apple Silicon and macOS 14 or newer. Install Rust 1.95 or newer, Python 3 and full Xcode with the Metal toolchain.
 
 ```sh
 git clone https://github.com/0xymg/notepadrr.git

@@ -1,6 +1,19 @@
 # NotepadRR release plan
 
-**Current build** 0.9.56 (77) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Manual installation in a disposable macOS login · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** P01–P02, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
+**Release candidate** 1.0.0-rc.1 (78) · Apple Silicon · macOS 14+ · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
+
+## RC1 release plan
+
+Use build 78 for the first public test. Keep stable update notifications on the stable channel. The historical milestones below document earlier checks. Follow the [open issues](https://github.com/0xymg/notepadrr/issues) for the next round of work.
+
+| Priority | Release decision | Evidence or next action |
+| --- | --- | --- |
+| Data integrity | Block on a reproducible lost edit, corrupted save or crash. | Retest stale confirmations, interrupted recovery, large-file writes and rollback on each candidate. |
+| Distribution | Only distribute the notarized DMG and its SHA-256 file. | Require Developer ID, Apple acceptance, a stapled ticket, Gatekeeper approval and matching downloaded files. Keep this release marked as a prerelease. |
+| Compatibility | Invite focused reports on the remaining cross-application workflows. | Test Windows session exchange, binary clipboard, PDF layout, result navigation and macro playback. Escalate data loss immediately. |
+| macOS and UI | Collect results before the stable release. | Check setup in a clean login, Finder and Quick Look, narrow dialogs, localization, performance and preference persistence. |
+
+Third-party plugins and cloud synchronization are outside this milestone. Submit synthetic reproductions using the [bug report template](https://github.com/0xymg/notepadrr/issues/new?template=report.md).
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -166,6 +179,10 @@ Build 72 adds a [repeatable update check](CONTRIBUTING.md#rehearse-updates). The
 
 ## 1.0.0-rc.1 — Public test
 
+- [x] Recheck tab and project revisions in every window before honoring **Discard and Quit**. Cancel the exit if windows change or file operations start.
+- [x] Exercise the 1 GiB multi-range edit, checkpoint recovery and byte verification. Repeat the offline upgrade and rollback check with builds 68, 75 and 77.
+- [x] Run the full and reduced test suites, CLI, Finder, Quick Look, PDF, installation and local HTTPS update checks. Live pasteboard transfer remains open.
+
 - [ ] **RC01** Review every open ID, list residual differences with impact and obtain a release decision for any deferral. Rebuild and notarize the exact RC artifact. Verify the RC version, numeric bundle versions, signatures and checksum again.
 - [ ] **RC02** Publish the approved GitHub prerelease with the verified DMG, checksum, release notes, known limitations and feedback instructions. Repeat startup and manual update checks against GitHub. Download the published asset, compare the checksum and verify the upgrade from an earlier test candidate. Confirm stable users do not receive RC prompts.
 
@@ -268,6 +285,8 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | Q01, Q03 partial | 76 | Rust, GPUI, package checks and local HTTPS update tests | Passed 138 core, 296 editor and 2 grammar tests, 268 plus 2 in the reduced editor and three editor benchmarks. Verified local DMG contents and checksum, CLI, Finder, Quick Look, document actions, offline upgrade and rollback from 68 and 75. Finder cross-board transfer was skipped without a pasteboard server. |
 | P01, D01 partial | 77 | Finder grouping, directory modes and theme XML tests | Checked request order and boundaries, previously open files, copy destinations across mode switches and JavaScript precedence after a palette serialization round trip. Live Finder delivery, the folder picker and both theme appearances still need a graphical check on this build. |
 | Q01, Q03 partial | 77 | Rust, GPUI, package checks and local HTTPS update tests | Passed 139 core, 299 editor and 2 grammar tests, 271 plus 2 in the reduced editor and three editor benchmarks. Verified local DMG contents and checksum, CLI, Finder, Quick Look, document actions, offline upgrade and rollback from 68 and 76. Finder cross-board transfer was skipped without a pasteboard server. |
+| A05, Q01, Q03, R02, R03 partial | 78 | Rust 1.95.0 and Xcode 27.3 on Apple Silicon | 139 core, 300 editor and 2 grammar tests passed. The separate 1 GiB test, 272 reduced editor tests plus 2 grammar tests, three benchmarks and local HTTPS checks passed. Verified 394 Finder associations, Quick Look, document actions, CLI and temporary profile upgrades from 68, 75 and 77. Cross-board transfer requires a graphical pasteboard server. |
+| Q03 | 78 | `discard_confirmation_expires_when_any_window_changes` | Check the window set, document identities, tab and project revisions and pending work again after the discard prompt. The test covers stale revisions, changed windows and busy state. A live multi-window prompt check is still useful. |
 
 [preRC68]: https://github.com/0xymg/notepadrr/commit/50ff02ada39d1b99692dc396b0ba8063b5a13dda
 [build68]: https://github.com/0xymg/notepadrr/commit/adbba9a4cb6337c5b1adf2cb0be755e0d3cc38c1

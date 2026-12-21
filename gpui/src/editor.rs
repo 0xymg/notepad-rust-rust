@@ -1605,7 +1605,7 @@ impl Pad {
             cx.notify();
             return false;
         }
-        if self.loading() {
+        if self.loading() || peers.iter().any(|peer| peer.read(cx).loading()) {
             self.status = "Wait for session restore to finish".into();
             cx.notify();
             return false;
@@ -1613,6 +1613,9 @@ impl Pad {
         if self.flush(cx) || (!self.unsaved() && peers.iter().all(|p| !p.read(cx).unsaved())) {
             return true;
         }
+        let Some(snapshot) = self.quit_snapshot(cx) else {
+            return false;
+        };
         let tr = i18n::labels(self.settings.prefs.turkish);
         let dialog = w.prompt(
             PromptLevel::Warning,
@@ -1623,9 +1626,21 @@ impl Pad {
             &[tr("Cancel"), tr("Discard and Quit")],
             cx,
         );
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |view, cx| {
             if let Ok(1) = dialog.await {
-                cx.update(|cx| cx.quit());
+                let approved = view.update(cx, |pad, cx| {
+                    if snapshot.permits(pad.quit_snapshot(cx)) {
+                        return true;
+                    }
+                    let tr = i18n::labels(pad.settings.prefs.turkish);
+                    pad.status =
+                        tr("Quit cancelled. Review changes in all windows and try again.").into();
+                    cx.notify();
+                    false
+                });
+                if matches!(approved, Ok(true)) {
+                    cx.update(|cx| cx.quit());
+                }
             }
         })
         .detach();
