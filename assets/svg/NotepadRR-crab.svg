@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="884" viewBox="139 162 1000 884" role="img" aria-labelledby="title">
+  <title id="title">NotepadRR · Crab holding a diagonal pencil</title>
+  <g id="crab-pencil" fill="#ff5916" stroke="#100f10" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <g id="legs">
+      <g id="left-legs">
+        <path d="M383 695C289 614 141 722 198 857Q201 866 204 854C220 780 277 724 350 721Z"/>
+        <path d="M392 719C307 682 210 771 260 885Q264 893 267 882C281 804 328 775 399 752Z"/>
+        <path d="M457 739C365 706 305 805 341 907Q345 918 350 905C366 826 407 805 480 783Z"/>
+      </g>
+      <g id="right-legs">
+        <path d="M887 702C999 612 1110 760 1042 876Q1036 883 1035 870C1028 789 962 728 880 721Z"/>
+        <path d="M820 720C937 661 1017 809 954 914Q947 924 946 908C940 827 886 770 802 755Z"/>
+        <path d="M742 746C850 690 944 830 870 925Q862 935 862 918C862 837 800 792 730 780Z"/>
+        <path d="M673 761C766 712 873 828 783 928Q774 937 776 919C783 835 737 797 662 788Z"/>
+      </g>
+    </g>
+    <g id="crab">
+      <path id="shell" d="M627 194C642 194 650 222 682 280L730 239Q761 212 768 254L779 315L841 290Q882 274 874 318L862 382L925 375Q969 369 950 408L921 466L985 478Q1030 487 1002 516L957 558L991 586Q1025 613 982 633L929 662C899 740 782 811 627 811C472 811 355 740 325 665L248 629Q208 611 245 588L293 558L251 516Q222 487 267 478L330 466L302 408Q282 366 327 374L389 382L379 318Q371 270 414 289L475 315L486 254Q493 211 524 239L571 280C604 222 612 194 627 194Z"/>
+      <g id="eyes" fill="#fff">
+        <ellipse cx="527" cy="480" rx="100" ry="108"/>
+        <ellipse cx="727" cy="480" rx="100" ry="108"/>
+        <g fill="#140f12" stroke="none">
+          <ellipse cx="564" cy="486" rx="21" ry="22"/>
+          <ellipse cx="690" cy="486" rx="21" ry="22"/>
+        </g>
+      </g>
+      <path id="smile" fill="none" d="M566 630C585 681 666 681 687 630"/>
+    </g>
+    <path id="left-arm" d="M349 874C287 806 291 722 368 681C419 654 464 687 467 736L410 845Z"/>
+    <g id="pencil" transform="translate(234 962) rotate(-22.7)">
+      <path id="barrel" fill="#ffdf12" d="M89-53H824L940 0L824 53H89Z"/>
+      <path id="facet" fill="#ffb823" stroke="none" d="M90 19H828V46H90Z"/>
+      <path id="ridge" fill="none" stroke-width="10" d="M95-17H824"/>
+      <path id="eraser" fill="#ff89a9" d="M45-53H0A53 53 0 0 0 0 53H45Z"/>
+      <path id="ferrule" fill="#d9dfe6" d="M32-53Q27 0 32 53H99Q94 0 99-53Z"/>
+      <path fill="none" stroke-width="9" d="M65-53Q60 0 65 53"/>
+      <path id="wood" fill="#ffe5c7" d="M824-53L940 0L824 53Q830 0 824-53Z"/>
+      <path id="graphite" fill="#181318" d="M897-19L940 0L897 19Z"/>
+    </g>
+    <g id="claws">
+      <path id="left-claw" d="M550 846C560 763 469 685 404 737C315 809 389 935 486 935Q514 935 502 907C492 882 472 833 472 821Q471 806 486 817L536 856Q548 866 550 846Z"/>
+      <path id="right-claw" d="M754 685C768 600 881 569 925 644C962 710 897 782 821 782Q798 783 806 762L831 691Q835 679 822 683L775 704Q750 714 754 685Z"/>
+    </g>
+  </g>
+</svg>

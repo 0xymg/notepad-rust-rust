@@ -10,6 +10,8 @@
 /assets/*.zip
 /assets/svg/*
 !/assets/svg/ferris-pencil.svg
+!/assets/svg/AppIcon.svg
+!/assets/svg/NotepadRR-crab.svg
 __pycache__/
 *.pyc
 .env

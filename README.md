@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/svg/ferris-pencil.svg" width="270" alt="An orange crab balancing on a pencil">
+  <img src="assets/AppIcon.png" width="144" height="144" alt="NotepadRR, an orange crab holding a yellow pencil">
 </p>
 
 <h1 align="center">NotepadRR</h1>
@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="#try-the-10-release-candidate">Download</a> ·
   <a href="#build-on-macos">Build</a> ·
   <a href="docs/guide.md">Editor guide</a> ·
   <a href="ROADMAP.md">Release plan</a> ·
@@ -45,6 +46,13 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 ## What's new in 1.0.0-rc.1
 
 When local recovery is unavailable, **Discard and Quit** now checks all windows again. A new window, a changed tab or project, or a pending file operation cancels an outdated confirmation. Review your edits before trying again.
+
+## Help translate NotepadRR
+
+Pick a language from [European languages](https://github.com/0xymg/notepadrr/issues/21) or [Asian languages](https://github.com/0xymg/notepadrr/issues/22). A first contribution can be as small as the [12 labels in this sample](docs/examples/de.tsv). Keep the English column and translate the second column. You can try your file in **Settings → Preferences → General → Interface language → Import language TSV…**.
+
+<details>
+<summary>Earlier releases · 0.9.56 through 0.9.4</summary>
 
 ## What's new in 0.9.56
 
@@ -390,6 +398,8 @@ Bookmark All adds to existing bookmarks. [The bookmark guide](docs/guide.md#book
 
 Suggestions come from nearby words and local keyword lists. No language server or account is required. The [language tools guide](docs/guide.md#language-tools-in-094) explains XML compatibility and how to change the suggestion threshold.
 
+</details>
+
 ## Install on macOS
 
 Open the Apple Silicon DMG, drag the app to **Applications**, eject the image and launch the installed copy. Local builds use an ad hoc signature. The release script labels a DMG `-notarized` only after Apple accepts it and the stapled ticket passes validation.
@@ -439,5 +449,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to run tests or add a language. If someth
 We’re bringing [Notepad++](https://github.com/notepad-plus-plus/notepad-plus-plus) to the Mac with an independent Rust implementation. This project is unaffiliated with the Notepad++ team.
 
 The editor uses [GPUI](https://www.gpui.rs/), [GPUI Component](https://github.com/longbridge/gpui-component), [Tree-sitter](https://tree-sitter.github.io/tree-sitter/) and [Syntect](https://github.com/trishume/syntect). The crab is a nod to [Ferris](https://rustacean.net/), the Rust community mascot.
+
+The [app icon](assets/svg/AppIcon.svg) and [crab illustration](assets/svg/NotepadRR-crab.svg) are available as editable SVGs.
 
 The project’s source code is available under the [MIT license](LICENSE). Dependencies retain their respective licenses.
