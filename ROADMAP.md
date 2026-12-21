@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Release candidate** 1.0.0-rc.1 (78) · Apple Silicon · macOS 14+ · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
+**Published** [1.0.0-rc.1 (78)](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.1) · Apple Silicon · macOS 14+ · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
 
 ## RC1 release plan
 
@@ -16,6 +16,23 @@ Use build 78 for the first public test. Keep stable update notifications on the 
 Third-party plugins and cloud synchronization are outside this milestone. Submit synthetic reproductions using the [bug report template](https://github.com/0xymg/notepadrr/issues/new?template=report.md).
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
+
+## Community checks for the stable release
+
+Use the linked issues to report progress. The checklists below preserve the original acceptance criteria.
+
+| Original checks | GitHub issue |
+| --- | --- |
+| V01 | [#1 · Check split sessions and cloned tabs against Windows Notepad++](https://github.com/0xymg/notepadrr/issues/1) |
+| V02 | [#2 · Verify binary clipboard round trips with a second macOS app](https://github.com/0xymg/notepadrr/issues/2) |
+| V03, A07 | [#3 · Compare Print Preview with exported PDF for Unicode selections](https://github.com/0xymg/notepadrr/issues/3) |
+| V04, A01–A03 | [#4 · Exercise Search Results with unsaved edits and interrupted searches](https://github.com/0xymg/notepadrr/issues/4) |
+| A04 | [#5 · Check macro cancellation and per-tab Undo across multiple windows](https://github.com/0xymg/notepadrr/issues/5) |
+| A05 | [#6 · Test large-file edits and recovery on a constrained scratch volume](https://github.com/0xymg/notepadrr/issues/6) |
+| V05, V06 | [#7 · Review Turkish dialogs, keyboard navigation and narrow-window layout](https://github.com/0xymg/notepadrr/issues/7) |
+| P01, P02, D01, A07 | [#8 · Verify preferences, external viewers and theme imports after relaunch](https://github.com/0xymg/notepadrr/issues/8) |
+| Q03, R02, R03 | [#9 · Verify Finder, Quick Look and file associations after a clean install or upgrade](https://github.com/0xymg/notepadrr/issues/9) |
+| Q02 | [#10 · Measure launch, first input and scrolling on Apple Silicon](https://github.com/0xymg/notepadrr/issues/10) |
 
 ## How to continue
 
@@ -114,7 +131,7 @@ Complete the outstanding interactive P01–P02, D01 and V01–V06 cases above. C
 
 ## 0.9.47 — Distribution rehearsal
 
-- [ ] **R01** Use [the packaging script](scripts/package-dmg.sh) and [notarization script](scripts/notarize.sh) for an authorized Developer ID build. Verify the app, both extensions, bundle versions, entitlements, ticket, stapling, Gatekeeper and checksum on the downloaded image.
+- [x] **R01** Use [the packaging script](scripts/package-dmg.sh) and [notarization script](scripts/notarize.sh) for an authorized Developer ID build. Verify the app, both extensions, bundle versions, entitlements, ticket, stapling, Gatekeeper and checksum on the downloaded image.
 - [ ] **R02** Install cleanly and upgrade from the previous build with a disposable profile. Check drafts, preferences, shortcuts, associations and extension registration. Rehearse rollback without overwriting the test profile.
 - [ ] **R03** Test startup and manual checks against a controlled release feed with a real DMG. Verify stable/RC filtering, missing assets, offline retry, download and manual installation. Track the separate public-feed check under RC02.
 
@@ -183,12 +200,20 @@ Build 72 adds a [repeatable update check](CONTRIBUTING.md#rehearse-updates). The
 - [x] Exercise the 1 GiB multi-range edit, checkpoint recovery and byte verification. Repeat the offline upgrade and rollback check with builds 68, 75 and 77.
 - [x] Run the full and reduced test suites, CLI, Finder, Quick Look, PDF, installation and local HTTPS update checks. Live pasteboard transfer remains open.
 
-- [ ] **RC01** Review every open ID, list residual differences with impact and obtain a release decision for any deferral. Rebuild and notarize the exact RC artifact. Verify the RC version, numeric bundle versions, signatures and checksum again.
-- [ ] **RC02** Publish the approved GitHub prerelease with the verified DMG, checksum, release notes, known limitations and feedback instructions. Repeat startup and manual update checks against GitHub. Download the published asset, compare the checksum and verify the upgrade from an earlier test candidate. Confirm stable users do not receive RC prompts.
+- [x] **RC01** Review every open ID, list residual differences with impact and obtain a release decision for any deferral. Rebuild and notarize the exact RC artifact. Verify the RC version, numeric bundle versions, signatures and checksum again.
+- [x] **RC02** Publish the approved GitHub prerelease with the verified DMG, checksum, release notes, known limitations and feedback instructions. Repeat startup and manual update checks against GitHub. Download the published asset, compare the checksum and verify the upgrade from an earlier test candidate. Confirm stable users do not receive RC prompts.
+
+### Published 2026-12-21
+
+[Build 78](https://github.com/0xymg/notepadrr/commit/6f6dcff942dd26b442bb76d1dd00d3c0121fee68) passed Apple notarization. The packaging script verified the ticket and Gatekeeper before moving the release pair to its final destination. The downloaded DMG and checksum matched the original files byte for byte. The app, Finder extension and Quick Look extension matched the tested executable UUIDs, Developer ID team and build numbers.
+
+The live GitHub release list passed the editor's automatic and manual update logic. The stable endpoint returned 404 as expected for a repository with only a prerelease. Manual installation and live extension registration in a clean login are tracked in [#9](https://github.com/0xymg/notepadrr/issues/9).
+
+DMG SHA-256 `a75a919b63acdd2c8cdf7fa63a57587f93389d718fe4833b9a78d4af8c189338`
 
 ### Pre-RC review of 0.9.47, 2026-12-20
 
-The [rehearsal tests][preRC68] used the notarized Apple Silicon build. The separate RC packaging exercise used a temporary copy with a local signature. No release decision or deferrals are recorded.
+The [rehearsal tests][preRC68] used the notarized Apple Silicon build. The separate RC packaging exercise used a temporary copy with a local signature. The table below records the status at that earlier rehearsal.
 
 | Open IDs | What remains to check | User impact |
 | --- | --- | --- |
@@ -197,7 +222,7 @@ The [rehearsal tests][preRC68] used the notarized Apple Silicon build. The separ
 | V04–V06, A01–A03 | Check result focus, clipboard preservation on failure, path opening, parallel edits, cancellation and dialog clipping at both widths and in both themes. Review remaining untranslated errors. | Users could lose their place in results, copy stale text or miss controls in narrow windows. |
 | A04, A05, A07 | Exercise macro cancellation and per-tab undo, large-file selection across edit windows, virtual space, completion and print controls. | Clone switching in macros remains unsupported. Large-file edits use bounded windows. Verify saved bytes and drafts after real interaction. |
 | Q02–Q03, R02 | Run the [interactive Mac scenarios](docs/parity.md#keep-working-on-macos) in a disposable login. Compare cold and warm launch, typing, scrolling, cancellation and memory with 0.9.36. | Bundle replacement and profile storage tests cannot confirm live extension registration, default apps, window restoration or interactive latency. |
-| R01, R03, RC01–RC02 | Exercise HTTPS delivery with an actual release pair, then obtain a release decision. Sign and notarize the exact approved RC and verify the downloaded assets after publication. | The 0.9.47 ticket only covers that image. No RC has been distributed. |
+| R01, R03, RC01–RC02 | Exercise HTTPS delivery with an actual release pair, then obtain a release decision. Sign and notarize the exact approved RC and verify the downloaded assets after publication. | The 0.9.47 ticket only covers that image. Build 78 has its own ticket as recorded above. |
 
 ## Verification log
 

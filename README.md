@@ -20,9 +20,11 @@
 
 ## Try the 1.0 release candidate
 
-**Apple Silicon · macOS 14 or newer** · [Releases](https://github.com/0xymg/notepadrr/releases) · [Report a bug](https://github.com/0xymg/notepadrr/issues/new?template=report.md) · [Help test](CONTRIBUTING.md#test-a-release-candidate)
+**[Download NotepadRR 1.0.0-rc.1](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.1/NotepadRR-1.0.0-rc.1-78-arm64-notarized.dmg)** · Apple Silicon · macOS 14 or newer · 20.2 MiB
 
-The first public test targets safe saves, session recovery and the familiar Notepad++ editing workflow. Save your documents before upgrading and try the candidate on copies. For the installer, choose the notarized ARM64 DMG and its matching checksum in Releases. See [installation](#install-on-macos) for Finder setup.
+[Release notes](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.1) · [SHA-256](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.1/NotepadRR-1.0.0-rc.1-78-arm64-notarized.dmg.sha256) · [Report a bug](https://github.com/0xymg/notepadrr/issues/new?template=report.md) · [Help test](CONTRIBUTING.md#test-a-release-candidate)
+
+The first public test targets safe saves, session recovery and the familiar Notepad++ editing workflow. Save your documents before upgrading and try the candidate on copies. The DMG is signed with Developer ID and notarized by Apple. See [installation](#install-on-macos) for Finder setup.
 
 ## What can I do with it?
 
