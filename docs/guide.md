@@ -118,6 +118,10 @@ For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepa
 
 ## Finder integration
 
+The Finder extension includes the editor's built-in filename extensions. It checks them without opening the selected files, then falls back to macOS text types and known names such as `Makefile`. Selecting a folder or mixing a text file with an unsupported file hides the command. Custom language definitions in your editor profile do not change the bundled list.
+
+If shortcuts disappear after an upgrade, run `python3 scripts/check-installation.py` from the project directory in Terminal. Optionally pass the installed app path. The check verifies the bundle and reports the preferred Finder and Quick Look registrations and any additional copies. It changes no settings. A connection error leaves registration unverified. Eject any old installers when safe, launch the installed copy and recheck. Confirm **New File** on a folder background, **Open with NotepadRR** on a single TXT or CSV and the preview with Space.
+
 Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the app and both extensions are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
 
 On first launch from Applications after installing or upgrading to 0.9.13, NotepadRR requests the plain text association from macOS once. If Finder shortcuts are enabled and NotepadRR is already your default text editor, the setup sheet stays hidden, even on first launch. Otherwise **Welcome to NotepadRR** introduces two independent settings.
@@ -192,7 +196,7 @@ bash scripts/verify-release.sh /path/to/NotepadRR-0.9.47-68-arm64-notarized.dmg 
 
 The check compares the filename and checksum, validates the outer signature, ticket and Gatekeeper assessment, mounts the image read-only and verifies both extensions and the app. It does not open the editor.
 
-Rehearse an upgrade with two trusted bundles in a temporary directory. The test uses a disposable home for the CLI and the current Rust recovery store for both profile snapshots. Live Finder registration, user defaults and graphical session restoration need a separate Mac test.
+Rehearse an upgrade with two trusted bundles in a temporary directory. The test uses a disposable home for the CLI and the current Rust recovery store for both profile snapshots. It preserves the edited profile separately, restores the old app and original profile, then switches back to the candidate and checks the newer edits. Live Finder registration, user defaults and graphical session restoration need a separate Mac test.
 
 ```sh
 NRR_UPGRADE_FROM=/path/to/previous/NotepadRR.app \

@@ -34,6 +34,11 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.50
+
+- Finder now checks the same 394 built-in extensions as the editor, including uppercase filenames. The shortcut can recognize a supported file even when macOS has no type information for it.
+- If Finder shortcuts disappear after an upgrade, the [installation check](docs/guide.md#finder-integration) reports which app copy macOS prefers for each extension.
+
 ## What's new in 0.9.49
 
 - Draft recovery keeps the last usable copies if a window reports an invalid tab or file path. If turning recovery off was interrupted, turning it back on finishes clearing the old drafts first.

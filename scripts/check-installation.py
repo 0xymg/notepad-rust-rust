@@ -1,0 +1,68 @@
+"""Read-only check of the installed app and PlugInKit's preferred extension paths."""
+import argparse
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+
+
+def matches(identifier, duplicates=False):
+    flags = "-mDvv" if duplicates else "-mvv"
+    result = subprocess.run(
+        ["/usr/bin/pluginkit", flags, "-i", identifier],
+        capture_output=True, text=True, timeout=15, check=True,
+    )
+    return result.stdout
+
+
+def paths(output):
+    return {Path(p).resolve() for p in re.findall(r"^\s*Path\s*=\s*(/.+?\.appex)\s*$", output, re.M)}
+
+
+def check_extension(expected, identifier):
+    preferred = matches(identifier)
+    others = paths(matches(identifier, duplicates=True)) - {expected}
+    for path in sorted(others):
+        print(f"Additional registration for {identifier} at {path}")
+    selected = paths(preferred)
+    if selected != {expected}:
+        print(f"Expected {expected}, found {', '.join(map(str, sorted(selected))) or 'no registration'}")
+        return False
+    if re.search(r"^\s*-\s*" + re.escape(identifier) + r"(?=\s|\()", preferred, re.M):
+        print(f"Disabled in System Settings — {identifier}")
+        return False
+    print(f"Preferred registration matches {expected}")
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", nargs="?", type=Path, default=Path("/Applications/NotepadRR.app"))
+    args = parser.parse_args()
+    app = args.app.resolve()
+    try:
+        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        version, build = info["NRRReleaseVersion"], info["CFBundleVersion"]
+    except (OSError, KeyError, plistlib.InvalidFileException) as error:
+        parser.error(f"Cannot read the installed NotepadRR version at {app} ({error})")
+    verified = subprocess.run([sys.executable, Path(__file__).with_name("verify-bundle.py"),
+                               app, version, build])
+    if verified.returncode:
+        raise SystemExit(verified.returncode)
+    ok = True
+    for name, suffix in (("NotepadRR", "finder"), ("NotepadRRPreview", "quicklook")):
+        expected = (app / "Contents/PlugIns" / (name + ".appex")).resolve()
+        try:
+            ok &= check_extension(expected, "me.ymg.notepadrr." + suffix)
+        except (OSError, subprocess.SubprocessError) as error:
+            detail = str(getattr(error, "stderr", None) or error).strip()
+            print(f"Cannot query {suffix} in this session — {detail}")
+            ok = False
+    if not ok:
+        raise SystemExit(1)
+    print("Check Finder menus and Space preview separately in the graphical session.")
+
+
+if __name__ == "__main__":
+    main()

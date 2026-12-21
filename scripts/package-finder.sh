@@ -9,6 +9,7 @@ build=$(plutil -extract CFBundleVersion raw "$info")
 version=$(plutil -extract CFBundleShortVersionString raw "$info")
 release=$(plutil -extract NRRReleaseVersion raw "$info")
 mkdir -p "$plugin/Contents/MacOS" "$plugin/Contents/Resources"
+"$app/Contents/MacOS/$name" --list-file-associations > "$plugin/Contents/Resources/TextExtensions.json"
 sips -z 32 32 assets/AppIcon.png --out "$plugin/Contents/Resources/MenuIcon.png" >/dev/null
 xcrun clang -Os -Wall -Werror -fobjc-arc -fblocks -fapplication-extension \
     -mmacosx-version-min=14.0 -framework AppKit -framework Foundation \

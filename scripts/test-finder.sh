@@ -10,10 +10,12 @@ trap 'rm -rf "$stage"' EXIT
 contents="$stage/MenuTest.app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp "$icon" "$contents/Resources/"
+cp "$(dirname "$icon")/TextExtensions.json" "$contents/Resources/"
 xcrun clang -Wall -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
     -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
     -framework FinderSync mac/Finder/MenuIconTests.m mac/Finder/Selection.m -o "$contents/MacOS/MenuTest"
-"$contents/MacOS/MenuTest"
+"$app/Contents/MacOS/$(cat PRODUCT_NAME)" --list-file-associations > "$stage/extensions.json"
+"$contents/MacOS/MenuTest" "$stage/extensions.json"
 xcrun clang -Wall -Wextra -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
     -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
     -framework FinderSync mac/Finder/SetupTests.m mac/Finder/WelcomePanel.m mac/Finder/Preferences.m -o "$stage/SetupTests"
@@ -21,7 +23,6 @@ xcrun clang -Wall -Wextra -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 
 xcrun clang -Wall -Wextra -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
     -framework Foundation -framework AppKit mac/Finder/SelectionTests.m -o "$stage/SelectionTests"
 "$stage/SelectionTests"
-"$app/Contents/MacOS/$(cat PRODUCT_NAME)" --list-file-associations > "$stage/extensions.json"
 xcrun clang -Wall -Wextra -Werror -fobjc-arc -fblocks -mmacosx-version-min=14.0 \
     -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
     mac/Finder/AssociationTests.m -o "$stage/AssociationTests"

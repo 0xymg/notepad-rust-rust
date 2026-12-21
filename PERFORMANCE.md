@@ -4,6 +4,17 @@ Local MacBook Pro, Apple M3 Pro, 18 GB RAM, arm64, macOS 27.3 (26C62), SDK 26.1,
 
 80d2b40d302e3c377e64b32e5a2c12a57a419d1a2dd28c91bf9dbcf7876539da  dist/rustpad.app/Contents/MacOS/rustpad
 
+## Graphical launches on 0.9.50, 2026-12-21
+
+The local build 71 diagnostic app recorded focus at initialization and the first frame callback on all seven launches. The first launch with an empty profile at 1,000 points took 1,353.645 ms to reach the callback. The next six restored two unsaved tabs in split view, first at 440 points and then at 1,000 points.
+
+| Width in points | Run 1 (ms) | Run 2 (ms) | Run 3 (ms) | Median (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 440 | 320.310 | 308.348 | 169.499 | 308.348 |
+| 1,000 | 272.327 | 254.987 | 165.615 | 254.987 |
+
+The [probe](scripts/gpui-probe.py) validated the seven in-process samples with `--collect-only`. The command-line launch test could not reach HIServices. These graphical launches used a different session and workload from the build 68 suite. Repeat the empty-profile measurement under controlled conditions before drawing conclusions about the slower first launch.
+
 ## Log monitoring on 0.9.49, 2026-12-21
 
 The [log benchmark](examples/log_bench.rs) used the same 1 GiB file on one Mac. After one warm-up per version, five rounds in A–B–B–A order yielded ten samples per version. The table shows medians.

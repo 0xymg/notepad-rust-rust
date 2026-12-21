@@ -24,7 +24,7 @@ static NSData *checkImage(MenuIcon icon) {
     return [pixels representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
 
-static void checkSelection(void) {
+static void checkSelection(NSString *registryPath) {
     NSURL *folder = [NSURL fileURLWithPath:@"/tmp" isDirectory:YES];
     NSURL *txt = [folder URLByAppendingPathComponent:@"Preview-İzmir.txt" isDirectory:NO];
     NSURL *csv = [folder URLByAppendingPathComponent:@"Example.csv" isDirectory:NO];
@@ -35,11 +35,33 @@ static void checkSelection(void) {
     assert(!canOpenSelection(@[]));
     assert(!canOpenSelection(@[txt, png]));
     assert(!canOpenSelection(@[folder]));
+    assert(canOpenSelection(@[[folder URLByAppendingPathComponent:@"Makefile" isDirectory:NO]]));
+    assert(!canOpenSelection(@[[folder URLByAppendingPathComponent:@"x.txt" isDirectory:YES]]));
+    NSData *data = [NSData dataWithContentsOfFile:registryPath];
+    NSDictionary *registry = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    assert([registry isKindOfClass:NSDictionary.class] && registry.count);
+    assert([editorExtensions() isEqualToSet:[NSSet setWithArray:registry.allKeys]]);
+    NSMutableArray *missing = [NSMutableArray array];
+    for (NSString *ext in registry) {
+        for (NSString *suffix in @[ext, ext.uppercaseString]) {
+            NSURL *file = [folder URLByAppendingPathComponent:[@"sample." stringByAppendingString:suffix]
+                                                  isDirectory:NO];
+            if (!canOpenSelection(@[file])) {
+                [missing addObject:ext];
+                break;
+            }
+        }
+    }
+    if (missing.count) NSLog(@"%lu Finder extensions missing, including %@", (unsigned long)missing.count,
+        [missing subarrayWithRange:NSMakeRange(0, MIN(10, missing.count))]);
+    assert(!missing.count);
+    NSLog(@"Checked %lu Finder extensions in lower and upper case", (unsigned long)registry.count);
 }
 
-int main(void) {
+int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        checkSelection();
+        assert(argc == 2);
+        checkSelection([NSString stringWithUTF8String:argv[1]]);
         NSLog(@"Finder text selection eligibility passed");
         for (NSString *name in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
             [[NSAppearance appearanceNamed:name] performAsCurrentDrawingAppearance:^{

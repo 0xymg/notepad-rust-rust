@@ -16,6 +16,12 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
 
+### Upgrade checks in 0.9.50
+
+- Start with a clean profile. Install the CLI link and verify the editor opens without drafts. On the old build, create two unsaved tabs in split view. Back up the profile after quitting.
+- Upgrade, edit the second tab, quit and reopen. Keep the new profile separate when restoring the previous app and backup. Confirm that switching back to the candidate recovers the newer text. Check the CLI version, shortcuts and associations at each step.
+- Run the [installation check](guide.md#finder-integration) from the graphical login. Confirm the preferred Finder and Quick Look paths belong to the installed copy. Check both Finder menus, uppercase extensions and Space preview after every switch. Verify that a mixed selection containing a PNG hides the text action.
+
 ### Recovery checks in 0.9.49
 
 - In a disposable profile, put Unicode text in one untitled tab and a different draft in another. Run a saved macro, undo it and split the tabs. Wait for the checkpoint, quit and relaunch. Check both panes, the active tab and the restored count in Turkish.

@@ -16,20 +16,30 @@
     return self;
 }
 
+// Finder's sandbox may not resolve the host's imported UTIs. Use the same
+// built-in suffixes as the editor without opening any of the selected files.
+static NSSet<NSString *> *editorExtensions(void) {
+    static NSSet<NSString *> *extensions;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURL *url = [NSBundle.mainBundle URLForResource:@"TextExtensions" withExtension:@"json"];
+        NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
+        NSDictionary *registry = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        if ([registry isKindOfClass:NSDictionary.class]) extensions = [NSSet setWithArray:registry.allKeys];
+    });
+    return extensions;
+}
+
 static BOOL isText(NSURL *url) {
     if (!url.isFileURL || url.hasDirectoryPath) return NO;
+    if ([editorExtensions() containsObject:url.pathExtension.lowercaseString]) return YES;
+    if ([@[@"Makefile", @"Dockerfile", @"README", @"LICENSE", @".gitignore", @".env"]
+            containsObject:url.lastPathComponent]) return YES;
+    if (!url.pathExtension.length) return NO;
     UTType *type = [UTType typeWithFilenameExtension:url.pathExtension];
     return [type conformsToType:UTTypePlainText] || [type conformsToType:UTTypeSourceCode]
         || [type conformsToType:UTTypeJSON] || [type conformsToType:UTTypeXML]
-        || [type conformsToType:UTTypeHTML] || [type conformsToType:UTTypeDelimitedText]
-        || [@[@"txt", @"text", @"csv", @"tsv", @"json", @"jsonl", @"xml", @"html", @"htm",
-              @"c", @"h", @"cpp", @"hpp", @"m", @"mm", @"swift", @"java", @"cs",
-              @"md", @"markdown", @"log", @"conf", @"cfg", @"ini", @"env", @"yaml", @"yml",
-              @"toml", @"rs", @"sql", @"sh", @"js", @"ts", @"jsx", @"tsx", @"css",
-              @"vue", @"svelte", @"go", @"kt", @"lua", @"py", @"rb", @"diff", @"patch"]
-            containsObject:url.pathExtension.lowercaseString]
-        || [@[@"Makefile", @"Dockerfile", @"README", @"LICENSE", @".gitignore", @".env"]
-            containsObject:url.lastPathComponent];
+        || [type conformsToType:UTTypeHTML] || [type conformsToType:UTTypeDelimitedText];
 }
 
 typedef NS_ENUM(NSInteger, MenuIcon) {
