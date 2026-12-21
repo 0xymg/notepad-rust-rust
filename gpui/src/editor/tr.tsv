@@ -1200,3 +1200,45 @@ Add to	Ekle
 New search	Yeni arama
 Open files	Açık dosyalar
 Saved	Kaydedildi
+Restoring session…	Oturum geri yükleniyor…
+Recovery off	Kurtarma kapalı
+Checkpoint pending…	Kurtarma kaydı bekliyor…
+Local recovery on	Yerel kurtarma açık
+Recovery unavailable	Kurtarma kullanılamıyor
+Recovery failed	Kurtarma kaydı başarısız
+Restored {} unsaved tab(s)	Kaydedilmemiş {} sekme geri yüklendi
+Could not reopen {} file(s)	{} dosya yeniden açılamadı
+Loaded {} session files	Oturumdan {} dosya yüklendi
+Turn on local recovery?	Yerel kurtarma açılsın mı?
+Turn off local recovery?	Yerel kurtarma kapatılsın mı?
+Unsaved tabs will be stored as plain text in your private application support folder.	Kaydedilmemiş sekmeler size özel uygulama destek klasöründe düz metin olarak saklanacak.
+This removes the current and previous checkpoints. Open documents stay in the editor.	Son iki kurtarma kaydı silinecek. Açık belgeler düzenleyicide kalacak.
+Save references to files on disk?	Diskteki dosyaların yolları kaydedilsin mi?
+This session excludes untitled tabs and unsaved edits. Your open documents stay unchanged.	Adsız sekmeler ve kaydedilmemiş değişiklikler oturuma eklenmeyecek. Açık belgeleriniz değişmeyecek.
+Continue	Devam Et
+Save Session	Oturumu Kaydet
+Save changes before closing?	Kapatmadan önce değişiklikler kaydedilsin mi?
+Discard	Kaydetme
+Discard unsaved changes and quit?	Kaydedilmemiş değişikliklerden vazgeçip çıkılsın mı?
+Recovery is off or unavailable. Save your changes before quitting.	Kurtarma kapalı veya kullanılamıyor. Çıkmadan önce değişikliklerinizi kaydedin.
+Discard and Quit	Kaydetmeden Çık
+Discard changes in this window?	Bu penceredeki değişikliklerden vazgeçilsin mi?
+Unsaved documents and projects in this window will be removed from recovery.	Bu penceredeki kaydedilmemiş belgeler ve projeler kurtarma kaydından silinecek.
+Discard and Close	Kaydetmeden Kapat
+Welcome	Hoş geldiniz
+Move tab to window	Sekmeyi pencereye taşı
+Session saved	Oturum kaydedildi
+Could not save session	Oturum kaydedilemedi
+Desktop preferences reset	Masaüstü tercihleri sıfırlandı
+Local copy unavailable	Yerel kopya kullanılamıyor
+Using local settings	Yerel ayarlar kullanılıyor
+Language file unavailable	Dil dosyası kullanılamıyor
+Macro completed · {} run	Makro {} kez çalıştı
+Macro completed · {} runs	Makro {} kez çalıştı
+Macro saved	Makro kaydedildi
+Macro removed	Makro kaldırıldı
+Macro renamed	Makronun adı değiştirildi
+Macro duplicated	Makro çoğaltıldı
+Shortcut saved	Kısayol kaydedildi
+Shortcut cleared	Kısayol kaldırıldı
+Working…	İşleniyor…

@@ -716,11 +716,12 @@ impl Pad {
                 "This removes the current and previous checkpoints. Open documents stay in the editor.",
             )
         };
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let prompt = w.prompt(
             PromptLevel::Warning,
-            question,
-            Some(detail),
-            &["Cancel", "Continue"],
+            tr(question),
+            Some(tr(detail)),
+            &[tr("Cancel"), tr("Continue")],
             cx,
         );
         cx.spawn(async move |view, cx| {
@@ -821,10 +822,16 @@ impl Pad {
                 return;
             }
         };
-        let warn=self.tabs.iter().any(|t|t.file.is_none()||t.dirty()).then(||w.prompt(
-            PromptLevel::Warning,"Save references to files on disk?",
-            Some("This session excludes untitled tabs and unsaved edits. Your open documents stay unchanged."),
-            &["Cancel","Save Session"],cx));
+        let tr = i18n::labels(self.settings.prefs.turkish);
+        let warn = self.tabs.iter().any(|t| t.file.is_none() || t.dirty()).then(|| {
+            w.prompt(
+                PromptLevel::Warning,
+                tr("Save references to files on disk?"),
+                Some(tr("This session excludes untitled tabs and unsaved edits. Your open documents stay unchanged.")),
+                &[tr("Cancel"), tr("Save Session")],
+                cx,
+            )
+        });
         cx.spawn_in(w, async move |view, cx| {
             if let Some(warn) = warn
                 && !matches!(warn.await, Ok(1))

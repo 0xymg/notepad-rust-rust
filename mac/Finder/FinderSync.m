@@ -111,6 +111,12 @@ static NSMenuItem *item(NSString *label, SEL action, MenuIcon icon) {
     return entry;
 }
 
+static BOOL canOpenSelection(NSArray<NSURL *> *urls) {
+    if (!urls.count) return NO;
+    for (NSURL *url in urls) if (!isText(url)) return NO;
+    return YES;
+}
+
 - (NSMenu *)menuForMenuKind:(FIMenuKind)kind {
     FIFinderSyncController *controller = FIFinderSyncController.defaultController;
     NSMenu *menu = [NSMenu new];
@@ -123,9 +129,7 @@ static NSMenuItem *item(NSString *label, SEL action, MenuIcon icon) {
         parent.submenu = sub;
         [menu addItem:parent];
     } else if (kind == FIMenuKindContextualMenuForItems) {
-        NSArray<NSURL *> *urls = controller.selectedItemURLs;
-        if (!urls.count) return nil;
-        for (NSURL *url in urls) if (!isText(url)) return nil;
+        if (!canOpenSelection(controller.selectedItemURLs)) return nil;
         NSString *name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @"NotepadRR";
         NSString *title = [NSString stringWithFormat:@"Open with %@", name];
         [menu addItem:item(title, @selector(openText:), EditorIcon)];
@@ -166,7 +170,7 @@ static NSMenuItem *item(NSString *label, SEL action, MenuIcon icon) {
 - (IBAction)newBlank:(id)sender { [self create:@"blank"]; }
 - (IBAction)openText:(id)sender {
     NSArray<NSURL *> *urls = FIFinderSyncController.defaultController.selectedItemURLs;
-    for (NSURL *url in urls) if (!isText(url)) return;
+    if (!canOpenSelection(urls)) return;
     NSURL *request = NRRPublishSelection(urls);
     if (!request) {
         NSLog(@"NotepadRR could not prepare the Finder selection");

@@ -1128,7 +1128,7 @@ impl Pad {
             Page::Language if self.tabs.is_empty() => centered().child(tr("Open a document to choose its language.")),
             Page::Language => {
                 let t = &self.tabs[self.active];
-                let label = syntax::label(&t.editor.read(cx).language_name());
+                let label = syntax::label(&t.editor.read(cx).language_name(), self.settings.prefs.turkish);
                 centered().child(group("Language Menu").child(tr("Current document"))
                     .child(row().child(syntax::language_button(t,label,w.viewport_size().width < px(760.),cx)))
                     .when(cfg!(feature="syntax"), |p|p.child(row().child(button("Define your language…").on_click(cx.listener(|p,_,w,cx|p.design_language(w,cx)))))))

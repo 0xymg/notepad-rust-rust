@@ -24,8 +24,23 @@ static NSData *checkImage(MenuIcon icon) {
     return [pixels representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
 
+static void checkSelection(void) {
+    NSURL *folder = [NSURL fileURLWithPath:@"/tmp" isDirectory:YES];
+    NSURL *txt = [folder URLByAppendingPathComponent:@"Preview-İzmir.txt" isDirectory:NO];
+    NSURL *csv = [folder URLByAppendingPathComponent:@"Example.csv" isDirectory:NO];
+    NSURL *png = [folder URLByAppendingPathComponent:@"image.png" isDirectory:NO];
+    assert(canOpenSelection(@[txt]));
+    assert(canOpenSelection(@[csv]));
+    assert(canOpenSelection(@[txt, csv]));
+    assert(!canOpenSelection(@[]));
+    assert(!canOpenSelection(@[txt, png]));
+    assert(!canOpenSelection(@[folder]));
+}
+
 int main(void) {
     @autoreleasepool {
+        checkSelection();
+        NSLog(@"Finder text selection eligibility passed");
         for (NSString *name in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
             [[NSAppearance appearanceNamed:name] performAsCurrentDrawingAppearance:^{
                 NSMutableSet *icons = [NSMutableSet set];

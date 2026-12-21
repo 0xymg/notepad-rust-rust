@@ -131,14 +131,21 @@ pub struct Restored {
 
 fn read(path: &Path) -> io::Result<Session<String>> {
     let session: Session<String> = serde_json::from_slice(&fs::read(path)?)?;
-    let invalid = |session: &Session<String>| {
+    validate_session(&session)?;
+    Ok(session)
+}
+
+// A checkpoint must satisfy the same invariants as the reader before it can
+// replace either recovery file, including on an explicit purge.
+fn validate_session<T>(session: &Session<T>) -> io::Result<()> {
+    let invalid = |session: &Session<T>| {
         session.active >= session.tabs.len().max(1)
             || session
                 .tabs
                 .iter()
                 .any(|t| t.file.as_ref().is_some_and(|s| !s.path().is_absolute()))
     };
-    if invalid(&session)
+    if invalid(session)
         || session
             .windows
             .iter()
@@ -146,7 +153,7 @@ fn read(path: &Path) -> io::Result<Session<String>> {
     {
         return Err(io::Error::other("Invalid session metadata"));
     }
-    Ok(session)
+    Ok(())
 }
 
 fn remove(path: &Path) -> io::Result<()> {
@@ -221,6 +228,10 @@ impl Store {
         if generation <= *last {
             return Ok(());
         }
+        validate_session(&state)?;
+        if self.dir.join("disabled").try_exists()? {
+            return Err(io::Error::other("Recovery is disabled"));
+        }
         let mut temp = NamedTempFile::new_in(&self.dir)?;
         fn materialize<T: ToString>(state: Session<T>) -> Session<String> {
             Session {
@@ -286,12 +297,20 @@ impl Store {
         }
         *last = generation;
         let marker = self.dir.join("disabled");
-        if enabled {
-            remove(&marker)?;
-        } else {
+        if enabled && !marker.try_exists()? {
+            return Ok(());
+        }
+        if !enabled {
             File::create(&marker)?.sync_all()?;
-            remove(&self.dir.join(PREVIOUS))?;
-            remove(&self.dir.join(CURRENT))?;
+            File::open(&self.dir)?.sync_all()?;
+        }
+        // A crash during disable can leave both drafts behind. Keep the
+        // marker until their removal is durable, even on a later enable.
+        remove(&self.dir.join(PREVIOUS))?;
+        remove(&self.dir.join(CURRENT))?;
+        if enabled {
+            File::open(&self.dir)?.sync_all()?;
+            remove(&marker)?;
         }
         File::open(&self.dir)?.sync_all()
     }
@@ -442,7 +461,9 @@ mod tests {
         let mut broken = sample("bad");
         broken.windows.push(sample("invalid"));
         broken.windows[0].active = 99;
-        store.checkpoint(3, broken, false).unwrap();
+        // Simulate corruption on disk independently of the writer's checks.
+        store.checkpoint(3, sample("latest"), false).unwrap();
+        fs::write(root.join(CURRENT), serde_json::to_vec(&broken).unwrap()).unwrap();
         drop(store);
         let reopened = Store::open(root).unwrap();
         assert!(reopened.fallback);
@@ -599,12 +620,71 @@ mod tests {
     }
 
     #[test]
+    fn invalid_window_cannot_replace_the_last_usable_checkpoint() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(tmp.path().into()).unwrap().store;
+        store.checkpoint(1, sample("first"), false).unwrap();
+        store.checkpoint(2, sample("second"), false).unwrap();
+        let mut bad = sample("third");
+        let mut peer = sample("other");
+        peer.active = peer.tabs.len();
+        bad.windows.push(peer);
+        assert!(store.checkpoint(3, bad, true).is_err());
+        assert_eq!(
+            read(&tmp.path().join(CURRENT)).unwrap().tabs[1]
+                .draft
+                .as_deref(),
+            Some("second")
+        );
+        assert_eq!(
+            read(&tmp.path().join(PREVIOUS)).unwrap().tabs[1]
+                .draft
+                .as_deref(),
+            Some("first")
+        );
+        store.checkpoint(3, sample("retry"), false).unwrap();
+        drop(store);
+        assert_eq!(
+            Store::open(tmp.path().into()).unwrap().session.tabs[1]
+                .draft
+                .as_deref(),
+            Some("retry")
+        );
+    }
+
+    #[test]
+    fn interrupted_disable_does_not_resurrect_discarded_drafts_on_enable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || Store::open(tmp.path().into()).unwrap();
+        let store = open().store;
+        store.checkpoint(1, sample("old"), false).unwrap();
+        store.checkpoint(2, sample("new"), false).unwrap();
+        drop(store);
+        // Interrupted after the disable marker reached disk but before cleanup.
+        fs::write(tmp.path().join("disabled"), []).unwrap();
+        let restored = open();
+        assert!(!restored.enabled);
+        assert!(restored.store.checkpoint(1, sample("late"), false).is_err());
+        restored.store.set_enabled(2, true).unwrap();
+        drop(restored);
+        let fresh = open();
+        assert!(fresh.enabled);
+        assert!(fresh.session.tabs.is_empty());
+        assert!(!tmp.path().join(PREVIOUS).exists());
+    }
+
+    #[test]
     fn killed_after_checkpoint() {
         const KEY: &str = "RSPAD_TEST_CHILD_TEMP";
         const BODY: &str = "İzmir\r\n🦀e\u{301}";
         if let Some(dir) = std::env::var_os(KEY) {
             let store = Store::open(PathBuf::from(dir)).unwrap().store;
-            store.checkpoint(1, sample(BODY), false).unwrap();
+            let mut main = sample(BODY);
+            let mut other = sample("二 🦀");
+            other.layout = Some(Layout::Split { left: 0, right: 1 });
+            other.groups.right.push(1);
+            main.windows.push(other);
+            store.checkpoint(1, main, false).unwrap();
             // The test child alone terminates here, without running destructors.
             unsafe {
                 libc::raise(libc::SIGKILL);
@@ -620,6 +700,11 @@ mod tests {
         assert_eq!(status.signal(), Some(libc::SIGKILL));
         let state = Store::open(tmp.path().into()).unwrap().session;
         assert_eq!(state.active, 1);
+        assert_eq!(state.windows.len(), 1);
+        let other = &state.windows[0];
+        assert_eq!(other.layout, Some(Layout::Split { left: 0, right: 1 }));
+        assert_eq!(other.groups.right, vec![1]);
+        assert_eq!(other.tabs[other.active].draft.as_deref(), Some("二 🦀"));
         assert_eq!(state.tabs[0].draft.as_deref(), Some(""));
         let tab = &state.tabs[state.active];
         assert_eq!(tab.draft.as_deref(), Some(BODY));

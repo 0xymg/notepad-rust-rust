@@ -225,7 +225,8 @@ impl Pad {
                         .and_then(|f| f.path().parent())
                         .map(|p| p.display().to_string())
                         .unwrap_or_default(),
-                    kind: syntax::label(&state.language_name()).to_string(),
+                    kind: syntax::label(&state.language_name(), self.settings.prefs.turkish)
+                        .to_string(),
                     size: page.map_or_else(|| state.text().len() as u64, |p| p.size),
                     modified: t.file.as_ref().and_then(Source::modified_time),
                 }

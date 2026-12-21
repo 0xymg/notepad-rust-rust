@@ -127,7 +127,12 @@ fn localize(menu: &mut Menu, turkish: bool) {
         match item {
             MenuItem::Submenu(sub) => localize(sub, turkish),
             MenuItem::Action { name, action, .. }
-                if !action.as_any().is::<syntax::SetLanguage>()
+                if action
+                    .as_any()
+                    .downcast_ref::<syntax::SetLanguage>()
+                    .is_none_or(|id| {
+                        matches!(id.0.as_ref(), languages::AUTO | languages::PLAIN)
+                    })
                     && !action.as_any().is::<tools::SavedCommand>()
                     && !action.as_any().is::<library::RunSaved>()
                     && !action.as_any().is::<windows::Activate>() =>
@@ -161,6 +166,11 @@ pub(super) fn message(label: &str, turkish: bool) -> String {
         "Enter a byte offset from 0 to {}",
         "Enter a line from 1 to {}",
         "Looking for line {}…",
+        "Restored {} unsaved tab(s)",
+        "Could not reopen {} file(s)",
+        "Loaded {} session files",
+        "Macro completed · {} run",
+        "Macro completed · {} runs",
     ] {
         if let Some((before, after)) = template.split_once("{}")
             && let Some(n) = label
@@ -287,6 +297,30 @@ mod tests {
             "Enter a page from 1 to notes.txt"
         );
     }
+    #[test]
+    fn recovery_and_macro_messages_localize_only_known_fields() {
+        for (en, tr) in [
+            ("Checkpoint pending…", "Kurtarma kaydı bekliyor…"),
+            (
+                "Restored 2 unsaved tab(s)",
+                "Kaydedilmemiş 2 sekme geri yüklendi",
+            ),
+            ("Could not reopen 3 file(s)", "3 dosya yeniden açılamadı"),
+            (
+                "Recovery failed · /tmp/Save.txt",
+                "Kurtarma kaydı başarısız · /tmp/Save.txt",
+            ),
+            ("Macro completed · 1 run", "Makro 1 kez çalıştı"),
+            ("Macro completed · 12 runs", "Makro 12 kez çalıştı"),
+            ("Restored abc unsaved tab(s)", "Restored abc unsaved tab(s)"),
+        ] {
+            assert_eq!(super::message(en, true), tr);
+            assert_eq!(super::message(en, false), en);
+        }
+        assert_eq!(syntax::label("text", true).as_ref(), "Düz Metin");
+        assert_eq!(syntax::label("udl:Plain Text", true).as_ref(), "Plain Text");
+    }
+
     #[test]
     fn numeric_prompts_keep_the_limit_in_an_imported_language() {
         super::install(

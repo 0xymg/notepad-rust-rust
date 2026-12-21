@@ -427,9 +427,10 @@ impl Pad {
                         }
                     })),
             );
-        let control = |title: &'static str, path: &'static str| {
+        let control = |id: &'static str, path: &'static str| {
+            let title = i18n::labels(prefs.turkish)(id);
             div()
-                .id(title)
+                .id(id)
                 .role(Role::Button)
                 .aria_label(title)
                 .cursor_pointer()
@@ -482,7 +483,7 @@ impl Pad {
                     .flex_shrink_0()
                     .px_1()
                     .when(count > 1, |s| {
-                        s.child(control("Previous tab", "icons/chevron-left.svg").on_click(
+                        s.child(control("Previous Tab", "icons/chevron-left.svg").on_click(
                             cx.listener(move |p, _, w, cx| {
                                 if let Some(i) = prev {
                                     p.open_from_strip(side, i, w, cx);
@@ -490,7 +491,7 @@ impl Pad {
                             }),
                         ))
                         .child(
-                            control("Next tab", "icons/chevron-right.svg").on_click(cx.listener(
+                            control("Next Tab", "icons/chevron-right.svg").on_click(cx.listener(
                                 move |p, _, w, cx| {
                                     if let Some(i) = next {
                                         p.open_from_strip(side, i, w, cx);
@@ -500,7 +501,7 @@ impl Pad {
                         )
                     })
                     .child(
-                        control("New tab", "icons/plus.svg").on_click(
+                        control("New Tab", "icons/plus.svg").on_click(
                             cx.listener(move |p, _, w, cx| p.add_from_strip(side, w, cx)),
                         ),
                     ),
@@ -642,7 +643,7 @@ impl Pad {
             .when(!self.panes.comparing() && width >= px(325.), |bar| {
                 bar.child(syntax::language_button(
                     tab,
-                    syntax::label(&state.language_name()),
+                    syntax::label(&state.language_name(), prefs.turkish),
                     width < px(760.),
                     cx,
                 ))

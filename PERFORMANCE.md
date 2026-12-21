@@ -4,6 +4,19 @@ Local MacBook Pro, Apple M3 Pro, 18 GB RAM, arm64, macOS 27.3 (26C62), SDK 26.1,
 
 80d2b40d302e3c377e64b32e5a2c12a57a419d1a2dd28c91bf9dbcf7876539da  dist/rustpad.app/Contents/MacOS/rustpad
 
+## Log monitoring on 0.9.49, 2026-12-21
+
+The [log benchmark](examples/log_bench.rs) used the same 1 GiB file on one Mac. After one warm-up per version, five rounds in A–B–B–A order yielded ten samples per version. The table shows medians.
+
+| Measurement | 0.9.36 | 0.9.49 |
+| --- | ---: | ---: |
+| CPU time for 1,000 snapshots | 39.64 ms | 36.31 ms |
+| CPU time for 10,000 unchanged polls | 22.22 ms | 24.20 ms |
+| Time to cancellation check 129 | 1,955.5 µs | 894 µs |
+| Peak benchmark process RSS | 3.00 MiB | 2.85 MiB |
+
+Idle polling used about 0.20 µs more CPU per call. Each cancellation sample is the median of 21 searches. The amount of work between checks can vary by version. These figures measure the core only. Desktop input latency, scrolling, cancellation after a click and full app memory still need a matched graphical run.
+
 ## Desktop launch on 0.9.47, 2026-12-20
 
 The [desktop suite](scripts/test-desktop.sh) ran the build 68 diagnostic executable three times per width, with a separate temporary home for each width. All six windows had focus at initialization and at the first frame callback. Times are milliseconds from the in-process timer to that callback.

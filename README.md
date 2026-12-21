@@ -34,6 +34,11 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.49
+
+- Draft recovery keeps the last usable copies if a window reports an invalid tab or file path. If turning recovery off was interrupted, turning it back on finishes clearing the old drafts first.
+- Turkish labels now cover recovery status, restored tabs, window prompts, language selection and macro results. Custom language names stay as written.
+
 ## What's new in 0.9.48
 
 - **Move Tab to New Window** carries the open document into the new window. Saved macro shortcuts work there too.

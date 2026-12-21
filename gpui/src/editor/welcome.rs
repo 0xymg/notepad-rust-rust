@@ -210,7 +210,7 @@ impl Pad {
                     .text_center()
                     .text_color(rgb(muted))
                     .text_size(px(13.))
-                    .child(message.to_owned()),
+                    .child(i18n::message(message, self.settings.prefs.turkish)),
             );
         }
         div()

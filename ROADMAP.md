@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** 0.9.48 (69) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Graphical Mac verification and RC decision · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06 · **Public test** 1.0.0-rc.1
+**Current build** 0.9.49 (70) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** 0.9.50 installation and upgrade rehearsal · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06, Q02–Q03 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -111,6 +111,17 @@ On the Mac, moving an unsaved tab to a new window preserved the text in single a
 
 See the [window regression checks](docs/parity.md#window-checks-in-0948). Build 69 now belongs to 0.9.48. Use a higher build number for the actual RC.
 
+## 0.9.49 — Recovery and Turkish editor checks
+
+Two [recovery regressions](docs/parity.md#recovery-checks-in-0949) reproduced before the fix. Invalid metadata could displace a usable checkpoint. An interrupted disable could expose old drafts on re-enable. Both regression tests now pass. The child-process termination test also covers a second window with split panes.
+
+The diagnostic app restored two unsaved tabs in Turkish. Macro playback and Undo worked in the light theme at 1,000 points. The dark theme at 440 points showed the overflow menu, both drafts and the localized close prompt. Cancel kept both drafts. The Replace panel fit at both widths.
+
+## 0.9.50 — Installation and upgrade rehearsal
+
+- [ ] **Q03 / R02** Use a disposable Mac login. Check a fresh installation, upgrade from the notarized build and rollback with a profile backup. Confirm that only the intended copy supplies Finder actions. Check **New File** and **Open with NotepadRR** with the extension enabled, exercise selection transfer and verify Quick Look and default associations after each change.
+- [ ] **Q02 / Q03** Repeat the [desktop suite](scripts/test-desktop.sh) in a graphical login and complete the remaining interactive comparisons.
+
 ## 1.0.0-rc.1 — Public test
 
 - [ ] **RC01** Review every open ID, list residual differences with impact and obtain a release decision for any deferral. Rebuild and notarize the exact RC artifact. Verify the RC version, numeric bundle versions, signatures and checksum again.
@@ -198,6 +209,8 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | RC01 partial | [Pre-RC][preRC68] | Temporary version and build metadata exercise | In an isolated source copy, 1.0.0-rc.1 (69) passed 286 editor and two grammar tests, CLI checks, Finder and Quick Look harnesses apart from the unavailable pasteboard. The three bundles reported marketing version 1.0.0 and full release 1.0.0-rc.1. Offline upgrade from 0.9.47 and rollback passed. No tag or public artifact was created. |
 | Q01 | [68][build68] and [desktop suite][preRC68] | Rust 1.95.0, Apple Clang 17.0.0, Swift 6.2.1, arm64 | The graphical rerun passed the previously skipped Finder test. A second process received both synthetic paths over the private pasteboard and the same request produced no paths on replay. This completes the automated checks listed above for build 68. |
 | Q02 partial | [Desktop suite][preRC68] | [Six diagnostic launches](PERFORMANCE.md#desktop-launch-on-0947-2026-12-20) | Focus passed on all six launches at 1,000 and 440 points. First input, typing, scrolling, cancellation, memory and a matched graphical comparison with 0.9.36 remain open. |
+| Q01 rerun | 70 | Automated checks | 134 core tests plus the 1 GiB fixture, 289 editor and two grammar tests, 261 reduced editor tests, three diagnostic benchmarks, minimal build, Clippy, CLI, native document actions, 394 associations, Finder text selection and icon checks, and Quick Look passed. Verified version 0.9.49 (70) in the local app and both extensions. |
+| Q02–Q03 partial | 70 | [Log benchmark](PERFORMANCE.md#log-monitoring-on-0949-2026-12-21) and graphical checks | The desktop script lacked a pasteboard server and HIServices access. Finder listed 0.9.47 as the TXT default and Space showed the Unicode fixture. The separate extension command was absent on the test TXT. Multiple builds were visible. Extension registration and the active preview provider remain unconfirmed. |
 
 [preRC68]: https://github.com/0xymg/notepadrr/commit/50ff02ada39d1b99692dc396b0ba8063b5a13dda
 [build68]: https://github.com/0xymg/notepadrr/commit/adbba9a4cb6337c5b1adf2cb0be755e0d3cc38c1

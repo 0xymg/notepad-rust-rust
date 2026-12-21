@@ -172,11 +172,14 @@ impl Pad {
             return true;
         }
         let revisions = self.revisions();
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let prompt = w.prompt(
             PromptLevel::Warning,
-            "Discard changes in this window?",
-            Some("Unsaved documents and projects in this window will be removed from recovery."),
-            &["Cancel", "Discard and Close"],
+            tr("Discard changes in this window?"),
+            Some(tr(
+                "Unsaved documents and projects in this window will be removed from recovery.",
+            )),
+            &[tr("Cancel"), tr("Discard and Close")],
             cx,
         );
         cx.spawn_in(w, async move |view, cx| {
@@ -298,19 +301,22 @@ impl Pad {
             self.new_window(Some(id), cx);
             return;
         }
-        let mut names = vec!["Cancel".to_string()];
+        let tr = i18n::labels(self.settings.prefs.turkish);
+        let mut names = vec![tr("Cancel").to_string()];
         names.extend(peers.iter().enumerate().map(|(i, peer)| {
             let p = peer.read(cx);
             format!(
                 "{} · {}",
                 i + 1,
-                p.tabs.get(p.active).map_or("Welcome", |t| t.title.as_str())
+                p.tabs
+                    .get(p.active)
+                    .map_or(tr("Welcome"), |t| t.title.as_str())
             )
         }));
         let labels = names.iter().map(String::as_str).collect::<Vec<_>>();
         let answer = w.prompt(
             PromptLevel::Info,
-            "Move tab to window",
+            tr("Move tab to window"),
             Some(&self.tabs[self.active].title),
             &labels,
             cx,

@@ -16,6 +16,12 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
 
+### Recovery checks in 0.9.49
+
+- In a disposable profile, put Unicode text in one untitled tab and a different draft in another. Run a saved macro, undo it and split the tabs. Wait for the checkpoint, quit and relaunch. Check both panes, the active tab and the restored count in Turkish.
+- Run `cargo test --locked recovery::tests`. Check that invalid window metadata leaves both recovery files intact, an interrupted disable cannot bring discarded drafts back, and a child killed after a checkpoint restores the split window and empty draft.
+- Repeat the desktop test after a forced quit in an isolated login. Check a fresh profile and an upgrade separately.
+
 ### Window checks in 0.9.48
 
 - Restore two unsaved documents. Move one to a new window from its tab menu, run a saved macro by shortcut and undo it. Verify only the moved document changes. Repeat from the right side of a split editor. Quit and confirm each draft appears exactly once in the saved session.

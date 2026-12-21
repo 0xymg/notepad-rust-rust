@@ -56,14 +56,19 @@ fn list(
     w: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
+    let tr = i18n::labels(
+        owner
+            .upgrade()
+            .is_some_and(|p| p.read(cx).settings.prefs.turkish),
+    );
     menu = menu
         .action_context(focus.clone())
         .min_w(px(210.))
-        .menu("Search Languages…", Box::new(ChooseLanguage))
+        .menu(tr("Search Languages…"), Box::new(ChooseLanguage))
         .separator();
     let add = |m: PopupMenu, item: &languages::Mode| {
         m.menu_with_check(
-            item.label,
+            tr(item.label),
             selected.as_ref() == item.id,
             Box::new(SetLanguage(item.id.into())),
         )
@@ -87,17 +92,17 @@ fn list(
     }
     menu = menu
         .separator()
-        .menu("Define your language…", Box::new(DefineLanguage))
+        .menu(tr("Define your language…"), Box::new(DefineLanguage))
         .menu(
-            "Import completion API XML…",
+            tr("Import completion API XML…"),
             Box::new(definitions::Import::Api),
         )
         .menu(
-            "Import Function List XML…",
+            tr("Import Function List XML…"),
             Box::new(definitions::Import::Functions),
         )
         .menu(
-            "Reset language imports…",
+            tr("Reset language imports…"),
             Box::new(definitions::Import::Reset),
         );
     // Snapshot user-defined languages when the menu opens, not on every frame.
@@ -110,7 +115,7 @@ fn list(
             .iter()
             .map(|d| (d.name.clone(), udl::id(d)))
             .collect();
-        menu = menu.submenu("User Defined", w, cx, move |sub, _, _| {
+        menu = menu.submenu(tr("User Defined"), w, cx, move |sub, _, _| {
             defs.iter().fold(
                 sub.action_context(focus.clone()).scrollable(true),
                 |m, (name, id)| {
@@ -404,14 +409,16 @@ fn search(defs: &[UserLanguage], query: &str) -> Vec<(SharedString, SharedString
     list
 }
 
-pub(super) fn label(name: &str) -> SharedString {
+pub(super) fn label(name: &str, turkish: bool) -> SharedString {
     if let Some(name) = name.strip_prefix("udl:") {
         return name.to_owned().into();
     }
-    mode(name)
-        .unwrap_or_else(|| mode(PLAIN).unwrap())
-        .label
-        .into()
+    let item = mode(name).unwrap_or_else(|| mode(PLAIN).unwrap());
+    if matches!(item.id, PLAIN | languages::AUTO) {
+        i18n::labels(turkish)(item.label).into()
+    } else {
+        item.label.into()
+    }
 }
 
 #[cfg(test)]

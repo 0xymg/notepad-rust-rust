@@ -1569,11 +1569,12 @@ impl Pad {
         }
         let id = t.editor.clone();
         let revision = t.revision;
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let dialog = w.prompt(
             PromptLevel::Warning,
-            "Save changes before closing?",
+            tr("Save changes before closing?"),
             Some(&t.title),
-            &["Save", "Cancel", "Discard"],
+            &[tr("Save"), tr("Cancel"), tr("Discard")],
             cx,
         );
         cx.spawn_in(w, async move |view, cx| {
@@ -1611,11 +1612,14 @@ impl Pad {
         if self.flush(cx) || (!self.unsaved() && peers.iter().all(|p| !p.read(cx).unsaved())) {
             return true;
         }
+        let tr = i18n::labels(self.settings.prefs.turkish);
         let dialog = w.prompt(
             PromptLevel::Warning,
-            "Discard unsaved changes and quit?",
-            Some("Recovery is off or unavailable. Save your changes before quitting."),
-            &["Cancel", "Discard and Quit"],
+            tr("Discard unsaved changes and quit?"),
+            Some(tr(
+                "Recovery is off or unavailable. Save your changes before quitting.",
+            )),
+            &[tr("Cancel"), tr("Discard and Quit")],
             cx,
         );
         cx.spawn(async move |_, cx| {
