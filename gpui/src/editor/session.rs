@@ -756,7 +756,6 @@ impl Pad {
                         Err(e) => {
                             pad.recovery.clock.enabled.set(false);
                             pad.recovery.warning = Some(format!("Recovery unavailable · {e}"));
-                            pad.start_update_check(cx);
                         }
                     }
                     cx.notify();

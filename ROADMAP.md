@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** 0.9.50 (71) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Candidate installation and update rehearsal · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
+**Current build** 0.9.51 (72) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Manual installation in a disposable macOS login · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -126,6 +126,14 @@ On the existing Mac, PlugInKit preferred both extensions on the 0.9.47 installer
 - [ ] **Q03 / R02** Use a disposable Mac login. Check a fresh installation, upgrade from the notarized build and rollback with a profile backup. Confirm that only the intended copy supplies Finder actions. Check **New File** and **Open with NotepadRR** with the extension enabled, exercise selection transfer and verify Quick Look and default associations after each change.
 - [ ] **Q02 / Q03** Repeat the [desktop suite](scripts/test-desktop.sh) in a graphical login and complete the remaining interactive comparisons.
 
+## 0.9.51 — Update delivery and session locking
+
+Build 72 adds a [repeatable update check](CONTRIBUTING.md#rehearse-updates). The local HTTPS test uses the notarized build 68 image. A separate diagnostic app simulates responses for [interface checks](docs/parity.md#update-checks-in-0951). The normal bundle excludes the simulation code.
+
+- [x] Distinguish a valid list of unrelated prereleases from a failed request. Keep automatic checks quiet in both cases.
+- [x] Release the profile lock on close even when a duplicate descriptor remains open. Check that the next writer still has exclusive access.
+- [ ] **R03** Complete manual installation of a verified download in a disposable login and run the live Finder and Quick Look checks under Q03 / R02. Keep public GitHub verification under RC02.
+
 ## 1.0.0-rc.1 — Public test
 
 - [ ] **RC01** Review every open ID, list residual differences with impact and obtain a release decision for any deferral. Rebuild and notarize the exact RC artifact. Verify the RC version, numeric bundle versions, signatures and checksum again.
@@ -217,6 +225,8 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | Q02–Q03 partial | 70 | [Log benchmark](PERFORMANCE.md#log-monitoring-on-0949-2026-12-21) and graphical checks | The desktop script lacked a pasteboard server and HIServices access. Finder listed 0.9.47 as the TXT default and Space showed the Unicode fixture. The separate extension command was absent on the test TXT. Multiple builds were visible. Extension registration and the active preview provider remain unconfirmed. |
 | Q01 rerun | 71 | Automated checks | 134 core tests plus the 1 GiB fixture, 289 editor and two grammar tests, 261 reduced editor tests, three benchmarks, minimal build, formatting and Clippy passed. The local DMG passed checksum and offline extraction checks. CLI, Finder selection, associations, Quick Look and document action suites passed against the extracted bundle. |
 | Q02–Q03, R02 partial | 71 | [Graphical launches](PERFORMANCE.md#graphical-launches-on-0950-2026-12-21), selection transfer and rollback | The shell lacked HIServices and pasteboard access. In a separate graphical run the private pasteboard delivered two paths once and rejected replay. Both diagnostic versions read the split session and build 68 restored edits from build 71. Focus passed on seven launches. The clean first launch took 1.35 s. Live installation in a disposable login and matched performance measurements remain open. |
+| R03 partial | 72 | [Controlled delivery](scripts/test-updates.py) and diagnostic window | A local HTTPS download of build 68 passed SHA-256 verification. A truncated copy failed. The downloaded app passed isolated upgrade and rollback from 0.9.46. In Turkish, a manual offline check offered retry, missing checksums suppressed the release link, and a simulated newer release appeared on retry and at startup. At 440 points the older release reported current on demand. Manual installation and public delivery remain open. |
+| Q03, R02 partial | 72 | [Recovery lock](src/recovery.rs) and [upgrade](tests/upgrade.rs) | Reproduced the duplicate descriptor failure and verified exclusive access across close and reopen. The local image passed isolated upgrade and rollback from builds 68 and 71. The installed app was unchanged. |
 
 [preRC68]: https://github.com/0xymg/notepadrr/commit/50ff02ada39d1b99692dc396b0ba8063b5a13dda
 [build68]: https://github.com/0xymg/notepadrr/commit/adbba9a4cb6337c5b1adf2cb0be755e0d3cc38c1

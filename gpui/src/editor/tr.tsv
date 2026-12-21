@@ -547,6 +547,7 @@ Invalid file path.	Geçersiz dosya yolu.
 Command changed in another window. Reopen it.	Komut başka bir pencerede değişti. Yeniden açın.
 Releases	Sürümler
 View Release	Sürümü Gör
+No compatible release was found for this version.	Bu sürümle uyumlu bir yayın bulunamadı.
 A newer release is missing its Mac installer or checksum. Try again later.	Yeni sürümün Mac yükleyicisi veya sağlama toplamı eksik. Daha sonra tekrar deneyin.
 Retry	Yeniden Dene
 Dismiss	Kapat

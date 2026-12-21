@@ -10,6 +10,7 @@ const RELEASES: &str = "https://github.com/0xymg/notepadrr/releases";
 pub(super) enum ResultKind {
     Available(String),
     Current,
+    NoMatch,
     Unpublished,
     Incomplete,
     Failed,
@@ -21,23 +22,14 @@ fn is_candidate(version: &Version) -> bool {
     })
 }
 
-fn eligible<'a>(item: &'a Value, local: &Version) -> Option<(Version, &'a str)> {
+fn published_version(item: &Value) -> Option<(Version, &str)> {
     if item["draft"] != false {
         return None;
     }
     let tag = item["tag_name"].as_str()?;
     let version = Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()?;
-    // Only RC builds follow prereleases, and only for their own release line.
-    let allowed = if version.pre.is_empty() {
-        item["prerelease"] == false
-    } else {
-        item["prerelease"] == true
-            && is_candidate(local)
-            && is_candidate(&version)
-            && (version.major, version.minor, version.patch)
-                == (local.major, local.minor, local.patch)
-    };
-    allowed.then_some((version, tag))
+    let prerelease = !version.pre.is_empty();
+    (item["prerelease"].as_bool()? == prerelease).then_some((version, tag))
 }
 
 // Only advertise release artifacts that follow the notarization script's
@@ -82,7 +74,8 @@ fn interpret(status: isize, body: &[u8], installed: &str) -> ResultKind {
     ) else {
         return ResultKind::Failed;
     };
-    let items = if is_candidate(&local) {
+    let candidate = is_candidate(&local);
+    let items = if candidate {
         let Some(list) = data.as_array() else {
             return ResultKind::Failed;
         };
@@ -96,11 +89,24 @@ fn interpret(status: isize, body: &[u8], installed: &str) -> ResultKind {
     let mut fallback = ResultKind::Failed;
     let mut best: Option<(Version, &str)> = None;
     for item in items {
-        let Some((version, tag)) = eligible(item, &local) else {
+        let Some((version, tag)) = published_version(item) else {
             continue;
         };
+        // A valid list can contain only betas or RCs for other versions.
+        // A stable client's single-release endpoint must never return those.
+        if !version.pre.is_empty()
+            && (!candidate
+                || !is_candidate(&version)
+                || (version.major, version.minor, version.patch)
+                    != (local.major, local.minor, local.patch))
+        {
+            if candidate && fallback == ResultKind::Failed {
+                fallback = ResultKind::NoMatch;
+            }
+            continue;
+        }
         if !version.cmp_precedence(&local).is_gt() {
-            if fallback == ResultKind::Failed {
+            if fallback != ResultKind::Incomplete {
                 fallback = ResultKind::Current;
             }
         } else if !has_installer(item, &version) {
@@ -263,6 +269,9 @@ impl Pad {
             State::Notice(ResultKind::Unpublished) => {
                 format!("No public release found on GitHub. You have {CURRENT}.")
             }
+            State::Notice(ResultKind::NoMatch) => {
+                tr("No compatible release was found for this version.").to_owned()
+            }
             State::Notice(ResultKind::Incomplete) => {
                 tr("A newer release is missing its Mac installer or checksum. Try again later.")
                     .to_owned()
@@ -332,7 +341,7 @@ impl Pad {
         }
         if matches!(
             self.updates,
-            State::Notice(ResultKind::Unpublished | ResultKind::Failed)
+            State::Notice(ResultKind::Unpublished | ResultKind::NoMatch | ResultKind::Failed)
         ) {
             bar = bar.child(button("Releases").on_click(|_, _, cx| cx.open_url(RELEASES)));
         }
@@ -350,6 +359,48 @@ impl Pad {
 mod tests {
     use super::{CURRENT, ResultKind, State, interpret};
     use ResultKind::*;
+
+    #[test]
+    #[ignore = "run scripts/test-updates.py with a notarized stable DMG"]
+    fn controlled_release_feed() {
+        let feed = std::env::var_os("NRR_TEST_RELEASE_FEED").expect("path to downloaded feed");
+        let bytes = std::fs::read(feed).unwrap();
+        let item: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let tag = item["tag_name"].as_str().unwrap();
+        let version = tag.strip_prefix('v').unwrap();
+        let mut state = State::default();
+        for manual in [false, true] {
+            assert!(state.start(manual));
+            state.finish(interpret(200, &bytes, "0.0.0"));
+            assert!(matches!(&state, State::Notice(Available(t)) if t == tag));
+            assert!(state.start(manual));
+            state.finish(interpret(200, &bytes, version));
+            assert!(matches!(
+                (manual, &state),
+                (false, State::Idle) | (true, State::Notice(Current))
+            ));
+        }
+        let mut missing = item.clone();
+        missing["assets"].as_array_mut().unwrap().pop();
+        let partial = serde_json::to_vec(&missing).unwrap();
+        assert!(state.start(false));
+        state.finish(interpret(200, &partial, "0.0.0"));
+        assert!(matches!(state, State::Idle));
+        assert!(state.start(true));
+        state.finish(interpret(200, &partial, "0.0.0"));
+        assert!(matches!(state, State::Notice(Incomplete)));
+        assert!(state.start(true));
+        state.finish(interpret(0, &[], "0.0.0"));
+        assert!(matches!(state, State::Notice(Failed)));
+        assert!(state.start(true));
+        state.finish(interpret(200, &bytes, "0.0.0"));
+        assert!(matches!(&state, State::Notice(Available(t)) if t == tag));
+        let list = serde_json::to_vec(&[&item]).unwrap();
+        assert_eq!(
+            interpret(200, &list, &format!("{version}-rc.1")),
+            Available(tag.into())
+        );
+    }
 
     #[test]
     fn incomplete_update_is_silent_and_can_be_retried() {
@@ -465,6 +516,25 @@ mod tests {
     }
 
     #[test]
+    fn unrelated_candidate_releases_are_not_transport_failures() {
+        let unrelated = [
+            fixture("v1.1.0-rc.3", true, false),
+            fixture("v1.0.0-beta.2", true, false),
+        ];
+        let data = serde_json::to_vec(&unrelated).unwrap();
+        let result = interpret(200, &data, "1.0.0-rc.1");
+        assert_eq!(result, NoMatch);
+        let mut state = State::default();
+        assert!(state.start(false));
+        state.finish(result);
+        assert!(matches!(state, State::Idle));
+        assert!(state.start(true));
+        state.finish(interpret(200, &data, "1.0.0-rc.1"));
+        assert!(matches!(state, State::Notice(NoMatch)));
+        assert_eq!(interpret(200, br#"[{}]"#, "1.0.0-rc.1"), Failed);
+    }
+
+    #[test]
     fn rejects_drafts_previews_and_bad_responses() {
         for tag in ["v2.0.0-rc.1", "main", "1.0.0/path", "v2.0.0?next=1"] {
             assert_eq!(release(tag, CURRENT), Failed);
@@ -486,7 +556,7 @@ mod tests {
     #[test]
     fn auto_only_announces_upgrades_and_manual_checks_share_the_request() {
         let mut state = State::default();
-        for outcome in [Current, Unpublished, Failed] {
+        for outcome in [Current, Unpublished, Failed, Incomplete, NoMatch] {
             assert!(state.start(false));
             state.finish(outcome);
             assert!(matches!(state, State::Idle));

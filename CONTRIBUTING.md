@@ -35,6 +35,18 @@ For the CLI, Finder and Quick Look tests, point `NRR_TEST_APP` at a verified cop
 
 These checks exercise the executable, bundle resources and native test harnesses. Check live extension registration, Finder menus, Quick Look and user defaults separately in a test login.
 
+## Rehearse updates
+
+Use a trusted stable Apple Silicon image and its adjacent `.dmg.sha256` file. With Python 3 and OpenSSL on PATH, run the following from the repository root. Choose a new directory for each saved download.
+
+```sh
+python3 scripts/test-updates.py dist/NotepadRR-0.9.47-68-arm64-notarized.dmg --save-to target/update-check
+```
+
+The Python client fetches GitHub-shaped metadata and both files from a temporary HTTPS server on loopback. Only that client trusts the temporary certificate. The script compares the SHA-256 digest before and after transfer, then passes the downloaded metadata to the Rust test for release selection and retry. Omit `--save-to` to discard the download. Check signatures and notarization separately.
+
+To exercise the interface, copy the saved `release.json` as `update-response.json` beside `NotepadRRCheck.app` in the generated `test-gpui-*` directory. Start the diagnostic app and choose **Help → Check for Updates…**. An empty file simulates a connection failure. Replace it with JSON and choose **Retry** to test a second response. Remove the file to restore network requests. This override only exists in diagnostic builds. Test the public feed and manual installation separately.
+
 ## Adding a language
 
 1. Add a mode to [the language registry](gpui/src/editor/languages.rs). Choose a stable ID because recovery files remember it.

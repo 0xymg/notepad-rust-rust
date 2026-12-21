@@ -114,6 +114,8 @@ Once preferences load on each launch, NotepadRR checks the latest public release
 
 Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings → Check for Updates…** inside the window to see the result. If a check is already running, the command shows its progress. Choose **Retry** after a connection error, **View Release** to open the matching GitHub page, or **Dismiss** to close the banner. Download and installation are manual.
 
+If the list contains only betas or candidates for another version, a manual RC check reports that no compatible release was found. If a newer release lacks its Mac installer or checksum, wait for the upload to finish and choose **Retry**. Neither case interrupts startup.
+
 For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.47` and upload both `NotepadRR-0.9.47-68-arm64-notarized.dmg` and the matching `.dmg.sha256` file, substituting the release version and build number. The checker waits for a nonempty uploaded pair with the same build and version. Local and intermediate signed images do not trigger a banner. This checks availability only. Verify the downloaded image separately. The checker accepts tags with or without a leading `v` and ignores drafts. Mark a candidate such as `v1.0.0-rc.1` as a prerelease on GitHub. Publish a stable version with a matching numeric tag and the prerelease flag off. The Releases button provides a manual link if the check fails or no release exists. Pushing a commit or a tag alone does not trigger a notification.
 
 ## Finder integration

@@ -16,6 +16,13 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
 
+### Update checks in 0.9.51
+
+- Run the [controlled download](../CONTRIBUTING.md#rehearse-updates) and verify that a truncated image fails with the original checksum.
+- Start the diagnostic app offline. Expect no banner. Check manually, retry with a newer version missing the checksum, then retry with a complete pair. Only the complete pair should offer **View Release**. Relaunch with the complete pair and repeat at 440 points.
+- Supply an older release. Confirm a quiet launch and a current-version message on demand. On an RC, try a list containing only unrelated candidates and betas, then a later candidate in the same series and its stable successor.
+- In a disposable macOS login, verify the downloaded app and repeat the installation and rollback checks below. Repeat with the public GitHub feed after publication.
+
 ### Upgrade checks in 0.9.50
 
 - Start with a clean profile. Install the CLI link and verify the editor opens without drafts. On the old build, create two unsaved tabs in split view. Back up the profile after quitting.

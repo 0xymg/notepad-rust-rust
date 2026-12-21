@@ -34,6 +34,11 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.51
+
+- Reopening a session no longer has to wait for another process to close an inherited copy of the lock file. A second writer still cannot open an active profile.
+- When the release list contains only unrelated candidates or betas, an RC build now explains why no update applies. A failed change to draft recovery no longer triggers another update check.
+
 ## What's new in 0.9.50
 
 - Finder now checks the same 394 built-in extensions as the editor, including uppercase filenames. The shortcut can recognize a supported file even when macOS has no type information for it.

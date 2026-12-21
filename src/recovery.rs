@@ -116,10 +116,18 @@ impl From<&Source> for Recent {
 
 pub struct Store {
     dir: PathBuf,
-    _lock: File,
+    lock: File,
     // Background snapshots can finish out of order, especially during quit.
     last: Mutex<u64>,
     macro_lock: Mutex<()>,
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        // A child spawned on another thread can still hold a duplicate until
+        // exec. Release at the end of our ownership, before the final close.
+        let _ = self.lock.unlock();
+    }
 }
 
 pub struct Restored {
@@ -205,7 +213,7 @@ impl Store {
         Ok(Restored {
             store: Self {
                 dir,
-                _lock: lock,
+                lock,
                 last: Mutex::new(0),
                 macro_lock: Mutex::new(()),
             },
@@ -617,6 +625,22 @@ mod tests {
             saved.metadata().unwrap().len(),
             (129 << 20) - end + (FIRST.len() + SECOND.len()) as u64
         );
+    }
+
+    #[test]
+    fn closing_a_store_releases_the_lock_with_a_duplicate_descriptor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || Store::open(tmp.path().into());
+        let store = open().unwrap().store;
+        // Model the descriptor a concurrent child can hold until exec.
+        let duplicate = store.lock.try_clone().unwrap();
+        assert!(open().is_err());
+        drop(store);
+        let next = open().unwrap().store;
+        drop(duplicate);
+        assert!(open().is_err());
+        drop(next);
+        assert!(open().is_ok());
     }
 
     #[test]

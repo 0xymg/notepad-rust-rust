@@ -1,4 +1,7 @@
 #import <Foundation/Foundation.h>
+#ifdef NRR_DIAGNOSTIC_UPDATES
+#import "UpdateFixture.h"
+#endif
 
 // Called once per check. The completion owns the Rust context until it calls
 // back, including timeout, transport failure and HTTP error paths.
@@ -29,6 +32,9 @@ void nrr_latest_release(void *context, bool releaseCandidate, const char *proxy,
         config.HTTPCookieStorage = nil;
         config.URLCredentialStorage = nil;
         config.URLCache = nil;
+#ifdef NRR_DIAGNOSTIC_UPDATES
+        if (NRRFixtureURL()) config.protocolClasses = @[NRRUpdateFixture.class];
+#endif
         NSURLSession *session = [NSURLSession sessionWithConfiguration:config];
         NSURLSessionDataTask *task = [session dataTaskWithRequest:request
             completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
