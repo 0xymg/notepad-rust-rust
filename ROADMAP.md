@@ -23,16 +23,16 @@ Use the linked issues to report progress. The checklists below preserve the orig
 
 | Original checks | GitHub issue |
 | --- | --- |
-| V01 | [#1 · Check split sessions and cloned tabs against Windows Notepad++](https://github.com/0xymg/notepadrr/issues/1) |
-| V02 | [#2 · Verify binary clipboard round trips with a second macOS app](https://github.com/0xymg/notepadrr/issues/2) |
-| V03, A07 | [#3 · Compare Print Preview with exported PDF for Unicode selections](https://github.com/0xymg/notepadrr/issues/3) |
-| V04, A01–A03 | [#4 · Exercise Search Results with unsaved edits and interrupted searches](https://github.com/0xymg/notepadrr/issues/4) |
-| A04 | [#5 · Check macro cancellation and per-tab Undo across multiple windows](https://github.com/0xymg/notepadrr/issues/5) |
-| A05 | [#6 · Test large-file edits and recovery on a constrained scratch volume](https://github.com/0xymg/notepadrr/issues/6) |
-| V05, V06 | [#7 · Review Turkish dialogs, keyboard navigation and narrow-window layout](https://github.com/0xymg/notepadrr/issues/7) |
-| P01, P02, D01, A07 | [#8 · Verify preferences, external viewers and theme imports after relaunch](https://github.com/0xymg/notepadrr/issues/8) |
-| Q03, R02, R03 | [#9 · Verify Finder, Quick Look and file associations after a clean install or upgrade](https://github.com/0xymg/notepadrr/issues/9) |
-| Q02 | [#10 · Measure launch, first input and scrolling on Apple Silicon](https://github.com/0xymg/notepadrr/issues/10) |
+| V01 | [#11 · Check split sessions and cloned tabs against Windows Notepad++](https://github.com/0xymg/notepadrr/issues/11) |
+| V02 | [#12 · Verify binary clipboard round trips with a second macOS app](https://github.com/0xymg/notepadrr/issues/12) |
+| V03, A07 | [#13 · Compare Print Preview with exported PDF for Unicode selections](https://github.com/0xymg/notepadrr/issues/13) |
+| V04, A01–A03 | [#14 · Exercise Search Results with unsaved edits and interrupted searches](https://github.com/0xymg/notepadrr/issues/14) |
+| A04 | [#15 · Check macro cancellation and per-tab Undo across multiple windows](https://github.com/0xymg/notepadrr/issues/15) |
+| A05 | [#16 · Test large-file edits and recovery on a constrained scratch volume](https://github.com/0xymg/notepadrr/issues/16) |
+| V05, V06 | [#17 · Review Turkish dialogs, keyboard navigation and narrow-window layout](https://github.com/0xymg/notepadrr/issues/17) |
+| P01, P02, D01, A07 | [#18 · Verify preferences, external viewers and theme imports after relaunch](https://github.com/0xymg/notepadrr/issues/18) |
+| Q03, R02, R03 | [#19 · Verify Finder, Quick Look and file associations after a clean install or upgrade](https://github.com/0xymg/notepadrr/issues/19) |
+| Q02 | [#20 · Measure launch, first input and scrolling on Apple Silicon](https://github.com/0xymg/notepadrr/issues/20) |
 
 ## How to continue
 
@@ -207,7 +207,7 @@ Build 72 adds a [repeatable update check](CONTRIBUTING.md#rehearse-updates). The
 
 [Build 78](https://github.com/0xymg/notepadrr/commit/6f6dcff942dd26b442bb76d1dd00d3c0121fee68) passed Apple notarization. The packaging script verified the ticket and Gatekeeper before moving the release pair to its final destination. The downloaded DMG and checksum matched the original files byte for byte. The app, Finder extension and Quick Look extension matched the tested executable UUIDs, Developer ID team and build numbers.
 
-The live GitHub release list passed the editor's automatic and manual update logic. The stable endpoint returned 404 as expected for a repository with only a prerelease. Manual installation and live extension registration in a clean login are tracked in [#9](https://github.com/0xymg/notepadrr/issues/9).
+The live GitHub release list passed the editor's automatic and manual update logic. The stable endpoint returned 404 as expected for a repository with only a prerelease. Manual installation and live extension registration in a clean login are tracked in [#19](https://github.com/0xymg/notepadrr/issues/19).
 
 DMG SHA-256 `a75a919b63acdd2c8cdf7fa63a57587f93389d718fe4833b9a78d4af8c189338`
 
