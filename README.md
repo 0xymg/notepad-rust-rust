@@ -34,6 +34,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.54
+
+- Turning off large-file restrictions keeps your chosen threshold for the next launch. Preferences shows save errors and reset confirmation below the controls.
+- Opening a small, unmodified UTF-8 file in a browser no longer triggers a disk-change warning when macOS only updates its last-used metadata. The editor checks the bytes before accepting the new timestamp.
+- Command-click keeps balanced parentheses and brackets in web addresses. Browser and default viewer errors now have separate messages in English and Turkish.
+
 ## What's new in 0.9.53
 
 - Reopening Preferences brings the selected category back into view. You can still scroll through the list without changing the selection.

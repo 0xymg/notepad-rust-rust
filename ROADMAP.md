@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** 0.9.53 (74) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Manual installation in a disposable macOS login · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** P01–P02, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
+**Current build** 0.9.54 (75) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Manual installation in a disposable macOS login · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** P01–P02, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -146,6 +146,12 @@ Build 72 adds a [repeatable update check](CONTRIBUTING.md#rehearse-updates). The
 - [x] **P03** Exercise Random Case, undo, menu order and tab pinning in isolated desktop profiles.
 - [ ] **P01** The Preferences sidebar now reveals the selected category when reopened. Complete the individual control, restart and reset checks above.
 
+## 0.9.54 — Preferences and external applications
+
+- [x] Remember a disabled large-file threshold across restarts. Confirm reset on disk and keep save failures visible. Check the [browser and file-change cases](docs/parity.md#preferences-and-viewer-checks-in-0954).
+- [ ] **P01** Finish the full control matrix in both themes and widths, including folder pickers, cloud sync and external file routing.
+- [ ] **P02** Repeat the diagnostic Launch Services checks on the installed candidate in a disposable login. Verify an explicit search with a synthetic query in the browser.
+
 ## 1.0.0-rc.1 — Public test
 
 - [ ] **RC01** Review every open ID, list residual differences with impact and obtain a release decision for any deferral. Rebuild and notarize the exact RC artifact. Verify the RC version, numeric bundle versions, signatures and checksum again.
@@ -243,6 +249,9 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | H04 | 74 | [Shortcut Mapper](gpui/src/editor/shortcuts.rs), `named_edits_preserve_skipped_keys_and_warning_in_peer_windows`, build 58 tests and [desktop checks](docs/parity.md#shortcut-and-menu-checks-in-0953) | Two tab keys selected the correct documents in the second window. The renamed command opened for review there. The skipped Split View conflict remained on disk and inactive. |
 | P03, P01 partial | 73–74 | [Context menu checks](docs/parity.md#shortcut-and-menu-checks-in-0953), build 60 tests and `sidebar_positions_follow_the_visible_preferences_categories` | On 73, one undo restored the Unicode selection after Random Case and the tab menu pinned the tab. On 74, reordering appeared in the editor menu. Reopening Preferences revealed the last category and manual scrolling still worked. |
 | Q01, Q03 partial | 74 | Rust, GPUI, package tests and local HTTPS update rehearsal | 135 core, 292 editor and 2 grammar tests passed. The reduced editor passed 264 plus 2 grammar tests. All three editor benchmarks passed. The local image passed bundle, CLI, Finder, Quick Look, document and offline upgrade and rollback checks from 68 and 73. The shell lacked a pasteboard server for cross-board transfer. Installed checks remain open. |
+| P01 partial | 75 | `disabled_limit_survives_relaunch_until_reset`, `disabled_limit_round_trips_without_enabling_restrictions` and diagnostic app | Reproduced 32 MiB reverting to 1 MiB. On relaunch, the corrected build kept 32 MiB disabled, the custom word character and Google selection. Applied a test proxy. Reset restored both settings files to defaults for the tested controls. |
+| P02 partial | 75 | [Viewer checks](docs/parity.md#preferences-and-viewer-checks-in-0954), `metadata_refresh_requires_same_identity_and_exact_clean_bytes`, `clickable_links_keep_balanced_punctuation` | Safari rendered the Unicode sample. Firefox was absent. The editor refused a recursive TXT launch, a dirty file and an unsaved tab. A metadata update left the HTML tab unchanged. A real same-size TXT edit raised the warning and Reload showed the new content. |
+| Q01, Q03 partial | 75 | Rust, GPUI, package checks and local HTTPS update tests | Passed 137 core, 294 editor and 2 grammar tests, 266 plus 2 in the reduced editor and three editor benchmarks. CLI, Finder, Quick Look, document actions, offline upgrade and rollback from 68 and 74 passed. Cross-board transfer was skipped without a pasteboard server. |
 
 [preRC68]: https://github.com/0xymg/notepadrr/commit/50ff02ada39d1b99692dc396b0ba8063b5a13dda
 [build68]: https://github.com/0xymg/notepadrr/commit/adbba9a4cb6337c5b1adf2cb0be755e0d3cc38c1

@@ -110,7 +110,7 @@ impl Pad {
                 opts.word_chars.clone(),
             ],
             Page::Misc => vec![opts.proxy.clone().unwrap_or_default()],
-            Page::Performance => vec![self.settings.prefs.large_limit_mib.max(1).to_string()],
+            Page::Performance => vec![self.settings.prefs.limit_field_mib().to_string()],
             Page::Engine => vec![match &opts.engine {
                 Engine::Custom(template) => template.clone(),
                 _ => String::new(),
@@ -394,7 +394,7 @@ impl Pad {
             Page::Misc => {
                 body.child(group("Updater proxy")
                 .child(field(0,"HTTP proxy (host:port)"))
-                .child(row().child(apply()).child(btn("Use system settings").on_click(cx.listener(|p,_,w,cx|{p.change_desktop(cx,|o|o.proxy=None);p.desktop_fields(Page::Misc,w,cx);}))))
+                .child(row().child(apply()).child(btn("Use system settings").on_click(cx.listener(|p,_,w,cx|{p.change_desktop(cx,|o|o.proxy=None);if p.settings.feedback.is_empty(){p.desktop_fields(Page::Misc,w,cx);}}))))
                 .child(if o.proxy.is_none(){tr("Using system settings")}else{tr("Custom proxy active")}))
             },
             Page::Menus => {

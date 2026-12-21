@@ -145,10 +145,22 @@ impl Pad {
                         .into_iter()
                         .filter_map(|entry| {
                             let i = entry.index(pad)?;
-                            if entry.warning == Some(CHANGED)
-                                && let Some(mode) = pad.automatic_reload(&pad.tabs[i], cx)
-                            {
-                                return Some((entry, mode));
+                            if entry.warning == Some(CHANGED) {
+                                let tab = &pad.tabs[i];
+                                if let Some(mode) = pad.automatic_reload(tab, cx) {
+                                    return Some((entry, Some(mode), None));
+                                }
+                                // Check once per warning, off the UI thread. Never rebase a draft.
+                                if tab.external != Some(CHANGED)
+                                    && !tab.dirty()
+                                    && !tab.editor.read(cx).is_composing()
+                                {
+                                    return Some((
+                                        entry,
+                                        None,
+                                        Some(tab.editor.read(cx).text().clone()),
+                                    ));
+                                }
                             }
                             entry.set_warning(pad, i, cx);
                             None
@@ -157,17 +169,27 @@ impl Pad {
                 }) else {
                     break;
                 };
-                for (entry, mode) in reloads {
-                    let (entry, loaded) = cx
+                for (entry, mode, buffer) in reloads {
+                    let (entry, loaded, refreshed) = cx
                         .background_spawn(async move {
-                            let loaded = read_changed(&entry.file, mode);
-                            (entry, loaded)
+                            let loaded = mode.and_then(|m| read_changed(&entry.file, m));
+                            let refreshed = buffer.and_then(|text| {
+                                entry.file.refreshed_metadata(|| text.to_string())
+                            });
+                            (entry, loaded, refreshed)
                         })
                         .await;
                     if view
                         .update_in(cx, |pad, w, cx| {
                             let Some(i) = entry.index(pad) else { return };
-                            if let Some((source, text)) = loaded
+                            if let Some(source) = refreshed
+                                && !pad.tabs[i].dirty()
+                                && !pad.tabs[i].editor.read(cx).is_composing()
+                            {
+                                pad.tabs[i].file = Some(source);
+                                pad.tabs[i].external = None;
+                                cx.notify();
+                            } else if let (Some(mode), Some((source, text))) = (mode, loaded)
                                 && pad.automatic_reload(&pad.tabs[i], cx) == Some(mode)
                             {
                                 pad.apply_reload(i, source, text, mode, w, cx);

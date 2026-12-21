@@ -161,7 +161,27 @@ fn link(s: &str, at: usize) -> Option<Url> {
         .rfind(delim)
         .map_or(0, |i| i + s[i..].chars().next().unwrap().len_utf8());
     let end = at + s[at..].find(delim).unwrap_or(s.len() - at);
-    let raw = s[start..end].trim_matches(['(', ')', '[', ']', '.', ',', ';']);
+    // Remove surrounding prose without breaking balanced URL paths or IPv6 hosts.
+    let mut raw = s[start..end].trim_start_matches(['(', '[', '.', ',', ';']);
+    let mut parens = raw
+        .matches(')')
+        .count()
+        .saturating_sub(raw.matches('(').count());
+    let mut brackets = raw
+        .matches(']')
+        .count()
+        .saturating_sub(raw.matches('[').count());
+    loop {
+        raw = raw.trim_end_matches(['.', ',', ';']);
+        if raw.ends_with(')') && parens > 0 {
+            parens -= 1;
+        } else if raw.ends_with(']') && brackets > 0 {
+            brackets -= 1;
+        } else {
+            break;
+        }
+        raw = &raw[..raw.len() - 1];
+    }
     let url = Url::parse(raw).ok()?;
     (matches!(url.scheme(), "http" | "https")
         && url.host_str().is_some()
@@ -214,7 +234,8 @@ impl Pad {
             let _ = view.update(cx, |p, cx| {
                 p.status = match result {
                     Ok(0) => "Opened in another application",
-                    Ok(1) => "Application not installed or no default viewer",
+                    Ok(1) if viewer == Viewer::Default => "No default viewer for this file",
+                    Ok(1) => "Browser not installed",
                     Ok(2) => "NotepadRR is the default viewer for this file",
                     _ => "Could not open this file in another application",
                 }
@@ -340,6 +361,24 @@ mod tests {
         assert!(Viewer::Default.bundle().is_none());
         assert_eq!(Viewer::Safari.bundle(), Some(c"com.apple.Safari"));
     }
+    #[test]
+    fn clickable_links_keep_balanced_punctuation() {
+        for (text, expected) in [
+            (
+                "(https://example.org/Rust_(language)).",
+                "https://example.org/Rust_(language)",
+            ),
+            ("[https://example.org/a[b]]", "https://example.org/a[b]"),
+            ("http://[::1]", "http://[::1]/"),
+            (
+                "https://example.org/?q=(a(b))",
+                "https://example.org/?q=(a(b))",
+            ),
+        ] {
+            assert_eq!(link(text, 5).unwrap().as_str(), expected);
+        }
+    }
+
     #[test]
     fn nested_delimiters_words_and_safe_links() {
         let s = "«ab«x» cd\nü»";

@@ -254,6 +254,51 @@ impl Source {
         Ok(files::version(&self.path.metadata()?) != self.stamp)
     }
 
+    /// Launch Services may update last-used metadata on an otherwise unchanged file.
+    /// Only advance the stamp after checking the exact bytes of a clean UTF-8 buffer.
+    pub fn refreshed_metadata(&self, buffer: impl FnOnce() -> String) -> Option<Self> {
+        use std::{fs, io::Read, os::unix::fs::OpenOptionsExt};
+        if self.page.is_some() || self.large_edit || self.encoding != "UTF-8" {
+            return None;
+        }
+        let meta = self.path.symlink_metadata().ok()?;
+        if !files::safe(&meta) || meta.len() > PAGED_THRESHOLD {
+            return None;
+        }
+        let stamp = files::version(&meta);
+        // Keep device, inode, length and both mtime fields. Only ctime may differ.
+        if stamp == self.stamp || !stamp.split(':').take(5).eq(self.stamp.split(':').take(5)) {
+            return None;
+        }
+        let mut file = fs::File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&self.path)
+            .ok()?;
+        if !file.metadata().ok()?.is_file() {
+            return None;
+        }
+        let text = buffer();
+        if text.len() as u64 != meta.len() {
+            return None;
+        }
+        let mut bytes = [0; 16384];
+        for chunk in text.as_bytes().chunks(bytes.len()) {
+            file.read_exact(&mut bytes[..chunk.len()]).ok()?;
+            if chunk != &bytes[..chunk.len()] {
+                return None;
+            }
+        }
+        files::verify_open(&file, &self.path, &stamp, "File changed").ok()?;
+        if self.path.is_symlink() {
+            return None;
+        }
+        Some(Self {
+            stamp,
+            ..self.clone()
+        })
+    }
+
     /// Find a one-based absolute line, including an empty last line after CR, LF or CRLF.
     pub fn line_hit(
         &self,
@@ -576,6 +621,33 @@ pub fn write_new_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn metadata_refresh_requires_same_identity_and_exact_clean_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("İzmir #1 + & 東京.html");
+        let text = "東京".repeat(4000);
+        fs::write(&path, &text).unwrap();
+        let (mut original, _) = Source::open_editor(&path).unwrap();
+        assert!(original.refreshed_metadata(|| panic!()).is_none());
+        // Simulate older ctime without relying on the filesystem's clock resolution.
+        original.stamp = format!("{}:0:0", original.stamp.rsplitn(3, ':').last().unwrap());
+        assert!(original.changed().unwrap());
+        assert!(
+            original
+                .refreshed_metadata(|| "東西".repeat(4000))
+                .is_none()
+        );
+        let next = original.refreshed_metadata(|| text.clone()).unwrap();
+        assert!(!next.changed().unwrap());
+        fs::rename(&path, dir.path().join("old")).unwrap();
+        fs::write(&path, &text).unwrap();
+        assert!(original.refreshed_metadata(|| panic!()).is_none());
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        original.path = link;
+        assert!(original.refreshed_metadata(|| panic!()).is_none());
+    }
 
     #[test]
     fn exports_cannot_replace_documents() {

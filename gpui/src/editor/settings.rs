@@ -260,7 +260,10 @@ impl Change {
             Self::MatchTags(v) => prefs.match_tags = v,
             Self::TagAttributes(v) => prefs.tag_attributes = v,
             Self::Toolbar(v) => prefs.toolbar = v,
-            Self::Limit(mib) => prefs.large_limit_mib = mib,
+            Self::Limit(mib) => {
+                prefs.disabled_limit_mib = (mib == 0).then(|| prefs.limit_field_mib());
+                prefs.large_limit_mib = mib;
+            }
             Self::CheckpointInterval(n) => prefs.recovery_seconds = n,
             Self::FirstLineTitle(v) => prefs.first_line_title = v,
             Self::LimitSyntax(v) => prefs.limit_syntax = v,
@@ -384,7 +387,8 @@ impl Pad {
     fn save_settings(&mut self) {
         if let Some(store) = &self.recovery.store {
             if let Err(e) = store.save_preferences(self.settings.prefs) {
-                self.status = format!("Could not save settings · {e}");
+                self.settings.feedback = format!("Could not save settings · {e}");
+                self.status = self.settings.feedback.clone();
             } else if let Some(path) = &self.settings.extra.cloud
                 && let Err(e) = store.write_portable(path, self.settings.prefs, false)
             {
@@ -392,7 +396,8 @@ impl Pad {
                 self.status = self.settings.feedback.clone();
             }
         } else {
-            self.status = "Settings apply to this window only".into();
+            self.settings.feedback = "Settings apply to this window only".into();
+            self.status = self.settings.feedback.clone();
         }
     }
 
@@ -545,18 +550,27 @@ impl Pad {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(change, Change::Reset) {
+        let reset = matches!(change, Change::Reset);
+        self.settings.feedback.clear();
+        if reset {
             self.change_desktop(cx, |opts| *opts = Options::default());
+            // Never mirror a reset into a cloud folder we failed to disconnect.
+            if !self.settings.feedback.is_empty() {
+                return;
+            }
         }
         let mut next = self.settings.prefs;
         change.apply(&mut next);
         if self.loading() {
             self.settings.pending.push(change);
         }
-        if next != self.settings.prefs {
+        if next != self.settings.prefs || reset || matches!(change, Change::Limit(_)) {
             self.apply_settings(next, w, cx);
             if !self.loading() {
                 self.save_settings();
+                if reset && self.settings.feedback.is_empty() {
+                    self.settings.feedback = "Preferences reset".into();
+                }
                 for peer in self.peers(cx) {
                     let handle = peer.read(cx).handle;
                     cx.defer(move |cx| {
@@ -1420,14 +1434,22 @@ impl Pad {
                                     .min_h_0()
                                     .overflow_y_scroll()
                                     .p_2()
-                                    .child(panel)
-                                    .when(!self.settings.feedback.is_empty(), |el| {
-                                        el.child(div().py_2().child(i18n::message(
+                                    .child(panel),
+                            )
+                            .when(!self.settings.feedback.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .px_2()
+                                        .py_1()
+                                        .max_h(px(60.))
+                                        .id("preferences-feedback")
+                                        .overflow_y_scroll()
+                                        .child(i18n::message(
                                             &self.settings.feedback,
                                             prefs.turkish,
-                                        )))
-                                    }),
-                            )
+                                        )),
+                                )
+                            })
                             .child(
                                 div().flex().justify_center().flex_shrink_0().child(
                                     button("Close")
@@ -1496,6 +1518,23 @@ mod tests {
         assert_eq!(small.size, size(px(416.), px(296.)));
         assert_eq!(small.origin, point(px(24.), px(24.)));
     }
+    #[test]
+    fn disabled_limit_survives_relaunch_until_reset() {
+        let mut prefs: Preferences = serde_json::from_str(r#"{"large_limit_mib":32}"#).unwrap();
+        assert_eq!(prefs.limit_field_mib(), 32);
+        Change::Limit(0).apply(&mut prefs);
+        let mut reopened: Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert!(!reopened.restrict(64 << 20));
+        assert_eq!(reopened.limit_field_mib(), 32);
+        Change::Limit(reopened.limit_field_mib()).apply(&mut reopened);
+        assert!(reopened.restrict(32 << 20));
+        assert!(!reopened.restrict((32 << 20) - 1));
+        Change::Reset.apply(&mut reopened);
+        assert!(!reopened.restrict(64 << 20));
+        assert_eq!(reopened.limit_field_mib(), 1);
+    }
+
     #[test]
     fn preferences_follow_the_reference_order_and_reset_desktop_flags() {
         let labels = super::PAGES

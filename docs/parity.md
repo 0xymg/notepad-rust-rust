@@ -16,6 +16,13 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
 
+### Preferences and viewer checks in 0.9.54
+
+1. Set a 32 MiB restriction and switch it off. Change an individual restriction, the search provider and the additional word characters. Quit and reopen the same test profile. Check that the threshold still reads 32 MiB and the checkbox stays clear. Re-enable it and check the boundary at 32 MiB.
+2. Enter a test proxy under MISC. Scroll to **Apply** and confirm the feedback remains visible. In a disposable profile only, choose **General → Reset preferences**. Verify that the proxy clears, the threshold reads 1 MiB with restrictions off and the search provider returns to DuckDuckGo.
+3. Save a small local UTF-8 page named `İzmir #1 + & 東京.html`. With automatic reload off, use **View → Launch in Browser**. Check the actual title and Unicode text in Safari. A last-used metadata change alone should leave the tab clean. Try a missing browser, a modified document, an untitled tab and a TXT file assigned to NotepadRR.
+4. Change one byte of a separate saved document from outside the editor without changing its length. Confirm that the old text remains until **Reload** and the new text appears afterwards. A changed identity, symlink, dirty buffer or different bytes must never qualify for silent metadata refresh.
+
 ### Shortcut and menu checks in 0.9.53
 
 1. In a disposable profile, bind Activate Tab 1 and 2 to ⌥⌘1 and ⌥⌘7 and a saved Run command to ⌥⌘8. With the app closed, add a conflicting ⌥⌘2 for tab 3 in `shortcuts-v1.json`. Relaunch and rename the command. Verify that only its name changes in the shortcut file. Open Shortcut Mapper in Turkish, filter for `sekmeyi etkinleştir` and check that tab 3 has no key and the conflict warning remains visible.

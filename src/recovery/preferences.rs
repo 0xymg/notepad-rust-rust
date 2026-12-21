@@ -76,6 +76,9 @@ pub struct Preferences {
     pub backup_on_save: bool,
     pub simple_backup: bool,
     pub large_limit_mib: u16,
+    // Preserve zero as the disabled state for older readers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disabled_limit_mib: Option<u16>,
     pub limit_syntax: bool,
     pub limit_completion: bool,
     pub limit_highlighting: bool,
@@ -159,6 +162,7 @@ impl Default for Preferences {
             backup_on_save: false,
             simple_backup: false,
             large_limit_mib: 0,
+            disabled_limit_mib: None,
             limit_syntax: true,
             limit_completion: true,
             limit_highlighting: true,
@@ -231,11 +235,22 @@ impl Preferences {
             .clamp(Self::MIN, Self::MAX);
     }
 
+    pub fn limit_field_mib(self) -> u16 {
+        if self.large_limit_mib == 0 {
+            self.disabled_limit_mib.unwrap_or(1)
+        } else {
+            self.large_limit_mib
+        }
+    }
+
     pub fn restrict(self, bytes: usize) -> bool {
         self.large_limit_mib != 0 && bytes >= usize::from(self.large_limit_mib) * 1024 * 1024
     }
     fn validate(self) -> io::Result<Self> {
         if self.large_limit_mib > 2046
+            || self
+                .disabled_limit_mib
+                .is_some_and(|n| !(1..=2046).contains(&n))
             || !matches!(self.recovery_seconds, 1 | 5 | 10 | 30 | 60)
             || !self.printing.is_valid()
             || !(1..=4).contains(&self.caret_width)
@@ -749,6 +764,32 @@ mod tests {
                 & 0o077,
             0
         );
+    }
+
+    #[test]
+    fn disabled_limit_round_trips_without_enabling_restrictions() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Store::open(dir.path().to_owned()).unwrap().store;
+        let prefs = Preferences {
+            disabled_limit_mib: Some(2046),
+            ..Default::default()
+        };
+        open().save_preferences(prefs).unwrap();
+        for n in [0, 2047] {
+            assert!(
+                open()
+                    .save_preferences(Preferences {
+                        disabled_limit_mib: Some(n),
+                        ..prefs
+                    })
+                    .is_err()
+            );
+        }
+        let saved = open().preferences().unwrap();
+        assert_eq!(saved.limit_field_mib(), 2046);
+        assert!(!saved.restrict(usize::MAX));
+        open().save_preferences(Preferences::default()).unwrap();
+        assert_eq!(open().preferences().unwrap().limit_field_mib(), 1);
     }
 
     #[test]
