@@ -120,7 +120,13 @@ For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepa
 
 The Finder extension includes the editor's built-in filename extensions. It checks them without opening the selected files, then falls back to macOS text types and known names such as `Makefile`. Selecting a folder or mixing a text file with an unsupported file hides the command. Custom language definitions in your editor profile do not change the bundled list.
 
-If shortcuts disappear after an upgrade, run `python3 scripts/check-installation.py` from the project directory in Terminal. Optionally pass the installed app path. The check verifies the bundle and reports the preferred Finder and Quick Look registrations and any additional copies. It changes no settings. A connection error leaves registration unverified. Eject any old installers when safe, launch the installed copy and recheck. Confirm **New File** on a folder background, **Open with NotepadRR** on a single TXT or CSV and the preview with Space.
+If shortcuts disappear after an upgrade, run `python3 scripts/check-installation.py` from the project directory in Terminal. Optionally pass the installed app path. The check verifies the bundle and reports the preferred Finder and Quick Look registrations and any additional copies. It changes no settings. A connection error leaves registration unverified.
+
+If the preferred path starts with `/Volumes/NotepadRR`, macOS selected the copy on the installer. This can happen even when both extensions appear enabled.
+
+1. Once copying finishes, eject the mounted NotepadRR installers in Finder. Open `/Applications/NotepadRR.app`.
+2. If the menus are still missing, open **System Settings → General → Login Items & Extensions → By App** and click ⓘ beside **NotepadRR**. Switch **File Provider** off and back on, then click **Done**. Earlier versions may call it **Finder**. Leave Quick Look enabled.
+3. Run the check again. Right-click a folder background for **New File** and a single TXT or CSV for **Open with NotepadRR**. Press Space on a text file to check the preview.
 
 Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the app and both extensions are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
 

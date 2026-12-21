@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** 0.9.50 (71) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Installed Finder registrations and menus · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
+**Current build** 0.9.50 (71) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Candidate installation and update rehearsal · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** H04, P01–P03, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -121,7 +121,7 @@ The diagnostic app restored two unsaved tabs in Turkish. Macro playback and Undo
 
 Build 71 passed [offline upgrade and rollback](tests/upgrade.rs) from builds 68 and 70, including a return to the edited candidate profile. The Finder selection test initially missed 349 of 394 suffixes in the build environment. The extension now carries the editor registry. All 394 pass in both cases. TXT was already recognized, so this change does not explain the missing live menu.
 
-On the existing Mac, both extensions were enabled and two older installers were mounted. TXT still defaulted to 0.9.47. Space showed the Unicode sample, but neither custom menu appeared. The active provider could not be established. Use the [read-only installation check](scripts/check-installation.py) in a graphical login before repeating the [upgrade checks](docs/parity.md#upgrade-checks-in-0950).
+On the existing Mac, PlugInKit preferred both extensions on the 0.9.47 installer even though the same build was installed in Applications. Ejecting the 0.9.35 and 0.9.47 installers and opening the installed copy left the menus absent. Cycling only NotepadRR’s File Provider switch restored **Open with NotepadRR** on TXT and CSV and all three **New File** options. Space displayed the Unicode sample. This [recovery procedure](docs/guide.md#finder-integration) was verified on build 68. Recheck the preferred paths and repeat the [upgrade checks](docs/parity.md#upgrade-checks-in-0950) on the installed candidate.
 
 - [ ] **Q03 / R02** Use a disposable Mac login. Check a fresh installation, upgrade from the notarized build and rollback with a profile backup. Confirm that only the intended copy supplies Finder actions. Check **New File** and **Open with NotepadRR** with the extension enabled, exercise selection transfer and verify Quick Look and default associations after each change.
 - [ ] **Q02 / Q03** Repeat the [desktop suite](scripts/test-desktop.sh) in a graphical login and complete the remaining interactive comparisons.

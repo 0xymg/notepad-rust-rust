@@ -28,6 +28,12 @@ def check_extension(expected, identifier):
     selected = paths(preferred)
     if selected != {expected}:
         print(f"Expected {expected}, found {', '.join(map(str, sorted(selected))) or 'no registration'}")
+        if any(str(path).startswith("/Volumes/NotepadRR ") for path in selected):
+            print("A NotepadRR installer is preferred. Eject the installer in Finder when safe, "
+                  "open the installed app and run this check again.")
+            if identifier.endswith(".finder"):
+                print("If the menus are still missing, switch NotepadRR's File Provider "
+                      "off and back on in Login Items & Extensions.")
         return False
     if re.search(r"^\s*-\s*" + re.escape(identifier) + r"(?=\s|\()", preferred, re.M):
         print(f"Disabled in System Settings — {identifier}")
