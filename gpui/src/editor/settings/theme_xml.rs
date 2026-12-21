@@ -51,7 +51,7 @@ pub(super) fn read(path: &Path) -> Result<(Palette, Vec<String>), &'static str> 
 }
 
 fn language(raw: &str) -> Option<&'static str> {
-    let key = raw.to_ascii_lowercase();
+    let key = raw.trim().to_ascii_lowercase();
     let key = match key.as_str() {
         "js" | "javascript.js" | "javascript.js.embedded" => "javascript",
         "cs" => "csharp",
@@ -81,7 +81,14 @@ fn token(raw: &str) -> Option<&'static str> {
             ""
         } else if key.contains("COMMENT") {
             "comment"
-        } else if key.contains("STRING") || key.contains("CHARACTER") || key.contains("QUOT") {
+        } else if key.contains("STRING")
+            || key.contains("CHARACTER")
+            || key.contains("QUOT")
+            || key.starts_with("TRIPLE")
+            || key.starts_with("F TRIPLE")
+            || key.starts_with("TEMPLATE LIT.")
+            || key == "VERBATIM"
+        {
             "string"
         } else if key.contains("NUMBER") || key.contains("NUMERIC") {
             "number"
@@ -99,13 +106,16 @@ fn token(raw: &str) -> Option<&'static str> {
             "keyword"
         } else if key.contains("FUNCTION") || key.contains("METHOD") || key.contains("DEF NAME") {
             "function"
-        } else if key.contains("ATTRIBUTE") {
+        } else if key.contains("ATTRIBUTE") || key == "DECORATOR" {
             "attribute"
         } else if key.contains("TAG") {
             "tag"
         } else if key.contains("CONSTANT") || key == "BOOLEAN" {
             "constant"
-        } else if key.contains("VARIABLE") || key.contains("IDENTIFIER") {
+        } else if key.contains("VARIABLE")
+            || key.contains("IDENTIFIER")
+            || matches!(key, "SCALAR" | "PARAM")
+        {
             "variable"
         } else if key.contains("LABEL") {
             "label"
@@ -165,14 +175,23 @@ fn report(xml: &str) -> Result<(Palette, Vec<String>), &'static str> {
     if !root.has_tag_name("NotepadPlus") {
         return Err(INVALID);
     }
-    // Embedded JavaScript appears before standalone JavaScript in the
-    // standard Notepad++ theme. Prefer the latter for our JavaScript mode.
-    let standalone_js = root.descendants().any(|node| {
-        node.has_tag_name("LexerType") && node.attribute("name") == Some("javascript.js")
-    });
+    // Standard themes place embedded JavaScript before the standalone lexer.
+    // Read standalone entries first but retain embedded-only token families.
+    let lexer = |node: Node<'_, '_>| {
+        node.parent_element()
+            .filter(|p| p.has_tag_name("LexerType"))
+            .and_then(|p| p.attribute("name"))
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("javascript.js"))
+    };
+    let nodes = root.descendants().filter(Node::is_element);
+    let primary = |node: &Node<'_, '_>| node.has_tag_name("WordsStyle") && lexer(*node);
     let mut out = Palette::default();
-    for node in root.descendants().filter(Node::is_element) {
-        let name = node.attribute("name").unwrap_or("");
+    for node in nodes
+        .clone()
+        .filter(primary)
+        .chain(nodes.filter(|n| !primary(n)))
+    {
+        let name = node.attribute("name").unwrap_or("").trim();
         let (lang, class) =
             if node.has_tag_name("WidgetStyle") && name.eq_ignore_ascii_case("Default Style") {
                 ("", "")
@@ -189,10 +208,6 @@ fn report(xml: &str) -> Result<(Palette, Vec<String>), &'static str> {
                 else {
                     continue;
                 };
-                if standalone_js && parent.attribute("name") == Some("javascript") {
-                    skipped.insert("Embedded JavaScript".into());
-                    continue;
-                }
                 let Some(id) = parent.attribute("name").and_then(language) else {
                     skipped.insert(format!(
                         "Lexer · {}",
@@ -256,6 +271,45 @@ mod tests {
             assert!(p.get("", "@caret").foreground.is_some());
             eprintln!("unmapped theme entries {}", miss.len());
         }
+    }
+
+    #[test]
+    fn standalone_js_wins_per_token_and_embedded_only_styles_survive_restart() {
+        let xml = r#"<NotepadPlus><LexerStyles>
+            <LexerType name="javascript.js.embedded">
+                <WordsStyle name="WORD" fgColor="FFFFFF"/>
+                <WordsStyle name="TEMPLATE LIT. (CLIENT)" fgColor="AABBCC"/>
+            </LexerType>
+            <LexerType name="javascript">
+                <WordsStyle name="COMMENT LINE" fgColor="334455"/>
+            </LexerType>
+            <LexerType name=" JavaScript.JS ">
+                <WordsStyle name="INSTRUCTION WORD" fgColor="0000FF" fontStyle="3"/>
+            </LexerType>
+        </LexerStyles></NotepadPlus>"#;
+        let (p, skipped) = report(xml).unwrap();
+        assert_eq!(skipped, ["javascript · WORD (merged)"]);
+        let restored: Palette = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        assert_eq!(restored.get("javascript", "keyword").foreground, Some(0xff));
+        assert_eq!(restored.get("javascript", "keyword").font, Some(3));
+        assert_eq!(
+            restored.get("javascript", "comment").foreground,
+            Some(0x334455)
+        );
+        assert_eq!(
+            restored.get("javascript", "string").foreground,
+            Some(0xaabbcc)
+        );
+    }
+
+    #[test]
+    fn common_lexer_names_map_to_available_styles() {
+        for name in ["TRIPLE DOUBLE", "F TRIPLEDOUBLE", "VERBATIM"] {
+            assert_eq!(token(name), Some("string"));
+        }
+        assert_eq!(token("DECORATOR"), Some("attribute"));
+        assert_eq!(token("SCALAR"), Some("variable"));
+        assert_eq!(token("PARAM"), Some("variable"));
     }
 
     #[test]

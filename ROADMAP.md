@@ -1,6 +1,6 @@
 # NotepadRR release plan
 
-**Current build** 0.9.55 (76) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Manual installation in a disposable macOS login · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** P01–P02, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
+**Current build** 0.9.56 (77) · **Last notarized build** [0.9.47 (68)][build68] · **Next check** Manual installation in a disposable macOS login · **Desktop verification** A01–A05 and A07 · **Remaining interactive checks** P01–P02, D01, V01–V06, Q02–Q03, R02–R03 · **Public test** 1.0.0-rc.1
 
 This is the working checklist for the release. The [compatibility review](docs/parity.md) holds reference cases and historical checks. The [editor guide](docs/guide.md) describes shipped behavior. Compare against [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). Third-party editor plugins, Windows DLLs and Windows shell integration are outside this release.
 
@@ -158,6 +158,12 @@ Build 72 adds a [repeatable update check](CONTRIBUTING.md#rehearse-updates). The
 - [x] Remember the folder of a successful copy without rebinding the tab. Avoid a blank window when every requested file is already open.
 - [ ] **P01, D01** Complete the [folder, external routing and theme checks](docs/parity.md#style-and-window-checks-in-0955) in a disposable login. Repeat the import with both appearances and verify language overrides after relaunch.
 
+## 0.9.56 — Finder selections, folder modes and themes
+
+- [x] Group files in one Finder delivery. Defer window allocation until a new text file is created. Keep CLI receipts separate from the save dialog.
+- [x] Keep the last copy destination across folder mode changes. Prefer standalone JavaScript styles per token and retain missing categories from the embedded lexer.
+- [ ] **P01** Repeat the [Finder and folder checks](docs/parity.md#finder-and-preference-checks-in-0956) with the installed extension in a disposable macOS login.
+
 ## 1.0.0-rc.1 — Public test
 
 - [ ] **RC01** Review every open ID, list residual differences with impact and obtain a release decision for any deferral. Rebuild and notarize the exact RC artifact. Verify the RC version, numeric bundle versions, signatures and checksum again.
@@ -260,6 +266,8 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | Q01, Q03 partial | 75 | Rust, GPUI, package checks and local HTTPS update tests | Passed 137 core, 294 editor and 2 grammar tests, 266 plus 2 in the reduced editor and three editor benchmarks. CLI, Finder, Quick Look, document actions, offline upgrade and rollback from 68 and 74 passed. Cross-board transfer was skipped without a pasteboard server. |
 | P01, D01 partial | 76 | `style_drag_keeps_the_grab_point_and_clamps_to_the_window`, `last_directory_tracks_successful_copies_and_survives_restart`, `already_open_batches_do_not_leave_empty_windows` and diagnostic app | Dragged the panel to the edges and reopened it independently of Preferences. A second window opened with centered controls and the applied XML style. Verified the unknown widget report and cancelled a draft edit. Loaded the saved style at 440 points in Turkish, checked the İstanbul preview and closed the panel after dragging. |
 | Q01, Q03 partial | 76 | Rust, GPUI, package checks and local HTTPS update tests | Passed 138 core, 296 editor and 2 grammar tests, 268 plus 2 in the reduced editor and three editor benchmarks. Verified local DMG contents and checksum, CLI, Finder, Quick Look, document actions, offline upgrade and rollback from 68 and 75. Finder cross-board transfer was skipped without a pasteboard server. |
+| P01, D01 partial | 77 | Finder grouping, directory modes and theme XML tests | Checked request order and boundaries, previously open files, copy destinations across mode switches and JavaScript precedence after a palette serialization round trip. Live Finder delivery, the folder picker and both theme appearances still need a graphical check on this build. |
+| Q01, Q03 partial | 77 | Rust, GPUI, package checks and local HTTPS update tests | Passed 139 core, 299 editor and 2 grammar tests, 271 plus 2 in the reduced editor and three editor benchmarks. Verified local DMG contents and checksum, CLI, Finder, Quick Look, document actions, offline upgrade and rollback from 68 and 76. Finder cross-board transfer was skipped without a pasteboard server. |
 
 [preRC68]: https://github.com/0xymg/notepadrr/commit/50ff02ada39d1b99692dc396b0ba8063b5a13dda
 [build68]: https://github.com/0xymg/notepadrr/commit/adbba9a4cb6337c5b1adf2cb0be755e0d3cc38c1

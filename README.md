@@ -34,6 +34,12 @@ The layout will feel familiar if you have used Notepad++ on Windows. The menus, 
 | Repeat an edit | **⌥⌘R** starts or stops recording. **⌥⌘P** replays it. Undo once in each edited document. |
 | Fix garbled text | Choose **Encoding → Reopen with Encoding** and select the original character set. |
 
+## What's new in 0.9.56
+
+- With **Open external files in a new window** enabled, files delivered together by Finder share one new window. Cancelling **New File** leaves your windows alone.
+- Switch between folder modes without losing the destination of your last saved copy.
+- Import JavaScript themes with separate embedded and standalone styles. Standalone styles take priority, and embedded styles fill in missing categories.
+
 ## What's new in 0.9.55
 
 - Drag **Style Configurator** by its title bar to see the text beneath it. It remembers its own position in each editor window. At narrow widths the language and style lists share a row above the preview.

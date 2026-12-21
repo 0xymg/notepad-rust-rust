@@ -1,7 +1,8 @@
 //! Window ownership and routing. A tab belongs to exactly one Pad.
 use super::*;
 use async_channel::{Receiver, Sender};
-use finder::Request;
+use finder::{Request, Template};
+use rspad::cli::Item;
 use rspad::search::Hit;
 
 const MOVE_BLOCKED: &str = "Finish file operations and close Compare before moving a tab";
@@ -9,7 +10,7 @@ const MOVE_BLOCKED: &str = "Finish file operations and close Compare before movi
 struct Entry {
     window: AnyWindowHandle,
     view: WeakEntity<Pad>,
-    files: Sender<Request>,
+    files: Sender<Item>,
 }
 
 #[derive(Default)]
@@ -37,38 +38,48 @@ pub(super) fn register(cx: &mut App) {
 
 // Decide before allocating a window. receive_item and focus_existing still
 // handle activation, line positions and monitoring in the owning window.
-fn needs_window(batch: &[Request], mut is_open: impl FnMut(&std::path::Path) -> bool) -> bool {
-    use rspad::cli::Item;
+fn needs_window(batch: &[Item], mut is_open: impl FnMut(&std::path::Path) -> bool) -> bool {
     batch.is_empty()
         || batch.iter().any(|request| match request {
-            Request::Open(path) | Request::Terminal(Item::File(path, _) | Item::Log(path)) => {
-                !is_open(path)
-            }
+            Item::File(path, _) | Item::Log(path) => !is_open(path),
             _ => true,
         })
 }
 
 pub(crate) fn route_files(requests: Receiver<Request>, cx: &mut App) {
+    // A CLI receipt expires after 20 seconds. A slow session restore or an
+    // unanswered Finder save panel must not hold up the CLI inbox.
+    enum Delivery {
+        Launch(rspad::cli::Launch),
+        New(Template, PathBuf),
+    }
+    let (ready, pending) = async_channel::bounded(8);
     cx.spawn(async move |cx| {
         while let Ok(request) = requests.recv().await {
-            let (new_window, batch) = if let Request::Cli(id) = request {
-                let Ok(launch) = cx
-                    .background_spawn(async move { rspad::cli::receive(&id) })
-                    .await
-                else {
-                    continue;
-                };
-                (
-                    launch.new_window,
-                    launch
-                        .items
-                        .into_iter()
-                        .map(Request::Terminal)
-                        .collect::<Vec<_>>(),
-                )
-            } else {
-                (false, vec![request])
+            let delivery = match request {
+                Request::Cli(id) => {
+                    let Ok(launch) = cx
+                        .background_spawn(async move { rspad::cli::receive(&id) })
+                        .await
+                    else {
+                        continue;
+                    };
+                    Delivery::Launch(launch)
+                }
+                Request::Open(paths) => Delivery::Launch(rspad::cli::Launch {
+                    new_window: false,
+                    items: paths.into_iter().map(|p| Item::File(p, None)).collect(),
+                }),
+                Request::New(template, directory) => Delivery::New(template, directory),
             };
+            if ready.send(delivery).await.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        while let Ok(delivery) = pending.recv().await {
             // Route the entire invocation together, including during cold start.
             let (mut sender, parent) = loop {
                 let target = cx.update(|cx| {
@@ -89,6 +100,35 @@ pub(crate) fn route_files(requests: Receiver<Request>, cx: &mut App) {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(20))
                     .await;
+            };
+            let (new_window, batch) = match delivery {
+                Delivery::Launch(launch) => (launch.new_window, launch.items),
+                Delivery::New(template, directory) => {
+                    // A URL only suggests a destination. Allocate a window only
+                    // after the user confirms and creation succeeds.
+                    let dialog =
+                        cx.update(|cx| cx.prompt_for_new_path(&directory, Some(template.name())));
+                    let Ok(Ok(Some(target))) = dialog.await else {
+                        continue;
+                    };
+                    match cx
+                        .background_spawn(async move { template.create(target) })
+                        .await
+                    {
+                        Ok(path) if template == Template::Rich => {
+                            cx.update(|cx| cx.open_with_system(&path));
+                            continue;
+                        }
+                        Ok(path) => (false, vec![Item::File(path, None)]),
+                        Err(error) => {
+                            parent.update(cx, |pad, cx| {
+                                pad.status = format!("Could not create file · {error}");
+                                cx.notify();
+                            });
+                            continue;
+                        }
+                    }
+                }
             };
             let allocate = cx.update(|cx| {
                 (new_window || parent.read(cx).settings.extra.new_window)
@@ -249,6 +289,10 @@ impl Pad {
                             if let Some(i) = p.tabs.iter().position(|t| t.editor.entity_id() == id)
                             {
                                 w.activate_window();
+                                if let Some(file) = &p.tabs[i].file {
+                                    let path = file.path().to_owned();
+                                    p.remember_directory(&path, cx);
+                                }
                                 p.select(i, w, cx);
                                 if log && p.tabs[i].monitor.is_none() {
                                     p.toggle_monitor(w, cx);
@@ -440,27 +484,21 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
-    use super::{Request, needs_window};
+    use super::needs_window;
     use rspad::cli::Item;
     use std::path::Path;
 
     #[test]
     fn already_open_batches_do_not_leave_empty_windows() {
         let open = |p: &Path| p == Path::new("/test/İzmir.txt");
-        let mut batch = vec![Request::Open("/test/İzmir.txt".into())];
+        let mut batch = vec![Item::File("/test/İzmir.txt".into(), None)];
         assert!(!needs_window(&batch, open));
-        batch.push(Request::Terminal(Item::File(
-            "/test/İzmir.txt".into(),
-            Some((8, 3)),
-        )));
-        batch.push(Request::Terminal(Item::Log("/test/İzmir.txt".into())));
+        batch.push(Item::File("/test/İzmir.txt".into(), Some((8, 3))));
+        batch.push(Item::Log("/test/İzmir.txt".into()));
         assert!(!needs_window(&batch, open));
-        batch.push(Request::Terminal(Item::File("/test/new.txt".into(), None)));
+        batch.push(Item::File("/test/new.txt".into(), None));
         assert!(needs_window(&batch, open));
-        assert!(needs_window(
-            &[Request::Terminal(Item::Text("draft".into()))],
-            open
-        ));
+        assert!(needs_window(&[Item::Text("draft".into())], open));
         assert!(needs_window(&[], open));
     }
 }

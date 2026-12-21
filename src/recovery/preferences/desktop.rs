@@ -131,6 +131,17 @@ fn read_tabs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Item>, D::Err
     read_layout(d, TABS, TABS)
 }
 impl Options {
+    // A copy destination need not appear in recent documents. Use recents
+    // only when the user has never recorded a last directory.
+    pub fn use_last_directory(&mut self, recent: Option<&Path>) {
+        self.directory = Directory::Last;
+        if self.last.is_none()
+            && let Some(file) = recent
+        {
+            self.remember_directory(file);
+        }
+    }
+
     pub fn remember_directory(&mut self, file: &Path) {
         if self.directory == Directory::Last
             && let Some(parent) = file.parent().filter(|p| p.is_absolute())
@@ -261,6 +272,25 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn directory_modes_keep_the_copy_destination_separate_from_recents() {
+        let mut options = Options::default();
+        let recent = Path::new("/documents/source.rs");
+        options.use_last_directory(Some(recent));
+        assert_eq!(options.folder(None).as_deref(), recent.parent());
+        options.remember_directory(Path::new("/copies/İstanbul.rs"));
+        for mode in [Directory::Current, Directory::Fixed("/fixed".into())] {
+            options.directory = mode;
+            options.remember_directory(Path::new("/elsewhere/test.rs"));
+            options.use_last_directory(Some(recent));
+            assert_eq!(options.folder(None).as_deref(), Some(Path::new("/copies")));
+        }
+        let mut cleared = Options::default();
+        cleared.use_last_directory(None);
+        assert_eq!(cleared.folder(None), None);
+        assert_eq!(cleared.folder(Some(recent)).as_deref(), recent.parent());
+    }
+
     #[test]
     fn last_directory_tracks_successful_copies_and_survives_restart() {
         let dir = tempfile::tempdir().unwrap();

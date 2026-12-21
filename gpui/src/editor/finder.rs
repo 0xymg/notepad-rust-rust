@@ -79,7 +79,7 @@ pub(crate) enum Template {
 }
 
 impl Template {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Text => "Untitled.txt",
             Self::Rich => "Untitled.rtf",
@@ -87,7 +87,7 @@ impl Template {
         }
     }
 
-    fn create(self, mut path: PathBuf) -> std::io::Result<PathBuf> {
+    pub(super) fn create(self, mut path: PathBuf) -> std::io::Result<PathBuf> {
         use std::io::Write;
         if self == Self::Rich
             && !path
@@ -107,8 +107,7 @@ impl Template {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Request {
     Cli(String),
-    Terminal(Item),
-    Open(PathBuf),
+    Open(Vec<PathBuf>),
     New(Template, PathBuf),
 }
 
@@ -126,7 +125,7 @@ fn parse(raw: &str) -> Option<Request> {
         return None;
     }
     let request = match url.scheme() {
-        "file" if url.host().is_none() => Request::Open(url.to_file_path().ok()?),
+        "file" if url.host().is_none() => Request::Open(vec![url.to_file_path().ok()?]),
         "nrr-new" => {
             let template = match url.host_str()? {
                 "text" => Template::Text,
@@ -142,16 +141,35 @@ fn parse(raw: &str) -> Option<Request> {
         }
         _ => return None,
     };
-    let (Request::Open(path) | Request::New(_, path)) = &request else {
-        return None;
+    let path = match &request {
+        Request::Open(files) => files.first()?,
+        Request::New(_, path) => path,
+        Request::Cli(_) => return None,
     };
     (path.is_absolute() && !path.as_os_str().as_encoded_bytes().contains(&0)).then_some(request)
+}
+
+// Batch only within one Launch Services delivery. Never combine independent
+// gestures, new-file prompts or CLI invocations.
+fn deliveries(requests: impl IntoIterator<Item = Request>) -> Vec<Request> {
+    let mut groups = Vec::new();
+    for request in requests {
+        match request {
+            Request::Open(files) if files.is_empty() => continue,
+            Request::Open(files) => match groups.last_mut() {
+                Some(Request::Open(group)) => group.extend(files),
+                _ => groups.push(Request::Open(files)),
+            },
+            other => groups.push(other),
+        }
+    }
+    groups
 }
 
 // Resolve the one-use request on the AppKit thread before waiting for session
 // restore. Standalone nrr-open links never supply a path to the editor.
 #[cfg(target_os = "macos")]
-fn selection(raw: &str) -> Vec<Request> {
+fn selection(raw: &str) -> Vec<PathBuf> {
     use std::ffi::{CStr, CString, OsStr, c_char, c_void};
     use std::os::unix::ffi::OsStrExt;
 
@@ -160,17 +178,17 @@ fn selection(raw: &str) -> Vec<Request> {
         // NUL-terminated UTF-8 path and our original vector.
         let (requests, bytes) = unsafe {
             (
-                &mut *context.cast::<Vec<Request>>(),
+                &mut *context.cast::<Vec<PathBuf>>(),
                 CStr::from_ptr(path).to_bytes(),
             )
         };
         let path = PathBuf::from(OsStr::from_bytes(bytes));
         if path.is_absolute() {
-            requests.push(Request::Open(path));
+            requests.push(path);
         }
     }
 
-    let mut requests = Vec::<Request>::new();
+    let mut requests = Vec::<PathBuf>::new();
     if let Ok(request) = CString::new(raw) {
         // SAFETY: neither pointer escapes the synchronous call.
         unsafe {
@@ -186,65 +204,33 @@ fn selection(raw: &str) -> Vec<Request> {
 
 pub(crate) fn listen(app: &Application) -> Receiver<Request> {
     let (sender, receiver) = async_channel::unbounded();
-    for arg in std::env::args_os()
+    let files: Vec<_> = std::env::args_os()
         .skip(1)
         .filter(|s| !s.to_string_lossy().starts_with('-'))
-    {
-        let _ = sender.try_send(Request::Open(PathBuf::from(arg)));
+        .map(PathBuf::from)
+        .collect();
+    if !files.is_empty() {
+        let _ = sender.try_send(Request::Open(files));
     }
     app.on_open_urls(move |urls| {
-        for raw in urls {
-            if let Some(request) = parse(&raw) {
-                let _ = sender.try_send(request);
-            }
+        let incoming = urls.into_iter().filter_map(|raw| {
             #[cfg(target_os = "macos")]
             if raw.starts_with("nrr-open://selection/") {
-                for request in selection(&raw) {
-                    let _ = sender.try_send(request);
-                }
+                return Some(Request::Open(selection(&raw)));
             }
+            parse(&raw)
+        });
+        for request in deliveries(incoming) {
+            let _ = sender.try_send(request);
         }
     });
     receiver
 }
 
 impl Pad {
-    pub(crate) fn receive_files(requests: Receiver<Request>, w: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn receive_files(requests: Receiver<Item>, w: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(w, async move |view, cx| {
-            while let Ok(request) = requests.recv().await {
-                let item = match request {
-                    Request::Cli(_) => continue,
-                    Request::Terminal(item) => item,
-                    Request::Open(path) => Item::File(path, None),
-                    Request::New(template, directory) => {
-                        // A URL is only a suggestion. The user must choose a destination.
-                        let Ok(dialog) = view.update_in(cx, |_, _, cx| {
-                            cx.prompt_for_new_path(&directory, Some(template.name()))
-                        }) else {
-                            break;
-                        };
-                        let Ok(Ok(Some(target))) = dialog.await else {
-                            continue;
-                        };
-                        match cx
-                            .background_spawn(async move { template.create(target) })
-                            .await
-                        {
-                            Ok(path) if template == Template::Rich => {
-                                let _ = view.update(cx, |_, cx| cx.open_with_system(&path));
-                                continue;
-                            }
-                            Ok(path) => Item::File(path, None),
-                            Err(error) => {
-                                let _ = view.update(cx, |pad, cx| {
-                                    pad.status = format!("Could not create file · {error}");
-                                    cx.notify();
-                                });
-                                continue;
-                            }
-                        }
-                    }
-                };
+            while let Ok(item) = requests.recv().await {
                 // Opening before restore could duplicate a recovered draft. Starting
                 // the next read too early would invalidate the previous open_request.
                 let mut pending = Some(item);
@@ -324,6 +310,7 @@ impl Pad {
                     .iter()
                     .position(|t| t.file.as_ref().is_some_and(|s| s.path() == path))
                 {
+                    self.remember_directory(&path, cx);
                     self.select(i, w, cx);
                     if let Some(pos) = pos {
                         self.terminal_goto(pos, w, cx);
@@ -339,6 +326,7 @@ impl Pad {
                     .iter()
                     .position(|t| t.file.as_ref().is_some_and(|s| s.path() == path))
                 {
+                    self.remember_directory(&path, cx);
                     self.select(i, w, cx);
                     if self.tabs[i].monitor.is_none() {
                         self.toggle_monitor(w, cx);
@@ -449,7 +437,7 @@ mod tests {
     fn local_paths_decode_once() {
         assert_eq!(
             parse("file:///tmp/%C4%B0zmir%20%23%2520%2B.txt"),
-            Some(Request::Open(PathBuf::from("/tmp/İzmir #%20+.txt")))
+            Some(Request::Open(vec![PathBuf::from("/tmp/İzmir #%20+.txt")]))
         );
         assert_eq!(
             parse("nrr-new://text/Users/a%20b/%23notes"),
@@ -470,6 +458,30 @@ mod tests {
         ] {
             assert_eq!(parse(url), None);
         }
+    }
+    #[test]
+    fn finder_batches_keep_order_and_respect_command_boundaries() {
+        let open = |paths: &[&str]| Request::Open(paths.iter().map(PathBuf::from).collect());
+        let new = || Request::New(Template::Text, "/tmp".into());
+        let cli = || Request::Cli("separate".into());
+        assert_eq!(
+            super::deliveries([
+                open(&["a"]),
+                open(&["b", "c"]),
+                new(),
+                open(&["d"]),
+                cli(),
+                open(&["e"])
+            ]),
+            [
+                open(&["a", "b", "c"]),
+                new(),
+                open(&["d"]),
+                cli(),
+                open(&["e"])
+            ]
+        );
+        assert!(super::deliveries([open(&[])]).is_empty());
     }
     #[test]
     fn new_files_never_replace_existing_content() {

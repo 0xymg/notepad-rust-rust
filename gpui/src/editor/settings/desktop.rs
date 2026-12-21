@@ -338,11 +338,11 @@ impl Pad {
         let content = match page {
             Page::Directory => {
                 body.child(group("Default Open/Save file Directory")
-                .child(select("Follow current document",o.directory==Directory::Current,true).on_click(cx.listener(|p,_,_,cx|p.change_desktop(cx,|o|{o.directory=Directory::Current;o.last=None}))))
+                .child(select("Follow current document",o.directory==Directory::Current,true).on_click(cx.listener(|p,_,_,cx|p.change_desktop(cx,|o|o.directory=Directory::Current))))
                 .child(select("Remember last used directory",o.directory==Directory::Last,true).on_click(cx.listener(|p,_,_,cx|{
                     if p.settings.extra.directory == Directory::Last { return; }
-                    let last=p.workspace.recent.first().and_then(|r|r.path.parent()).map(|p|p.to_owned());
-                    p.change_desktop(cx,|o|{o.directory=Directory::Last;o.last=last});
+                    let recent=p.workspace.recent.first().map(|r|r.path.clone());
+                    p.change_desktop(cx,|o|o.use_last_directory(recent.as_deref()));
                 })))
                 .when(o.directory==Directory::Last && o.last.is_some(), |s| s.child(current(o.last.as_ref(),"")))
                 .child(select("Always use this folder",matches!(o.directory,Directory::Fixed(_)),true).on_click(cx.listener(move|p,_,w,cx|p.set_folder(Page::Directory,w,cx))))

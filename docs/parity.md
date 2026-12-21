@@ -16,6 +16,12 @@ The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-
 | View | Edit a hidden range or its boundary. | The range expands to show affected text. Hidden ranges are local to the current view. |
 | Large files | Search a paged classic Mac file for a line break. | The viewer exposes lone CR as LF for display and search. Absolute offsets refer to the original bytes. |
 
+### Finder and preference checks in 0.9.56
+
+1. Enable **Open external files in a new window**. Open a single selection containing two new files and an already open file from Finder. Check that the two new tabs share one window and the existing file stays in its original window. Repeat with the Finder extension. Cancel **New File** and verify the window count stays unchanged.
+2. With **Remember last used directory** enabled, save a copy into another directory. Switch to the current document folder, select a fixed folder, then return to last-used mode. Check the starting directory of **Open** after each change and again after relaunch.
+3. Import a theme with a standalone JavaScript keyword and an embedded JavaScript comment. Provide conflicting keyword colors and an unsupported widget. Check both colors, the import report, cancellation and persistence after Apply.
+
 ### Style and window checks in 0.9.55
 
 1. Drag **Style Configurator** by its title bar. Verify the pointer stays at the grab point, the dialog stops at the window edges and the close button still works. Reopen it and check that moving Preferences has no effect on its position. Resize to 440 points and check that the lists and color fields remain usable.
