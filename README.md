@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/AppIcon.png" width="144" height="144" alt="NotepadRR">
+  <img src="assets/svg/NotepadRR-crab.svg" width="144" alt="NotepadRR crab holding a pencil">
 </p>
 
 <h1 align="center">NotepadRR</h1>
@@ -22,6 +22,8 @@
 
 NotepadRR brings the familiar Notepad++ tabs, menus and editing tools to Apple Silicon Macs. Search a folder, record a macro, or open the same file in two panes. When you quit, the editor remembers your tabs, unsaved text and scroll positions.
 
+![Rust syntax highlighting in NotepadRR’s dark theme](assets/screenshots/editor-dark.jpg)
+
 ## Install
 
 1. [Download the DMG](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.1/NotepadRR-1.0.0-rc.1-79-arm64-notarized.dmg) for **Apple Silicon** running **macOS 14 or later**.
@@ -38,6 +40,8 @@ The release candidate is signed with Developer ID and notarized by Apple. [Relea
 - **[Large files and logs](docs/guide.md#monitoring-and-large-files)** open in a paged viewer. Follow a growing log or edit selected ranges of a large file.
 - **[Finder and Quick Look](docs/guide.md#finder-integration)** let you create a text file from the context menu and preview a file with the space bar.
 - **[Sessions](docs/guide.md#saved-sessions)** keep groups of files and their window layouts together. Import a Notepad++ session or save your own.
+
+![TypeScript and JSON side by side in NotepadRR’s light theme](assets/screenshots/split-light.jpg)
 
 > [!NOTE]
 > Local recovery saves unsaved text in plain text under `~/Library/Application Support/me.ymg.notepadrr` by default. To turn it off, choose **File → Toggle Local Recovery**.

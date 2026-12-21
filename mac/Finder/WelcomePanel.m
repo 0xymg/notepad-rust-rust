@@ -94,7 +94,9 @@
     self.releasedWhenClosed = NO;
     self.contentView = [[NRRWelcomeSurface alloc] initWithFrame:NSMakeRect(0, 0, width, 403)];
 
-    NSImageView *logo = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
+    NSURL *artwork = [NSBundle.mainBundle URLForResource:@"NotepadRR-crab" withExtension:@"svg"];
+    NSImage *crab = artwork ? [[NSImage alloc] initWithContentsOfURL:artwork] : nil;
+    NSImageView *logo = [NSImageView imageViewWithImage:crab ?: NSApp.applicationIconImage];
     logo.frame = NSMakeRect(width / 2 - 40, 10, 80, 80);
     logo.imageScaling = NSImageScaleProportionallyUpOrDown;
     [self.contentView addSubview:logo];

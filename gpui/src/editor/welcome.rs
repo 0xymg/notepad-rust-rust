@@ -4,6 +4,8 @@ use chrome::Colors;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, tooltip::Tooltip};
 
+pub(super) const CRAB: &str = "NotepadRR-crab.svg";
+
 impl Pad {
     pub(super) fn show_welcome(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.follow = None;
@@ -74,7 +76,7 @@ impl Pad {
                     .items_center()
                     .gap_2()
                     .mb_4()
-                    .child(img("AppIcon.png").size(px(84.)))
+                    .child(img(CRAB).w(px(95.)).h(px(84.)).flex_shrink_0())
                     .child(
                         div()
                             .text_size(px(26.))

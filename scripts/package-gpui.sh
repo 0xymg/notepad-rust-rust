@@ -25,6 +25,7 @@ else
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+cp assets/svg/NotepadRR-crab.svg "$app/Contents/Resources/"
 cp gpui/target/release/rspad-gpui "$app/Contents/MacOS/.$name.new"
 mv -f "$app/Contents/MacOS/.$name.new" "$app/Contents/MacOS/$name"
 cat > "$app/Contents/Info.plist" <<PLIST

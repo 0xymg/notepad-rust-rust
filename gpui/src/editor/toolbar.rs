@@ -41,9 +41,9 @@ assets::icon_assets!(
 pub(crate) struct EditorAssets;
 impl AssetSource for EditorAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        if path == "AppIcon.png" {
+        if path == super::welcome::CRAB {
             return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../../../assets/AppIcon.png"
+                "../../../assets/svg/NotepadRR-crab.svg"
             ))));
         }
         if let Some(data) = ExtraIcons.load(path)? {
@@ -342,6 +342,26 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{AssetSource, EditorAssets, State};
+
+    #[test]
+    fn welcome_crab_renders_in_color_without_an_icon_tile() {
+        let bytes = EditorAssets
+            .load(super::super::welcome::CRAB)
+            .unwrap()
+            .unwrap();
+        let renderer = gpui_kit::SvgRenderer::new(std::sync::Arc::new(EditorAssets));
+        let frame = renderer.render_single_frame(&bytes, 1.0).unwrap();
+        let pixels = frame.as_bytes(0).unwrap();
+        assert_eq!(pixels.len(), 190 * 168 * 4);
+        assert_eq!(pixels[3], 0);
+        assert!(
+            pixels
+                .chunks_exact(4)
+                .any(|p| p[3] == 255 && p[0].abs_diff(p[2]) > 120)
+        );
+        assert!(pixels.chunks_exact(4).filter(|p| p[3] == 0).count() > 190 * 168 / 4);
+    }
+
     #[test]
     fn toolbar_has_unique_labels_and_embedded_icons() {
         for state in [
