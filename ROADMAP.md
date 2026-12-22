@@ -2,6 +2,8 @@
 
 **Release candidate** [1.0.0-rc.2](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.2) · Apple Silicon · macOS 14+ · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
 
+[Early milestones](#early-milestones) · [Detailed checklist](#0937--search-and-replacement) · [Verification log](#verification-log) · [Changelog](CHANGELOG.md)
+
 ## 1.0.0-rc.2 — Startup and Terminal
 
 - [x] Overlap session loading with Metal setup, reuse native menus and defer keyboard layout lookup. See the [implementation](https://github.com/0xymg/notepadrr/commit/acdc90b) and [paired benchmarks](PERFORMANCE.md).
@@ -46,6 +48,75 @@ Use the linked issues to report progress. The checklists below preserve the orig
 4. Before advancing the version, run the [project checks](CONTRIBUTING.md), update the guide and compatibility notes, and verify the app and extension build numbers together. Keep any unresolved difference visible. A version bump, a menu entry or a green unrelated test suite cannot close a task.
 
 Use synthetic files and disposable profiles throughout. Preserve existing macOS features, user preferences and data protections. For changed dialogs use the [panel layout checks](CONTRIBUTING.md#panel-layout) and compare the same screen in both editors.
+
+## Early milestones
+
+These milestones trace development from the first local prototype to the last build before the detailed checklist. Version links point to source commits. See [GitHub Releases](https://github.com/0xymg/notepadrr/releases) for downloadable packages.
+
+### From AppKit to GPUI
+
+The first builds predate the public repository. The entries below come from local engineering notes and benchmark results.
+
+| Version | What changed |
+| --- | --- |
+| 0.1.0 | The [AppKit and TextKit prototype](PERFORMANCE.md#appkit-results) used a Rust core for editing, encoding conversion, search and recovery. Large files opened in a paged viewer. |
+| 0.2.0 | No separate build is documented for this version. The GPUI and Metal preview between 0.1.0 and 0.3.0 passed desktop checks for typing, Rust code folding and saving Unicode text. |
+| 0.3.0 | Session checkpoints protected unsaved tabs across crashes. Large files opened in bounded pages with checks for file changes. |
+| 0.4.0 | Advanced Find searched open tabs and folders. Bookmarks survived a restart, and column editing supported numbered rows. |
+| 0.5.0 | Two panes supported side-by-side editing, split and unified comparisons of unsaved text, and text macro recording and playback. |
+| 0.6.0 | Search crossed page boundaries in large UTF-8 files. Named macros persisted across launches. [Parallel Metal setup](PERFORMANCE.md#gpui-060-desktop-comparison-2026-12-18) became the default. |
+| 0.7.0 | Line and format commands, Go to Line, tab reordering, recent files, guarded reloads and explicit save encodings arrived. |
+| 0.8.0 | Tree-sitter coverage grew to 21 languages with automatic detection, a searchable picker and per-tab overrides. |
+| 0.9.0 | Both panes shared appearance, font and indentation preferences. The status bar gained shortcuts to navigation and settings. |
+| 0.9.1 | The Notepad++ layout brought together window controls, menus, a grouped toolbar and document tabs. The Windows dialog gained sorting and multi-selection. |
+| 0.9.2 | Highlighting expanded to 60 modes. Language menus, file detection and session restore shared a registry. |
+| 0.9.3 | Highlighting reached 131 modes across Tree-sitter, Syntect and local rules, with 302 recognized file suffixes. |
+
+### Public source and macOS integration
+
+| Version | What changed |
+| --- | --- |
+| [0.9.4](https://github.com/0xymg/notepadrr/commit/454ef2a6386e96520df40dc05463b7d6415b9017) | The first public MIT source included word completion, Function List and partial import of Notepad++ user-defined language XML. |
+| [0.9.5](https://github.com/0xymg/notepadrr/commit/3d17b45c703f3f65731b63c95cc32028da1bff7f) | Find, Replace and Mark shared a tabbed dialog. Bookmark commands could extract matching lines from a log. |
+| [0.9.6](https://github.com/0xymg/notepadrr/commit/86b7e9213d88a678e064ab9ee9ef63fdc5544dbf) | Project panels supported multi-file search and confirmed replacements across projects or open tabs. |
+| [0.9.7](https://github.com/0xymg/notepadrr/commit/450e52514a030c8e65c1b3e0c25d5d5620137195) | Project trees could open and save Notepad++ workspace XML with virtual folders. |
+| [0.9.8](https://github.com/0xymg/notepadrr/commit/d80f06c0cd656a6f5be75090b8be15c305eca5d8) | Folder as Workspace, Document Map and project drag and drop made large projects easier to navigate. |
+| [0.9.9](https://github.com/0xymg/notepadrr/commit/775b83985710fc55048d72d5d0e33d118c115142) | Document List, grouped search results and expanded preferences arrived. Later builds added [Finder actions](https://github.com/0xymg/notepadrr/commit/011025b34b93e9f7c35f7c9f8fc25c50a36cc506), [the NotepadRR name](https://github.com/0xymg/notepadrr/commit/1127b444f11b4376d7c44dd81f53045f54001d22) and [the welcome screen after the last tab closes](https://github.com/0xymg/notepadrr/commit/28f4bbe41ba139f76c0adc9abf0c6bc4d9a9c924). |
+| [0.9.10](https://github.com/0xymg/notepadrr/commit/42164bf8a486a22dd95ce5e33b7f333186b2b442) | Finder’s Open with NotepadRR action could open selected files in the editor. |
+| [0.9.11](https://github.com/0xymg/notepadrr/commit/2fda282e817559fc78a1d74992bc8937628ee15a) | Background update checks ran at launch. Completed Finder setup stayed out of the way. |
+| [0.9.12](https://github.com/0xymg/notepadrr/commit/fa8e8f3e8b256912469e74a3dc09ee966cb567c3) | Quick Look previewed text in Finder with the Space key. |
+| [0.9.13](https://github.com/0xymg/notepadrr/commit/077a879966ea16ed0ffcffa40546178d232b713c) | File Association preferences let users choose defaults by extension. The app requested the plain-text default once. |
+
+### Files, windows and sessions
+
+| Version | What changed |
+| --- | --- |
+| [0.9.14](https://github.com/0xymg/notepadrr/commit/d06e1bfe29d74b42a16e21e458f22e82ca9b182f) | Save All, Save a Copy, Rename, printing and PDF export joined the File menu. |
+| [0.9.15](https://github.com/0xymg/notepadrr/commit/985aa183b13244e1d9ad409af74ba43f7bbd7271) | Users could move tabs between windows or edit one document in two panes with Clone View. |
+| [0.9.16](https://github.com/0xymg/notepadrr/commit/079d44831a566aac7d84a798dcbb74acacfde124) | Log monitoring followed new text. Large-file navigation supported page numbers and byte offsets. |
+| [0.9.17](https://github.com/0xymg/notepadrr/commit/8e4e6a1afc38e74240478e60c48caf7d7c2d9d8d) | Regex replacement, repeatable macros and encoding conversion expanded, with 22 output encodings. |
+| [0.9.18](https://github.com/0xymg/notepadrr/commit/6b63881aff7c9c7cec4025b363a6d9c1905cfe37) | Saved sessions restored pane layouts. Pinned tabs and the first version of the `nrr` Terminal command arrived. |
+| [0.9.19](https://github.com/0xymg/notepadrr/commit/6adfd7273db066f789b2f578870bf84cc507036d) | Folder and project search covered larger files. Tab cleanup preserved pinned documents, and sorting gained more options. |
+| [0.9.20](https://github.com/0xymg/notepadrr/commit/081d78e5e1fb912613eb3433e98c3be8c0951b8c) | Incremental search, color marks, macro shortcuts, column editing, read-only tabs and backup copies expanded everyday editing. |
+| [0.9.21](https://github.com/0xymg/notepadrr/commit/dd82f0b7936530d9898f15ad4cf89c9c8fecaccd) | Notepad++ session import supported Windows path relinking. Turkish menus, path completion and synchronized scrolling arrived. |
+| [0.9.22](https://github.com/0xymg/notepadrr/commit/2e90d84171e74c17939846082859cac3c4f712ff) | Tools could calculate checksums for selections and files. Run could save external commands. |
+| [0.9.23](https://github.com/0xymg/notepadrr/commit/5be71b9cdd176947a6937faf8e96edb62e2350cd) | The compatibility review tracked remaining gaps. Update checks distinguished stable releases from release candidates. |
+
+### Notepad++ compatibility and performance
+
+| Version | What changed |
+| --- | --- |
+| [0.9.24](https://github.com/0xymg/notepadrr/commit/317faddc319d1729b6f4d6efd5fdc88f67b884d3) | More highlighting modes and encodings arrived, along with pasting into bookmarked lines. |
+| [0.9.25](https://github.com/0xymg/notepadrr/commit/f2bca8a8c954bcc0eb43b88c820ac5555d3a3568) | Clipboard commands copied document paths and names. Editing commands gained timestamps and selection-based search. |
+| [0.9.26](https://github.com/0xymg/notepadrr/commit/631590ae5f31c65bdc4d35a112f6dfbaff40b208) | Anchored and rectangular selection, redaction, document summaries, Always on Top and Post-It mode arrived. |
+| [0.9.27](https://github.com/0xymg/notepadrr/commit/94dd5de557d07ab5b56536ed9eaa6986a1e962f8) | Tabs gained text direction controls. The editor preserved classic Mac line endings and supported direct printing. |
+| [0.9.28](https://github.com/0xymg/notepadrr/commit/ca83514d869f04d45aec2c2ffff2c942d7b072c8) | Paged navigation handled mixed line endings. Hidden lines survived highlighting changes, and Paste Special supported more source encodings. |
+| [0.9.29](https://github.com/0xymg/notepadrr/commit/64b796fdbf134d61e466807d5a1703ae09d2fae0) | Style Configurator, Shortcut Mapper, search within results and matching-tag highlights expanded customization and navigation. |
+| 0.9.30, 0.9.31 and [0.9.32](https://github.com/0xymg/notepadrr/commit/e3d9c893290ca7c35553578ce4b4238cb8b07402) | One build combined these milestones. It added persistent tab groups, linked clones, Find history, automatic closing tags and opt-in editing of files up to 128 MiB. |
+| [0.9.33](https://github.com/0xymg/notepadrr/commit/42db70d37f74a2167ec280c5eb1d92d8411c2c1d) | Preferences gained per-language indentation, new-document defaults, tab layouts and caret controls. |
+| [0.9.34](https://github.com/0xymg/notepadrr/commit/8559eb6ab857bf7739e0ba15e90c507345601455) | Saved macros gained more actions. Language definitions gained number rules, and session relinking improved. |
+| [0.9.35](https://github.com/0xymg/notepadrr/commit/e306c5f957dcc39c803e4f5a7d8f96549e553b49) | Print and PDF settings shared a page layout. Backups could keep the last copy or a dated history. |
+| [0.9.36](https://github.com/0xymg/notepadrr/commit/7d6447ded38ab28f154810ce49de8090cb818ed4) | [Indexed cursor positions](PERFORMANCE.md#gpui-0936-cursor-position-benchmark-2026-12-20) and faster change-history navigation improved long-line editing. Narrow windows gained more compact controls. |
 
 ## 0.9.37 — Search and replacement
 
