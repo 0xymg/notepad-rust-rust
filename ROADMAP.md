@@ -1,17 +1,21 @@
 # NotepadRR release plan
 
-**Published** [1.0.0-rc.1 (79)](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.1) · Apple Silicon · macOS 14+ · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
+**Release candidate** [1.0.0-rc.2](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.2) · Apple Silicon · macOS 14+ · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
 
-## RC1 release plan
+## 1.0.0-rc.2 — Startup and Terminal
 
-Use build 79 for the first public test. Keep stable update notifications on the stable channel. The historical milestones below document earlier checks. Follow the [open issues](https://github.com/0xymg/notepadrr/issues) for the next round of work.
+- [x] Overlap session loading with Metal setup, reuse native menus and defer keyboard layout lookup. See the [implementation](https://github.com/0xymg/notepadrr/commit/acdc90b) and [paired benchmarks](PERFORMANCE.md).
+- [x] Open or activate the app with `nrr` and open a workspace with `nrr .` without creating a blank tab. Set up the [Terminal command](docs/guide.md#terminal-command) on first launch from Applications without overwriting an existing command.
+- [x] Use the transparent crab on the welcome screens and publish [light and dark screenshots](README.md) as PNGs.
+- [x] Sign the Apple Silicon DMG and both extensions with Developer ID, attach the Apple notarization ticket and verify the bundle layout and check the image and app with Gatekeeper.
 
-| Priority | Release decision | Evidence or next action |
-| --- | --- | --- |
-| Data integrity | Block on a reproducible lost edit, corrupted save or crash. | Retest stale confirmations, interrupted recovery, large-file writes and rollback on each candidate. |
-| Distribution | Only distribute the notarized DMG and its SHA-256 file. | Require Developer ID, Apple acceptance, a stapled ticket, Gatekeeper approval and matching downloaded files. Keep this release marked as a prerelease. |
-| Compatibility | Invite focused reports on the remaining cross-application workflows. | Test Windows session exchange, binary clipboard, PDF layout, result navigation and macro playback. Escalate data loss immediately. |
-| macOS and UI | Collect results before the stable release. | Check setup in a clean login, Finder and Quick Look, narrow dialogs, localization, performance and preference persistence. |
+## Before 1.0.0
+
+- [ ] **Data integrity** — Recheck interrupted recovery, large-file writes and rollback with limited free space ([#16](https://github.com/0xymg/notepadrr/issues/16)). A reproducible lost edit, corrupted save or crash blocks release.
+- [ ] **Installation** — Test a clean install and an RC1 upgrade. Check Finder, Quick Look, file associations and first-launch CLI setup with an existing command ([#19](https://github.com/0xymg/notepadrr/issues/19)).
+- [ ] **Performance** — Repeat the [interactive checks](docs/parity.md#terminal-and-startup-checks-for-rc2) with a physical keyboard, input source changes and IME composition. The diagnostic median was 176 ms to the first callback and 252 ms through the first verified edit. The 100 ms first-callback target remains open ([#20](https://github.com/0xymg/notepadrr/issues/20)).
+- [ ] **Compatibility** — Record the remaining cross-application and UI results in the [community checks](#community-checks-for-the-stable-release) below.
+- [ ] **Distribution** — Verify the final signed app and extensions, notarization, Gatekeeper, downloads and update channels again for the stable release.
 
 Third-party plugins and cloud synchronization are outside this milestone. Submit synthetic reproductions using the [bug report template](https://github.com/0xymg/notepadrr/issues/new?template=report.md).
 
@@ -314,6 +318,7 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | Q01, Q03 partial | 77 | Rust, GPUI, package checks and local HTTPS update tests | Passed 139 core, 299 editor and 2 grammar tests, 271 plus 2 in the reduced editor and three editor benchmarks. Verified local DMG contents and checksum, CLI, Finder, Quick Look, document actions, offline upgrade and rollback from 68 and 76. Finder cross-board transfer was skipped without a pasteboard server. |
 | A05, Q01, Q03, R02, R03 partial | 78 | Rust 1.95.0 and Xcode 27.3 on Apple Silicon | 139 core, 300 editor and 2 grammar tests passed. The separate 1 GiB test, 272 reduced editor tests plus 2 grammar tests, three benchmarks and local HTTPS checks passed. Verified 394 Finder associations, Quick Look, document actions, CLI and temporary profile upgrades from 68, 75 and 77. Cross-board transfer requires a graphical pasteboard server. |
 | Q03 | 78 | `discard_confirmation_expires_when_any_window_changes` | Check the window set, document identities, tab and project revisions and pending work again after the discard prompt. The test covers stale revisions, changed windows and busy state. A live multi-window prompt check is still useful. |
+| RC2, Q02 and Q03 partial | [Startup and Terminal](https://github.com/0xymg/notepadrr/commit/acdc90b) · 2026-12-22 | Rust and GPUI suites, CLI, Finder, Quick Look, print and PDF, local HTTPS feed, installation and benchmark tests | Passed 144 core and upgrade checks, 308 editor checks and two grammar tests including the separately run cases. The 1 GiB edit and rollback from RC2 to a local RC1 copy passed in isolation. Finder checked 394 extensions. Live cross-board transfer still needs a pasteboard server. |
 
 [preRC68]: https://github.com/0xymg/notepadrr/commit/50ff02ada39d1b99692dc396b0ba8063b5a13dda
 [build68]: https://github.com/0xymg/notepadrr/commit/adbba9a4cb6337c5b1adf2cb0be755e0d3cc38c1

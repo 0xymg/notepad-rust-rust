@@ -4,6 +4,12 @@ Track open work, acceptance cases and completion evidence in the [release plan](
 
 Reference snapshot for NotepadRR 0.9.47, build 68, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
+## Terminal and startup checks for RC2
+
+From an installed copy, check that `nrr` activates an existing window and `nrr .` opens the current folder without an extra untitled document. Repeat with a folder whose name contains spaces. On a clean account, verify [first-launch setup](guide.md#terminal-command) with and without a pre-existing `nrr` command.
+
+For keyboard changes, switch input sources before the first keystroke and again after editing. Check shortcuts and IME composition in both windows. The [automated measurements](../PERFORMANCE.md) cover synthetic input. Track hands-on results in [#20](https://github.com/0xymg/notepadrr/issues/20).
+
 ## Second review before 1.0.0-rc.1
 
 The [upstream menu resources](https://github.com/notepad-plus-plus/notepad-plus-plus/blob/v8.9.9.1/PowerEditor/src/Notepad_plus.rc#L420-L1390) were checked again against [document actions](../gpui/src/editor.rs), their submenus, the [language registry](../gpui/src/editor/languages.rs) and the [encoding list](../src/encoding.rs). Version 0.9.29 adds controls for styling, shortcuts, result searches, invisible characters, selection highlighting and tag matching. The findings below are examples of unfinished work. A menu match does not establish behavioral or visual parity.

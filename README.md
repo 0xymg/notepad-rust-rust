@@ -7,14 +7,14 @@
 <p align="center"><strong>Notepad++ for Mac, rewritten in Rust.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.1"><img src="https://img.shields.io/badge/release-1.0.0--rc.1-e45522" alt="Release candidate 1.0.0-rc.1"></a>
+  <a href="https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.2"><img src="https://img.shields.io/badge/release-1.0.0--rc.2-e45522" alt="Release candidate 1.0.0-rc.2"></a>
   <a href="#install"><img src="https://img.shields.io/badge/macOS-14%2B-24292f?logo=apple" alt="macOS 14 or later"></a>
   <a href="#build-on-macos"><img src="https://img.shields.io/badge/Rust-1.95%2B-24292f?logo=rust" alt="Rust 1.95 or later"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-27864b" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.1/NotepadRR-1.0.0-rc.1-79-arm64-notarized.dmg">Download for macOS</a></strong> ·
+  <strong><a href="https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.2/NotepadRR-1.0.0-rc.2-82-arm64-notarized.dmg">Download for macOS</a></strong> ·
   <a href="docs/guide.md">Documentation</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -27,11 +27,11 @@ NotepadRR brings the familiar Notepad++ tabs, menus and editing tools to Apple S
 
 ## Install
 
-1. [Download the DMG](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.1/NotepadRR-1.0.0-rc.1-79-arm64-notarized.dmg) for **Apple Silicon** running **macOS 14 or later**.
+1. [Download the DMG](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.2/NotepadRR-1.0.0-rc.2-82-arm64-notarized.dmg) for **Apple Silicon** running **macOS 14 or later**.
 2. Open it, drag **NotepadRR** to **Applications**, then eject the disk image.
 3. Launch NotepadRR from Applications. To enable Finder shortcuts or make it your default text editor, open **Settings → Preferences → File Association**.
 
-The release candidate is signed with Developer ID and notarized by Apple. [Release notes](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.1) · [SHA-256 checksum](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.1/NotepadRR-1.0.0-rc.1-79-arm64-notarized.dmg.sha256)
+The release candidate is signed with Developer ID and notarized by Apple. [Release notes](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.2) · [SHA-256 checksum](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.2/NotepadRR-1.0.0-rc.2-82-arm64-notarized.dmg.sha256)
 
 ## Features
 
@@ -49,7 +49,7 @@ The release candidate is signed with Developer ID and notarized by Apple. [Relea
 
 ## Command line
 
-On RC1, choose **Settings → Install nrr Command…**. Builds from `main` set up `nrr` on first launch from Applications. Make sure `~/.local/bin` is on your `PATH`.
+On first launch from Applications, NotepadRR sets up `~/.local/bin/nrr` unless an existing command is found. Make sure `~/.local/bin` is on your `PATH`. To reinstall the command, choose **Settings → Install nrr Command…**.
 
 ```sh
 nrr                          # Open NotepadRR or bring it to the front

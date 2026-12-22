@@ -2,6 +2,13 @@
 
 [Download NotepadRR](https://github.com/0xymg/notepadrr/releases) · [Roadmap](ROADMAP.md)
 
+## 1.0.0-rc.2
+
+- Run `nrr` to open NotepadRR or bring it forward. Run `nrr .` to open the current folder in the workspace without adding a blank tab.
+- On first launch from Applications, NotepadRR sets up `~/.local/bin/nrr` if no existing command is found. It leaves existing commands and shell configuration alone.
+- Session loading and Metal setup can run in parallel. The editor reuses native menus and waits until needed to look up the keyboard layout. See the [measurements and test conditions](PERFORMANCE.md).
+- The welcome screens now show the crab and pencil on a transparent background.
+
 ## 1.0.0-rc.1
 
 - The Dock, welcome screen and Finder menu now show a larger crab holding a diagonal pencil. If you have the earlier RC1, [download the updated DMG](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.1) and replace the app in Applications. The update checker treats both packages as the same version.
