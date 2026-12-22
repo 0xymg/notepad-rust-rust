@@ -25,6 +25,20 @@ scripts/test-document-actions.sh
 python3 scripts/test-installation.py
 ```
 
+## Update a local Developer ID installation
+
+For maintainers with the installed app's Developer ID Application identity,
+`python3 scripts/install-local.py` builds and tests the project, signs a
+staged copy with a timestamp and replaces `/Applications/NotepadRR.app`.
+Run it from a graphical login with write access to Applications. Save open
+work first. The installer requests a normal quit and stops if the editor
+stays open. It preserves a verified copy under `dist/local-backups/`.
+
+The installer checks the signed app, the CLI and the extension registrations.
+It reports the default text editor without changing existing associations.
+This command does not notarize a release or publish anything to GitHub.
+Use the diagnostic runner below for benchmarks without installing the app.
+
 ## Desktop regression checks
 
 Run these checks in a graphical macOS login. Use a trusted diagnostic build of the current version. The script starts a separate receiver for the Finder selection test and requires a working private pasteboard. It launches three short-lived windows at 1,000 points and three at 440 points, with an isolated home per width. Leave focus on the test windows until they close. The report directory contains the timing samples and error output. A missing pasteboard service or failed launch fails this suite.
@@ -34,6 +48,8 @@ scripts/package-gpui.sh --diagnostics
 # Use the app path printed by the preceding command
 bash scripts/test-desktop.sh /path/to/NotepadRRCheck.app
 ```
+
+For repeat launches, sustained typing, large-file scrolling and current memory use, follow the [P1 desktop measurements](PERFORMANCE.md#p1-desktop-measurements) with the same diagnostic app.
 
 For the CLI, Finder and Quick Look tests, point `NRR_TEST_APP` at a verified copy of the app from the DMG. The CLI installer needs a writable location outside the mounted volume. Use a disposable directory. By default these scripts use the local packaging output in `dist/gpui`.
 

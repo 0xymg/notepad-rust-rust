@@ -16,6 +16,7 @@
 <p align="center">
   <strong><a href="https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.1/NotepadRR-1.0.0-rc.1-79-arm64-notarized.dmg">Download for macOS</a></strong> ·
   <a href="docs/guide.md">Documentation</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
@@ -48,9 +49,11 @@ The release candidate is signed with Developer ID and notarized by Apple. [Relea
 
 ## Command line
 
-Choose **Settings → Install nrr Command…** and make sure `~/.local/bin` is on your `PATH`.
+On RC1, choose **Settings → Install nrr Command…**. Builds from `main` set up `nrr` on first launch from Applications. Make sure `~/.local/bin` is on your `PATH`.
 
 ```sh
+nrr                          # Open NotepadRR or bring it to the front
+nrr .                        # Show this folder in the workspace panel
 nrr README.md                # Open a file
 nrr --new-window .           # Open this folder in another window
 nrr --goto 42:5 src/lib.rs   # Jump to a line and column
@@ -59,6 +62,20 @@ git diff | nrr -             # Read from standard input
 ```
 
 See the [command line guide](docs/guide.md#terminal-command) for more examples.
+
+## Benchmarks
+
+We tested the development build on an Apple silicon MacBook Pro running macOS 27.3. These medians cover 12 warm launches and four editing runs with fresh profiles.
+
+| Measurement | Result |
+| --- | ---: |
+| Launch to first frame callback | 176 ms |
+| Launch to first verified edit | 252 ms |
+| Typing / scrolling to next frame callback (p95) | 8.35 / 8.70 ms |
+| Memory with an empty window | 95 MiB |
+| Memory with 20 tabs and a 64 MiB file open in the paged viewer | 112 MiB |
+
+Startup timing begins inside the app. Memory figures show resident set size (RSS). [See the methodology, comparisons and raw data](PERFORMANCE.md).
 
 ## Build on macOS
 

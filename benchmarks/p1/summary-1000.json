@@ -1,0 +1,38 @@
+{
+  "rss_mib": {
+    "empty": 95.47,
+    "typed": 92.91,
+    "tabs20": 98.52,
+    "with_file": 103.3,
+    "scrolled": 105.48
+  },
+  "file_ready_ms": 8.297,
+  "typing": {
+    "dispatch_ms": {
+      "median": 0.999,
+      "p95": 1.604
+    },
+    "callback_ms": {
+      "median": 8.3285,
+      "p95": 8.714
+    },
+    "callbacks_over_120hz_budget": 44,
+    "callbacks_over_12_5_ms": 1,
+    "max_callback_ms": 16.678
+  },
+  "scroll": {
+    "dispatch_ms": {
+      "median": 0.025,
+      "p95": 0.065
+    },
+    "callback_ms": {
+      "median": 8.332,
+      "p95": 8.652
+    },
+    "callbacks_over_120hz_budget": 48,
+    "callbacks_over_12_5_ms": 1,
+    "max_callback_ms": 14.56,
+    "distance_px": 5760.0,
+    "stationary_steps": 0
+  }
+}
