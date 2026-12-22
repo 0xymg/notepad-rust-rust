@@ -204,10 +204,28 @@ impl Prepared {
         }
     }
 }
-impl Pad {
-    pub(super) fn restore(&mut self, w: &Window, cx: &mut Context<Self>) {
-        self.recovery.loading = true;
-        let load = cx.background_spawn(async {
+
+struct StartupData {
+    restored: rspad::recovery::Restored,
+    primary: Prepared,
+    windows: Vec<Prepared>,
+    prefs: std::io::Result<rspad::recovery::preferences::Preferences>,
+    shortcuts: std::io::Result<std::collections::BTreeMap<String, String>>,
+    languages: std::io::Result<Vec<UserLanguage>>,
+    commands: std::io::Result<tools::Commands>,
+    extra: rspad::recovery::preferences::desktop::Options,
+    caution: Option<String>,
+    catalog: Result<definitions::Catalog, String>,
+    ui_pack: std::io::Result<String>,
+}
+
+pub(crate) struct Startup(Task<Result<StartupData, String>>);
+
+impl Startup {
+    // The primary window owns the only Store. Start its disk work before
+    // opening the window, but apply the result only once the Pad is attached.
+    pub(crate) fn begin(executor: &BackgroundExecutor) -> Self {
+        Self(executor.spawn(async {
             #[cfg(feature = "diagnostics")]
             let home = crate::test_dir().into_os_string();
             #[cfg(not(feature = "diagnostics"))]
@@ -239,23 +257,31 @@ impl Pad {
                     }
                 }
             }
-            let settings = (
+            Ok(StartupData {
                 prefs,
-                restored.store.shortcuts(),
-                restored.store.languages(),
-                restored.store.commands(),
+                shortcuts: restored.store.shortcuts(),
+                languages: restored.store.languages(),
+                commands: restored.store.commands(),
                 extra,
                 caution,
-                definitions::load(&restored.store),
-                restored.store.ui_pack(),
-            );
-            Ok::<_, String>((restored, primary, windows, settings))
-        });
+                catalog: definitions::load(&restored.store),
+                ui_pack: restored.store.ui_pack(),
+                restored,
+                primary,
+                windows,
+            })
+        }))
+    }
+}
+
+impl Pad {
+    pub(super) fn restore(&mut self, startup: Startup, w: &Window, cx: &mut Context<Self>) {
+        self.recovery.loading = true;
         cx.spawn_in(w, async move |view, cx| {
-            let result = load.await;
+            let result = startup.0.await;
             let _ = view.update_in(cx, |pad, w, cx| {
                 pad.recovery.loading = false;
-                let (restored, primary, windows, settings) = match result {
+                let data = match result {
                     Ok(data) => data,
                     Err(e) => {
                         pad.recovery.warning = Some(format!("Recovery unavailable · {e}"));
@@ -264,31 +290,37 @@ impl Pad {
                         return;
                     }
                 };
+                let StartupData {
+                    restored,
+                    primary,
+                    windows,
+                    ..
+                } = data;
                 pad.recovery.store = Some(Arc::new(restored.store));
-                if let Ok(commands) = settings.3 {
+                if let Ok(commands) = data.commands {
                     pad.commands = commands;
                     pad.frame.dirty = true;
                 }
                 pad.shortcuts.set_commands(&pad.commands);
-                pad.shortcuts.restore(settings.1, cx);
+                pad.shortcuts.restore(data.shortcuts, cx);
                 pad.load_macro_library(cx);
-                match settings.6 {
+                match data.catalog {
                     Ok(db) => definitions::install(db),
                     Err(e) => pad.status = format!("Language definitions unavailable · {e}"),
                 };
-                match settings
-                    .7
+                match data
+                    .ui_pack
                     .map_err(|e| e.to_string())
                     .and_then(|s| i18n::install(&s))
                 {
                     Ok(()) => {}
                     Err(e) => pad.status = format!("Language file unavailable · {e}"),
                 }
-                pad.settings.extra = settings.4;
+                pad.settings.extra = data.extra;
                 pad.start_update_check(cx);
-                pad.restore_settings(settings.0, w, cx);
-                match settings
-                    .2
+                pad.restore_settings(data.prefs, w, cx);
+                match data
+                    .languages
                     .map_err(|e| e.to_string())
                     .and_then(udl::restore_all)
                 {
@@ -297,7 +329,7 @@ impl Pad {
                 }
                 pad.recovery.clock.restoring.set(!windows.is_empty());
                 pad.install_session(primary, restored.fallback, w, cx);
-                if let Some(warning) = settings.5 {
+                if let Some(warning) = data.caution {
                     pad.status = warning;
                 }
                 pad.recovery.clock.enabled.set(restored.enabled);

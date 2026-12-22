@@ -1,0 +1,134 @@
+--- a/gpui_platform_macos/src/platform.rs
++++ b/gpui_platform_macos/src/platform.rs
+@@ -193,9 +193,11 @@
+     finish_launching: Option<Box<dyn FnOnce()>>,
+     dock_menu: Option<Retained<NSMenu>>,
+     menus: Option<Vec<OwnedMenu>>,
+-    keyboard_mapper: Rc<MacKeyboardMapper>,
++    keyboard_mapper: Rc<dyn PlatformKeyboardMapper>,
++    startup_layout: Option<StartupKeyboard>,
+     /// Mirrors `[NSCursor setHiddenUntilMouseMoves:]` state, which AppKit doesn't expose.
+     cursor_visible: Arc<AtomicBool>,
++    cursor_hide_pending: Arc<AtomicBool>,
+     system_notifications: crate::system_notifications::SystemNotificationState,
+ }
+ 
+@@ -212,6 +214,48 @@
+     match policy {
+         ActivationPolicy::Regular => NSApplicationActivationPolicy::Regular,
+         ActivationPolicy::Accessory => NSApplicationActivationPolicy::Accessory,
++    }
++}
++
++// Keep the layout and its mapping in the same main-thread snapshot.
++// A layout-change notification replaces the pair through GPUI's normal
++// path. Ordinary bindings that opt out of remapping need no TIS lookup.
++#[derive(Clone, Default)]
++struct StartupKeyboard(Rc<std::cell::OnceCell<(MacKeyboardLayout, MacKeyboardMapper)>>);
++
++impl StartupKeyboard {
++    fn snapshot(&self) -> &(MacKeyboardLayout, MacKeyboardMapper) {
++        self.0.get_or_init(|| {
++            let layout = MacKeyboardLayout::new();
++            let mapper = MacKeyboardMapper::new(layout.id());
++            (layout, mapper)
++        })
++    }
++}
++
++impl PlatformKeyboardLayout for StartupKeyboard {
++    fn id(&self) -> &str {
++        self.snapshot().0.id()
++    }
++    fn name(&self) -> &str {
++        self.snapshot().0.name()
++    }
++}
++
++impl PlatformKeyboardMapper for StartupKeyboard {
++    fn map_key_equivalent(
++        &self,
++        key: gpui::Keystroke,
++        use_key_equivalents: bool,
++    ) -> gpui::KeybindingKeystroke {
++        if !use_key_equivalents {
++            return gpui::KeybindingKeystroke::from_keystroke(key);
++        }
++        self.snapshot().1.map_key_equivalent(key, true)
++    }
++
++    fn get_key_equivalents(&self) -> Option<&gpui_util::collections::FxHashMap<char, char>> {
++        self.snapshot().1.get_key_equivalents()
+     }
+ }
+ 
+@@ -233,8 +277,8 @@
+             Arc::new(gpui::NoopTextSystem::new())
+         };
+ 
+-        let keyboard_layout = MacKeyboardLayout::new();
+-        let keyboard_mapper = Rc::new(MacKeyboardMapper::new(keyboard_layout.id()));
++        let startup_layout = StartupKeyboard::default();
++        let keyboard_mapper = Rc::new(startup_layout.clone());
+ 
+         let state = Mutex::new(MacPlatformState {
+             headless,
+@@ -264,7 +308,9 @@
+             system_power_observers_registered: false,
+             menus: None,
+             keyboard_mapper,
++            startup_layout: Some(startup_layout),
+             cursor_visible: Arc::new(AtomicBool::new(true)),
++            cursor_hide_pending: Arc::new(AtomicBool::new(false)),
+             system_notifications: crate::system_notifications::SystemNotificationState::new(),
+         });
+         Self(state, marker)
+@@ -1162,6 +1208,9 @@
+     }
+ 
+     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
++        if let Some(layout) = self.0.lock().startup_layout.take() {
++            return Box::new(layout);
++        }
+         Box::new(MacKeyboardLayout::new())
+     }
+ 
+@@ -1232,11 +1281,25 @@
+     }
+ 
+     fn hide_cursor_until_mouse_moves(&self) {
+-        let cursor_visible = self.0.lock().cursor_visible.clone();
+-        if !cursor_visible.swap(false, Ordering::Relaxed) {
+-            return;
+-        }
+-        NSCursor::setHiddenUntilMouseMoves(true);
++        // AppKit may block on the first hide. Queue it on the main thread
++        // so the focused editor receives its input before that work.
++        let (visible, pending, executor) = {
++            let state = self.0.lock();
++            if !state.cursor_visible.swap(false, Ordering::Relaxed)
++                || state.cursor_hide_pending.swap(true, Ordering::Relaxed)
++            {
++                return;
++            }
++            (state.cursor_visible.clone(), state.cursor_hide_pending.clone(),
++                state.foreground_executor.clone())
++        };
++        executor.spawn(async move {
++            pending.store(false, Ordering::Relaxed);
++            // Mouse activity or a change of key window restores the flag.
++            if !visible.load(Ordering::Relaxed) {
++                NSCursor::setHiddenUntilMouseMoves(true);
++            }
++        }).detach();
+     }
+ 
+     fn is_cursor_visible(&self) -> bool {
+@@ -1450,6 +1513,7 @@
+     let platform = unsafe { get_mac_platform(this) };
+     let mut lock = platform.0.lock();
+     let keyboard_layout = MacKeyboardLayout::new();
++    lock.startup_layout = None;
+     lock.keyboard_mapper = Rc::new(MacKeyboardMapper::new(keyboard_layout.id()));
+     if let Some(mut callback) = lock.on_keyboard_layout_change.take() {
+         drop(lock);

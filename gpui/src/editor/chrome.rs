@@ -2,7 +2,7 @@ use super::*;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{Icon, Theme, tooltip::Tooltip};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Colors {
     pub bg: u32,
     pub ink: u32,

@@ -29,6 +29,16 @@ pub(super) struct Library {
 pub(super) struct RunSaved(pub String);
 
 impl Library {
+    // Both the menu label and the RunSaved payload use the name. Shortcuts
+    // and recorded steps can change without reinstalling native menus.
+    fn menu_changed(&self, next: &[Saved]) -> bool {
+        !self
+            .items
+            .iter()
+            .map(|m| &m.name)
+            .eq(next.iter().map(|m| &m.name))
+    }
+
     // The saved commands belong to the profile. Panel state and keystroke
     // subscriptions belong to a single window. An in-flight list may be stale.
     pub(super) fn additional(&self) -> Option<Self> {
@@ -299,16 +309,17 @@ impl Pad {
                 pad.library.busy = false;
                 pad.library.message = match result {
                     Ok(items) => {
+                        pad.frame.dirty |= pad.library.menu_changed(&items);
                         pad.library.items = items;
-                        pad.frame.dirty = true;
                         if editing_name {
                             pad.library.editing = None;
                         }
                         if mutation {
                             for peer in pad.peers(cx) {
                                 peer.update(cx, |other, cx| {
+                                    other.frame.dirty |=
+                                        other.library.menu_changed(&pad.library.items);
                                     other.library.items = pad.library.items.clone();
-                                    other.frame.dirty = true;
                                     other.library.confirm = None;
                                     if other.library.editing.take().is_some() {
                                         other.library.message =
@@ -624,6 +635,27 @@ impl Pad {
 #[cfg(test)]
 mod tests {
     use super::{Library, MenuItem, RunSaved, Saved, i18n};
+
+    #[test]
+    fn only_a_change_to_the_ordered_macro_names_invalidates_menus() {
+        let mut library = Library::default();
+        assert!(!library.menu_changed(&[]));
+        let entries = ["One", "Two"].map(|name| Saved {
+            name: name.into(),
+            steps: vec![],
+            shortcut: None,
+        });
+        assert!(library.menu_changed(&entries));
+        library.items = entries.to_vec();
+        library.items[0].shortcut = Some("ctrl-9".into());
+        assert!(!library.menu_changed(&entries));
+        assert!(library.menu_changed(&entries[..1]));
+        library.items.reverse();
+        assert!(library.menu_changed(&entries));
+        library.items.reverse();
+        library.items[0].name = "New name".into();
+        assert!(library.menu_changed(&entries));
+    }
 
     #[test]
     fn new_window_is_ready_for_transfer_and_keeps_saved_macro_shortcuts() {

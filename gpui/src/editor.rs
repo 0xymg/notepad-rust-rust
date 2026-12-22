@@ -11,10 +11,13 @@ mod file_actions;
 mod frame;
 mod history;
 mod i18n;
+mod native_menu;
 mod panels;
 mod views;
 pub(crate) use desktop::route_files;
 use file_actions::{Output, SaveMode, SaveResult};
+#[cfg(feature = "diagnostics")]
+pub(crate) mod probe;
 mod shortcuts;
 mod smart;
 mod switcher;
@@ -59,6 +62,16 @@ mod panes;
 mod projects;
 use paging::Direction;
 mod session;
+
+pub(crate) enum WindowSource {
+    Startup(session::Startup),
+    Parent(Entity<Pad>),
+}
+
+pub(crate) fn prepare_startup(executor: &BackgroundExecutor) -> WindowSource {
+    WindowSource::Startup(session::Startup::begin(executor))
+}
+
 use super::Quit;
 use gpui_kit::component::input::{self, Editor, EditorState, InputEvent, TabSize};
 use gpui_kit::prelude::FluentBuilder;
@@ -355,7 +368,7 @@ fn native_menus(items: Vec<Menu>, turkish: bool, cx: &mut App) {
             Quit,
         ),
     ]);
-    cx.set_menus(std::iter::once(app_menu).chain(items));
+    native_menu::install(std::iter::once(app_menu).chain(items).collect(), cx);
 }
 
 #[derive(Default, Clone, Copy)]
@@ -819,6 +832,7 @@ pub struct Pad {
     secondary_scroll: ScrollHandle,
     switcher: switcher::State,
     command_scroll: ScrollHandle,
+    command_bar: Option<Entity<toolbar::CommandBar>>,
     frame: frame::Frame,
     manager: Option<windows::Manager>,
     column: Option<column::Panel>,
@@ -830,7 +844,7 @@ pub struct Pad {
 }
 
 impl Pad {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>, parent: Option<Entity<Pad>>) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>, source: WindowSource) -> Self {
         let frame = frame::Frame::new(window, cx);
         let settings = settings::Settings::default();
         settings.sync_theme(window, cx);
@@ -885,6 +899,7 @@ impl Pad {
             secondary_scroll: ScrollHandle::new(),
             switcher: Default::default(),
             command_scroll: ScrollHandle::new(),
+            command_bar: None,
             frame,
             manager: None,
             column: None,
@@ -896,28 +911,29 @@ impl Pad {
         };
         pad.show_welcome(window, cx);
         pad.attach(window, cx);
-        if let Some(parent) = parent {
-            let from = parent.read(cx);
-            let prefs = from.settings.prefs;
-            pad.recovery = from.recovery.additional();
-            pad.settings.extra = from.settings.extra.clone();
-            pad.definitions = from.definitions.clone();
-            pad.shortcuts = from.shortcuts.additional();
-            pad.commands = from.commands.clone();
-            pad.workspace.recent = from.workspace.recent.clone();
-            pad.counter = from.counter;
-            let library = from.library.additional();
-            pad.restore_settings(Ok(prefs), window, cx);
-            // A redundant asynchronous List makes the destination busy just
-            // as Move Tab to New Window tries to attach the document.
-            if let Some(library) = library {
-                pad.library = library;
-                pad.bind_macro_shortcuts(cx);
-            } else {
-                pad.load_macro_library(cx);
+        match source {
+            WindowSource::Parent(parent) => {
+                let from = parent.read(cx);
+                let prefs = from.settings.prefs;
+                pad.recovery = from.recovery.additional();
+                pad.settings.extra = from.settings.extra.clone();
+                pad.definitions = from.definitions.clone();
+                pad.shortcuts = from.shortcuts.additional();
+                pad.commands = from.commands.clone();
+                pad.workspace.recent = from.workspace.recent.clone();
+                pad.counter = from.counter;
+                let library = from.library.additional();
+                pad.restore_settings(Ok(prefs), window, cx);
+                // A redundant asynchronous List makes the destination busy just
+                // as Move Tab to New Window tries to attach the document.
+                if let Some(library) = library {
+                    pad.library = library;
+                    pad.bind_macro_shortcuts(cx);
+                } else {
+                    pad.load_macro_library(cx);
+                }
             }
-        } else {
-            pad.restore(window, cx);
+            WindowSource::Startup(startup) => pad.restore(startup, window, cx),
         }
         Self::watch_file(window, cx);
         let view = cx.weak_entity();
@@ -1650,6 +1666,8 @@ impl Pad {
 
 impl Render for Pad {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "diagnostics")]
+        probe::rendered();
         self.refresh_page_line(cx);
         self.sync_clone(cx);
         self.refresh_smart(cx);

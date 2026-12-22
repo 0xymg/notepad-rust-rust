@@ -101,14 +101,30 @@ fn main() {
     #[cfg(feature = "diagnostics")]
     let started = std::time::Instant::now();
     let application = gpui_kit::application();
+    #[cfg(feature = "diagnostics")]
+    let application_us = started.elapsed().as_micros();
     #[cfg(feature = "editor")]
     let application = application.with_assets(editor::EditorAssets);
     // Finder can send its initial open event before the first window exists.
     #[cfg(feature = "editor")]
     let requests = editor::finder::listen(&application);
+    // Compare overlapping the single recovery read with AppKit launch against
+    // starting it in the launch callback. Never open a second recovery store.
+    #[cfg(all(feature = "editor", feature = "diagnostics"))]
+    let early = std::env::args_os()
+        .any(|a| a == "--probe-prefetch")
+        .then(|| editor::prepare_startup(&application.background_executor()));
+    #[cfg(feature = "diagnostics")]
+    let launch_us = started.elapsed().as_micros();
     application.run(move |cx| {
         #[cfg(feature = "diagnostics")]
         let run_us = started.elapsed().as_micros();
+        #[cfg(all(feature = "editor", feature = "diagnostics"))]
+        let startup = early.unwrap_or_else(|| editor::prepare_startup(cx.background_executor()));
+        #[cfg(all(feature = "editor", not(feature = "diagnostics")))]
+        let startup = editor::prepare_startup(cx.background_executor());
+        #[cfg(feature = "diagnostics")]
+        let prepare_us = started.elapsed().as_micros();
         gpui_kit::init(cx);
         #[cfg(feature = "diagnostics")]
         let kit_us = started.elapsed().as_micros();
@@ -125,17 +141,32 @@ fn main() {
         .detach();
         #[cfg(feature = "editor")]
         editor::route_files(requests, cx);
-        gpui_kit::open_window(window_options(cx), cx, move |window, cx| {
+        #[cfg(feature = "diagnostics")]
+        let registered_us = started.elapsed().as_micros();
+        let options = window_options(cx);
+        #[cfg(feature = "diagnostics")]
+        let options_us = started.elapsed().as_micros();
+        gpui_kit::open_window(options, cx, move |window, cx| {
             #[cfg(feature = "diagnostics")]
             let window_us = started.elapsed().as_micros();
             #[cfg(feature = "editor")]
-            let view = cx.new(|cx| editor::Pad::new(window, cx, None));
+            let view = cx.new(|cx| editor::Pad::new(window, cx, startup));
             #[cfg(all(feature = "editor", target_os = "macos", not(feature = "diagnostics")))]
-            window.on_next_frame(|_, _| editor::finder::startup_check());
+            window.on_next_frame(|_, cx| {
+                cx.background_spawn(async {
+                    if let Err(error) = rspad::cli::install_on_first_launch() {
+                        eprintln!("Could not set up nrr: {error}");
+                    }
+                })
+                .detach();
+                editor::finder::startup_check();
+            });
             #[cfg(not(feature = "editor"))]
             let view = cx.new(|_| Shell);
             #[cfg(feature = "diagnostics")]
             {
+                #[cfg(feature = "editor")]
+                let probe_view = view.clone();
                 let init_us = started.elapsed().as_micros();
                 let init_focus = window.focused(cx).is_some();
                 window.on_next_frame(move |w, cx| {
@@ -144,6 +175,7 @@ fn main() {
                     use std::io::Write;
                     let dir = test_dir();
                     for (name, row) in [
+                        ("startup-detail.tsv", format!("{application_us}\t{launch_us}\t{prepare_us}\t{registered_us}\t{options_us}")),
                         ("frames.tsv", format!("{elapsed}\t{focused}")),
                         ("init.tsv", format!("{init_us}\t{init_focus}")),
                         ("stages.tsv", format!("{run_us}\t{kit_us}\t{window_us}")),
@@ -156,6 +188,11 @@ fn main() {
                         writeln!(file, "{row}").unwrap();
                     }
                     if std::env::args_os().any(|arg| arg == "--probe-quit") {
+                        #[cfg(feature = "editor")]
+                        if std::env::args_os().any(|arg| arg == "--probe-input") {
+                            editor::probe::first_input(probe_view, w, cx, started);
+                            return;
+                        }
                         cx.quit();
                     }
                 });

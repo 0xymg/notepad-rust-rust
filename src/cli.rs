@@ -14,7 +14,9 @@ use std::{
 const LIMIT: usize = 8 * 1024 * 1024;
 const PREFIX: &str = "request-";
 const TIMEOUT: Duration = Duration::from_secs(20);
-pub const HELP: &str = "Usage: nrr [--new-window] [--] FILE... | DIRECTORY...
+pub const HELP: &str = "Usage: nrr                        Open or activate NotepadRR
+       nrr .                      Open the current folder as a workspace
+       nrr [--new-window] [--] FILE... | DIRECTORY...
        nrr [-n] --goto LINE[:COLUMN] FILE
        nrr [-n] --log FILE
        nrr [-n] --session SESSION.nrrsession
@@ -242,6 +244,55 @@ pub fn install() -> io::Result<PathBuf> {
     link(&exe, &home()?.join(".local/bin"))
 }
 
+/// Run once per user, only for installed copies. A user who removes the
+/// symlink can still opt back in with Settings or --install.
+pub fn install_on_first_launch() -> io::Result<()> {
+    let exe = env::current_exe()?.canonicalize()?;
+    let path = env::var_os("PATH").unwrap_or_default();
+    // Finder's PATH may omit Homebrew.
+    let extra = ["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
+    setup_link(&exe, &home()?, env::split_paths(&path).chain(extra))
+}
+
+fn setup_link(exe: &Path, home: &Path, path: impl Iterator<Item = PathBuf>) -> io::Result<()> {
+    let bundle = "Applications/NotepadRR.app/Contents/MacOS/NotepadRR";
+    if exe != Path::new("/").join(bundle) && exe != home.join(bundle) {
+        return Ok(());
+    }
+    let support = home.join("Library/Application Support/me.ymg.notepadrr");
+    let marker = support.join("cli-setup-v1");
+    if marker.try_exists()? {
+        return Ok(());
+    }
+    let bin = home.join(".local/bin");
+    let mut occupied = false;
+    for dir in std::iter::once(bin.clone())
+        .chain(path)
+        .filter(|p| p.is_absolute())
+    {
+        match dir.join("nrr").symlink_metadata() {
+            Ok(_) => {
+                occupied = true;
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&support)?;
+    if !occupied {
+        link(exe, &bin)?;
+    }
+    match File::create_new(marker) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 pub fn run(args: Vec<String>, version: &str) -> Result<(), String> {
     if args == ["--version"] || args == ["-V"] {
         println!("NotepadRR {version}");
@@ -302,6 +353,44 @@ fn dispatch(launch: &Launch) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bare_and_dot_are_distinct_requests() {
+        let bare = parse(vec![], io::empty()).unwrap();
+        assert!(!bare.new_window && bare.items.is_empty());
+        let dot = parse(vec![".".into()], io::empty()).unwrap();
+        assert!(!dot.new_window);
+        assert_eq!(dot.items, [Item::Folder(fs::canonicalize(".").unwrap())]);
+    }
+
+    #[test]
+    fn first_launch_only_installs_from_applications_and_respects_removal() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path();
+        let exe = home.join("Applications/NotepadRR.app/Contents/MacOS/NotepadRR");
+        let cmd = home.join(".local/bin/nrr");
+        let setup = |p: &Path| setup_link(p, home, std::iter::empty()).unwrap();
+        setup(Path::new(
+            "/Volumes/NotepadRR/NotepadRR.app/Contents/MacOS/NotepadRR",
+        ));
+        setup(&home.join("Downloads/NotepadRR.app/Contents/MacOS/NotepadRR"));
+        assert!(!cmd.is_symlink());
+        setup(&exe);
+        assert_eq!(fs::read_link(&cmd).unwrap(), exe);
+        fs::remove_file(&cmd).unwrap();
+        setup(&exe);
+        assert!(!cmd.is_symlink());
+    }
+
+    #[test]
+    fn first_launch_never_shadows_an_existing_command() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path();
+        let exe = Path::new("/Applications/NotepadRR.app/Contents/MacOS/NotepadRR");
+        fs::write(home.join("nrr"), "existing").unwrap();
+        setup_link(exe, home, [home.to_owned()].into_iter()).unwrap();
+        assert!(!home.join(".local/bin/nrr").is_symlink());
+        assert_eq!(fs::read_to_string(home.join("nrr")).unwrap(), "existing");
+    }
     #[test]
     fn cli_modes_and_paths() {
         let d = tempfile::tempdir().unwrap();

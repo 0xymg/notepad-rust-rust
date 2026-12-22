@@ -302,6 +302,7 @@ impl Pad {
                 .tabs
                 .get(self.active)
                 .is_some_and(|tab| tab.editor == *editor && !tab.read_only)
+            && editor.read(cx).lsp().hover_provider.is_some()
             && editor.focus_handle(cx).is_focused(w)
         {
             editor.update(cx, |state, cx| {

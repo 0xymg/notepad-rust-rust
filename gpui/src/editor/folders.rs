@@ -140,6 +140,12 @@ impl Folders {
         self.roots.push(root);
         true
     }
+    fn reveal_root(&mut self, root: &Path) {
+        if !self.add(root.to_owned()) {
+            self.expanded.insert(root.to_owned());
+        }
+        self.selected = Some(root.to_owned());
+    }
     fn locate(&mut self, path: &Path) -> bool {
         let Some(root) = self.roots.iter().find(|r| path.starts_with(r)) else {
             return false;
@@ -153,6 +159,12 @@ impl Folders {
 }
 
 impl Pad {
+    pub(super) fn open_workspace_folder(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        self.folders.reveal_root(&root);
+        self.display_folders(Some(root), cx);
+        self.schedule(cx);
+    }
+
     pub(super) fn restore_folders(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
         for path in roots {
             self.folders.add(path);
@@ -607,6 +619,19 @@ impl Pad {
 mod tests {
     use super::{Folders, Scan, stamp};
     use std::{fs, os::unix::fs::symlink, time::SystemTime};
+
+    #[test]
+    fn reopening_a_collapsed_workspace_reveals_it_without_duplicating_it() {
+        let mut f = Folders::default();
+        let root = std::path::Path::new("/tmp/a project");
+        f.reveal_root(root);
+        f.expanded.clear();
+        f.selected = None;
+        f.reveal_root(root);
+        assert_eq!(f.roots, [root.to_owned()]);
+        assert!(f.expanded.contains(root));
+        assert_eq!(f.selected.as_deref(), Some(root));
+    }
 
     #[test]
     fn locate_expands_only_ancestors_and_scan_tracks_real_children() {

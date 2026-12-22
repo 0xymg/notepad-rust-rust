@@ -347,7 +347,7 @@ impl Pad {
             bounds.origin.y += offset;
         }
         gpui_kit::open_window(options, cx, move |w, cx| {
-            cx.new(|cx| Self::new(w, cx, Some(parent)))
+            cx.new(|cx| Self::new(w, cx, WindowSource::Parent(parent)))
         })
     }
 

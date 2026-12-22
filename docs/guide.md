@@ -12,10 +12,14 @@ If you see **Discard and Quit**, local recovery could not save your edits. Cance
 
 ### Terminal command
 
-After moving **NotepadRR.app** to Applications, choose **Settings → Install nrr Command…**. You can also install from Terminal with `/Applications/NotepadRR.app/Contents/MacOS/NotepadRR --cli --install`. This creates a link at `$HOME/.local/bin/nrr`. It leaves shell startup files alone and refuses to replace an unrelated command. Remove any older `nrr` alias from your shell configuration. If needed, add `export PATH="$HOME/.local/bin:$PATH"` to your shell startup file and open a new Terminal window.
+Move **NotepadRR.app** to `/Applications` or `~/Applications`, then open it. Builds after RC1 create a link at `~/.local/bin/nrr` on first launch. This step skips existing commands found in the app’s PATH, `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`. It leaves shell startup files alone. Removing the link after setup keeps it uninstalled.
+
+On RC1, or to reinstall, choose **Settings → Install nrr Command…** or run `/Applications/NotepadRR.app/Contents/MacOS/NotepadRR --cli --install`. Check with `command -v nrr` and `nrr --version`. If needed, add `export PATH="$HOME/.local/bin:$PATH"` to your shell startup file and open a new Terminal window.
 
 | Command | Result |
 | --- | --- |
+| `nrr` | Launch NotepadRR or bring it to the front. |
+| `nrr .` | Show the current folder in **Folder as Workspace**. Expand subfolders and open files as needed. |
 | `nrr --help` or `nrr --version` | Print usage or version without launching the editor. |
 | `nrr README.md "my notes.txt"` | Open existing files in tabs. Use `--` before names starting with a dash. |
 | `nrr -n .` | Open the current folder as a workspace in another window. |

@@ -1,0 +1,46 @@
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -2119,7 +2119,12 @@
+                 .spawn(async move {
+                     while activation_receiver.recv().await.is_ok() {
+                         handle
+-                            .update(&mut async_cx, |_, window, _| window.refresh())
++                            .update(&mut async_cx, |_, window, _| {
++                                // Activation needs a full accessibility tree at the next
++                                // paint. Wake that frame without invalidating the current
++                                // key dispatch tree. Callbacks run before should_draw.
++                                window.on_next_frame(|w, _| w.refresh());
++                            })
+                             .with_context(|| {
+                                 format!(
+                                     "handling accessibility activation for window {:?}",
+@@ -6616,7 +6621,17 @@
+             PlatformInput::Touch(_) => InputModality::Touch,
+             _ => self.last_input_modality,
+         };
+-        if self.last_input_modality != old_modality {
++        let modality_changed = self.last_input_modality != old_modality;
++        let refresh_after_key = modality_changed
++            && old_modality == InputModality::Mouse
++            && self.focused_text_input.is_some()
++            && self.focused_text_input == self.focus
++            && !self.invalidator.is_dirty()
++            && matches!(&event, PlatformInput::KeyDown(key)
++                if !key.keystroke.modifiers.modified()
++                && key.keystroke.key_char.as_deref().is_some_and(|text|
++                    !text.is_empty() && !text.chars().any(char::is_control)));
++        if modality_changed && !refresh_after_key {
+             self.refresh();
+         }
+ 
+@@ -6744,6 +6759,10 @@
+             self.dispatch_mouse_event(any_mouse_event, cx);
+         } else if let Some(any_key_event) = event.keyboard_event() {
+             self.dispatch_key_event(any_key_event, cx);
++            // Apply focus-visible and hover changes to the frame with the edit.
++            if refresh_after_key {
++                self.refresh();
++            }
+         } else if let Some(touch_event) = event.touch_event() {
+             self.dispatch_touch_event(touch_event, cx);
+         }

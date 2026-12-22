@@ -9,6 +9,7 @@ pub(super) struct Frame {
     visible_menus: usize,
     title_space: Pixels,
     drag: bool,
+    native_pending: bool,
     pub dirty: bool,
 }
 
@@ -21,6 +22,7 @@ impl Frame {
             visible_menus: 0,
             title_space: Pixels::ZERO,
             drag: false,
+            native_pending: false,
             dirty: true,
         }
     }
@@ -52,18 +54,7 @@ fn window_menus(mut menus: Vec<Menu>, visible: usize) -> Vec<Menu> {
 }
 
 impl Pad {
-    pub(super) fn update_menus(&mut self, w: &mut Window, cx: &mut App) {
-        let dirty = std::mem::take(&mut self.frame.dirty);
-        let rem = w.rem_size();
-        let available = w.viewport_size().width - px(60.) - rem;
-        let layout = |widths: &[Pixels]| fit_menus(widths, available - px(48.), rem * 2.25);
-        if !dirty {
-            let (visible, used) = layout(&self.frame.menu_widths);
-            self.frame.title_space = available - used;
-            if visible == self.frame.visible_menus {
-                return;
-            }
-        }
+    fn build_menus(&self) -> Vec<Menu> {
         let selected = self
             .tabs
             .get(self.active)
@@ -80,33 +71,45 @@ impl Pad {
             views: self.views.options,
         };
         let turkish = self.settings.prefs.turkish;
-        let menus = || {
-            let menus = if self.tabs.is_empty() {
-                vec![
-                    file_menu(false, false),
-                    Menu::new("View").items([
-                        MenuItem::action("Always on Top", AlwaysOnTop).checked(checks.views.top),
-                        MenuItem::action("Folder as Workspace", ToggleFolders),
-                    ]),
-                    tools::menu(),
-                    tools::run_menu(&self.commands),
-                    settings_menu(),
-                    help_menu(),
-                ]
-            } else {
-                document_menus(
-                    selected,
-                    &self.tabs,
-                    self.active,
-                    &self.definitions,
-                    checks,
-                    &self.commands,
-                    &self.library,
-                )
-            };
-            i18n::menus(menus, turkish)
+        let menus = if self.tabs.is_empty() {
+            vec![
+                file_menu(false, false),
+                Menu::new("View").items([
+                    MenuItem::action("Always on Top", AlwaysOnTop).checked(checks.views.top),
+                    MenuItem::action("Folder as Workspace", ToggleFolders),
+                ]),
+                tools::menu(),
+                tools::run_menu(&self.commands),
+                settings_menu(),
+                help_menu(),
+            ]
+        } else {
+            document_menus(
+                selected,
+                &self.tabs,
+                self.active,
+                &self.definitions,
+                checks,
+                &self.commands,
+                &self.library,
+            )
         };
-        let bar = menus();
+        i18n::menus(menus, turkish)
+    }
+
+    pub(super) fn update_menus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let dirty = std::mem::take(&mut self.frame.dirty);
+        let rem = w.rem_size();
+        let available = w.viewport_size().width - px(60.) - rem;
+        let layout = |widths: &[Pixels]| fit_menus(widths, available - px(48.), rem * 2.25);
+        if !dirty {
+            let (visible, used) = layout(&self.frame.menu_widths);
+            self.frame.title_space = available - used;
+            if visible == self.frame.visible_menus {
+                return;
+            }
+        }
+        let bar = self.build_menus();
         if dirty {
             // AppMenuBar uses small compact buttons (14 pt at 16 pt rem),
             // 0.75 rem horizontal padding and a 0.25 rem gap.
@@ -134,15 +137,22 @@ impl Pad {
                 .collect(),
         );
         self.frame.menus.update(cx, |bar, cx| bar.reload(cx));
-        if !dirty {
+        if !dirty || self.frame.native_pending || !w.is_window_active() {
             return;
         }
-        let menus = menus();
-        w.on_next_frame(move |w, cx| {
-            if w.is_window_active() {
-                native_menus(menus, turkish, cx)
-            }
-        });
+        // GPUI executes on_next_frame before drawing the next frame. Queue
+        // AppKit work on the main executor instead of blocking that draw or
+        // requesting an extra frame. Read the latest state once per burst.
+        self.frame.native_pending = true;
+        cx.spawn_in(w, async move |view, cx| {
+            let _ = view.update_in(cx, |pad, w, cx| {
+                pad.frame.native_pending = false;
+                if w.is_window_active() {
+                    native_menus(pad.build_menus(), pad.settings.prefs.turkish, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn post_it_grip(
@@ -322,7 +332,12 @@ impl Pad {
                     .min_w_0()
                     .h_full()
                     .when(!self.views.options.focus, |s| {
-                        s.child(self.frame.menus.clone())
+                        let menus = self.frame.menus.clone();
+                        if w.is_a11y_active() {
+                            s.child(menus)
+                        } else {
+                            s.child(menus.cached(StyleRefinement::default().size_full()))
+                        }
                     })
                     .when(self.views.options.focus, |s| {
                         s.flex().items_center().justify_center().child(

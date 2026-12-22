@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shutil
+import subprocess
 
 stage = Path(__file__).resolve().parents[1] / "target/gpui-compat"
 registry = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "registry/src"
@@ -13,7 +14,8 @@ marker = dest / ".ready"
 symbols = stage.parent.parent / "gpui/src/editor/symbols"
 virtual = symbols.parent / "virtual_space.rs"
 virtual_patch = Path(__file__).with_name("gpui-virtual.py")
-signature = (Path(__file__).read_bytes() + virtual.read_bytes() + virtual_patch.read_bytes() + (symbols / "markers.rs").read_bytes()
+cursor_patch = (Path(__file__).with_name("patches") / "gpui-base-input.patch").read_bytes()
+signature = (cursor_patch + Path(__file__).read_bytes() + virtual.read_bytes() + virtual_patch.read_bytes() + (symbols / "markers.rs").read_bytes()
              + (symbols / "paint.rs").read_bytes())
 
 if not marker.exists() or marker.read_bytes() != signature:
@@ -354,6 +356,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'
 """)
     import runpy
     runpy.run_path(str(virtual_patch), init_globals={"base": dest / "src/input/base", "virtual": virtual})
+    subprocess.run(["/usr/bin/patch", "-f", "-s", "-F0", "-p2"], cwd=dest,
+                   input=cursor_patch, check=True)
     marker.write_bytes(signature)
 with (stage / os.environ.get("NRR_PATCH_CONFIG", "config.toml")).open("a") as config:
     config.write(f'gpui-base = {{ path = "{dest}" }}\n')

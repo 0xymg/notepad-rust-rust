@@ -418,6 +418,10 @@ impl Pad {
     fn apply_settings(&mut self, prefs: Preferences, w: &mut Window, cx: &mut Context<Self>) {
         let old = std::mem::replace(&mut self.settings.prefs, prefs);
         i18n::activate(prefs.custom_ui && !prefs.turkish);
+        // English and an imported translation share the same Turkish flag.
+        if old.custom_ui != prefs.custom_ui {
+            self.command_bar = None;
+        }
         if (old.turkish != prefs.turkish || old.custom_ui != prefs.custom_ui || prefs.custom_ui)
             && let Some(panel) = &self.find
         {

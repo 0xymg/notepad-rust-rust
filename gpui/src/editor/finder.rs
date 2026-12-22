@@ -295,14 +295,7 @@ impl Pad {
                 self.schedule(cx);
                 cx.notify();
             }
-            Item::Folder(path) => {
-                if self.tabs.is_empty() {
-                    self.insert(None, String::new(), w, cx);
-                }
-                self.restore_folders(vec![path], cx);
-                self.show_folders(cx);
-                self.schedule(cx);
-            }
+            Item::Folder(path) => self.open_workspace_folder(path, cx),
             Item::Session(path) => return self.load_session(path, w, cx),
             Item::File(path, pos) => {
                 if let Some(i) = self

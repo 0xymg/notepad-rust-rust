@@ -90,7 +90,7 @@ impl Tool {
         colors: Colors,
         large: bool,
         turkish: bool,
-        cx: &Context<Pad>,
+        pad: WeakEntity<Pad>,
     ) -> impl IntoElement + use<> {
         let Self {
             name,
@@ -118,20 +118,25 @@ impl Tool {
                 s.cursor_pointer()
                     .hover(move |s| s.bg(rgb(line)))
                     .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
-                    .on_click(cx.listener(move |p, _, w, cx| {
-                        // Editor actions must not land in a Find or Go to Line field.
-                        if !p.panes.comparing() {
-                            p.tabs[p.active].editor.focus_handle(cx).focus(w, cx);
+                    .on_click(move |_, w, cx| {
+                        // A cached button must target the current tab even after a switch.
+                        let Some(pad) = pad.upgrade() else { return };
+                        let pad = pad.read(cx);
+                        let Some(tab) = pad.tabs.get(pad.active) else {
+                            return;
+                        };
+                        if !pad.panes.comparing() {
+                            tab.editor.focus_handle(cx).focus(w, cx);
                         }
                         w.dispatch_action(action.boxed_clone(), cx);
-                    }))
+                    })
             })
             .text_color(rgb(if icon == I::CircleStop { 0xe44542 } else { ink }))
             .child(Icon::new(icon).size(px(if large { 20. } else { 16. })))
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy, Eq, PartialEq)]
 struct State {
     paged: bool,
     range_edit: bool,
@@ -249,9 +254,18 @@ impl State {
     }
 }
 
+pub(super) struct CommandBar {
+    state: State,
+    colors: Colors,
+    large: bool,
+    turkish: bool,
+    pad: WeakEntity<Pad>,
+    command_scroll: ScrollHandle,
+}
+
 impl Pad {
     pub(super) fn toolbar(
-        &self,
+        &mut self,
         colors: Colors,
         w: &Window,
         cx: &mut Context<Self>,
@@ -274,6 +288,41 @@ impl Pad {
             find: self.find.is_some(),
         };
         let large = self.settings.prefs.large_icons;
+        let turkish = self.settings.prefs.turkish;
+        // Keystrokes and caret motion update the document, not the command bar.
+        // GPUI invalidates the cached subtree on bounds, hover and scroll changes.
+        if self.command_bar.as_ref().is_none_or(|bar| {
+            let bar = bar.read(cx);
+            (bar.state, bar.colors, bar.large, bar.turkish) != (state, colors, large, turkish)
+        }) {
+            let pad = cx.weak_entity();
+            self.command_bar = Some(cx.new(|_| CommandBar {
+                state,
+                colors,
+                large,
+                turkish,
+                pad,
+                command_scroll: self.command_scroll.clone(),
+            }));
+        }
+        let bar = self.command_bar.as_ref().unwrap().clone();
+        // Replaying paint commands does not rebuild the accessibility tree.
+        if w.is_a11y_active() {
+            return bar.into_any_element();
+        }
+        bar.cached(
+            StyleRefinement::default()
+                .w_full()
+                .h(px(if large { 41. } else { 35. }))
+                .flex_shrink_0(),
+        )
+        .into_any_element()
+    }
+}
+
+impl Render for CommandBar {
+    fn render(&mut self, w: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (colors, large, state) = (self.colors, self.large, self.state);
         let mut groups = div()
             .id("commands")
             .min_w_0()
@@ -296,11 +345,15 @@ impl Pad {
             groups = groups.children(
                 group
                     .into_iter()
-                    .map(|tool| tool.draw(colors, large, self.settings.prefs.turkish, cx)),
+                    .map(|tool| tool.draw(colors, large, self.turkish, self.pad.clone())),
             );
         }
+        // Cached views are laid out as independent roots. Bound the scroll
+        // area so the three fixed commands remain visible in narrow windows.
         div()
             .flex()
+            .w(w.viewport_size().width)
+            .min_w_0()
             .items_center()
             .h(px(if large { 41. } else { 35. }))
             .px_2()
@@ -333,7 +386,7 @@ impl Pad {
                         state
                             .fixed()
                             .into_iter()
-                            .map(|tool| tool.draw(colors, large, self.settings.prefs.turkish, cx)),
+                            .map(|tool| tool.draw(colors, large, self.turkish, self.pad.clone())),
                     ),
             )
     }

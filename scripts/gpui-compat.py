@@ -3,6 +3,7 @@ import os
 import runpy
 from pathlib import Path
 import shutil
+import subprocess
 
 root = Path(__file__).resolve().parents[1]
 stage = root / 'target' / 'gpui-compat'
@@ -12,6 +13,15 @@ patch = []
 metal = Path(__file__).with_name('gpui-metal.py')
 parallel_metal = os.environ.get('RSPAD_PARALLEL_METAL', '1') == '1'
 marker = stage/'metal.ready'
+patches = Path(__file__).with_name('patches')
+
+
+def apply_input(crate):
+    # Apply only to a freshly staged crate, never to the Cargo registry.
+    subprocess.run(['/usr/bin/patch', '-f', '-s', '-F0', '-p2'], cwd=stage/crate,
+                   input=(patches/f'{crate}-input.patch').read_bytes(), check=True)
+
+
 for name in ['gpui', 'gpui_platform_apple', 'gpui_platform_macos']:
     package = name + '-0.3.0'
     src = next(registry.glob('index.crates.io-*/' + package), None)
@@ -21,6 +31,8 @@ for name in ['gpui', 'gpui_platform_apple', 'gpui_platform_macos']:
     # The Apple build script checks ../gpui/src/gpui.rs before invoking
     # cross-platform cargo metadata. Keep the two unbundled crates adjacent.
     signature = Path(__file__).read_bytes() + (metal.read_bytes() if name != 'gpui' and parallel_metal else b'')
+    if name in ('gpui', 'gpui_platform_macos'):
+        signature += (patches/f'{name}-input.patch').read_bytes()
     if not (dest/'.ready').exists() or (dest/'.ready').read_bytes() != signature:
         marker.unlink(missing_ok=True)
         (dest/'.ready').unlink(missing_ok=True)
@@ -121,6 +133,8 @@ pub fn nrr_with_direction<T>(rtl: Option<bool>, shape: impl FnOnce() -> T) -> T 
             manifest = dest/'Cargo.toml'
             # The Kit forwards runtime_shaders unconditionally. Compile Metal at build time.
             manifest.write_text(manifest.read_text().replace('runtime_shaders = ["gpui_platform_apple/runtime_shaders"]','runtime_shaders = []'))
+        if name == 'gpui' or (name == 'gpui_platform_macos' and not parallel_metal):
+            apply_input(name)
         (dest/'.ready').write_bytes(signature)
     patch.append(f'{name} = {{ path = "{dest}" }}')
 (stage / os.environ.get("NRR_PATCH_CONFIG", "config.toml")).write_text('[patch.crates-io]\n'+'\n'.join(patch)+'\n')
@@ -132,4 +146,6 @@ if parallel_metal and not marker.exists():
         source = next(registry.glob(f'index.crates.io-*/{name}-0.3.0/src/{filename}'))
         shutil.copyfile(source, stage/name/'src'/filename)
     runpy.run_path(str(metal))['prepare'](stage/'gpui_platform_apple',stage/'gpui_platform_macos')
+    # Metal preparation restores the original platform.rs before editing it.
+    apply_input('gpui_platform_macos')
     marker.touch()

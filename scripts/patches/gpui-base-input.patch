@@ -1,0 +1,30 @@
+--- a/gpui-base/src/input/base/blink_cursor.rs
++++ b/gpui-base/src/input/base/blink_cursor.rs
+@@ -90,6 +90,12 @@
+ }
+ 
+ impl BlinkCursor {
++    // Paint the caret in the first focused frame. show_cursor still checks
++    // window activation, focus and disabled state. Only start() arms a timer.
++    pub(super) fn nrr_editor(cx: &mut Context<Self>) -> Self {
++        Self { visible: true, ..Self::new(cx) }
++    }
++
+     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+         Self {
+             visible: false,
+--- a/gpui-base/src/input/base/state.rs
++++ b/gpui-base/src/input/base/state.rs
+@@ -1253,7 +1253,11 @@
+     /// Build the engine. Each mode's own `new` sets its layout on top of this.
+     fn new_in_mode(window: &mut Window, cx: &mut Context<Self>) -> Self {
+         let focus_handle = cx.focus_handle().tab_stop(true);
+-        let blink_cursor = cx.new(BlinkCursor::new);
++        let blink_cursor = if M::CODE_EDITOR {
++            cx.new(BlinkCursor::nrr_editor)
++        } else {
++            cx.new(BlinkCursor::new)
++        };
+         let undo_manager = UndoManager::new();
+ 
+         let _subscriptions = vec![

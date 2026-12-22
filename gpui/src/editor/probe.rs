@@ -1,0 +1,138 @@
+//! Diagnostic-only first edit in a scratch profile. No events are sent to
+//! other applications. A sample is valid only if the editor received the key.
+use super::*;
+mod workload;
+use std::time::{Duration, Instant};
+
+// These counters describe UI-thread work, including any redraw GPUI has
+// to perform synchronously to resolve the key's current dispatch path.
+thread_local! {
+    static RENDERS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static MENUS: std::cell::Cell<(u32, u128)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+pub(super) fn rendered() {
+    RENDERS.set(RENDERS.get() + 1);
+}
+
+pub(super) fn menu_installed(elapsed: Duration) {
+    let (n, us) = MENUS.get();
+    MENUS.set((n + 1, us + elapsed.as_micros()));
+}
+
+pub(crate) fn first_input(view: Entity<Pad>, window: &mut Window, cx: &mut App, started: Instant) {
+    // A directly launched executable can have a focused GPUI editor while
+    // Terminal remains the foreground application. Request activation once,
+    // then record the OS state separately from GPUI event delivery.
+    if !window.is_window_active() {
+        cx.activate(true);
+        window.activate_window();
+    }
+    await_session(view, window, cx, started);
+}
+
+fn await_session(view: Entity<Pad>, window: &mut Window, cx: &mut App, started: Instant) {
+    if view.read(cx).loading() {
+        if started.elapsed() > Duration::from_secs(8) {
+            eprintln!("Timed out waiting for session restore");
+            cx.quit();
+            return;
+        }
+        // on_next_frame schedules a frame itself. A forced refresh would
+        // discard reusable views and charge the full repaint to the key.
+        window.on_next_frame(move |w, cx| await_session(view, w, cx, started));
+        return;
+    }
+    if !view.read(cx).tabs.is_empty() || view.read(cx).recovery.store.is_none() {
+        eprintln!("First-input probe requires a fresh, writable diagnostic profile");
+        cx.quit();
+        return;
+    }
+    if std::env::args_os().any(|arg| arg == "--probe-workload") {
+        workload::start(view, window);
+        return;
+    }
+    view.update(cx, |pad, cx| pad.insert(None, String::new(), window, cx));
+    window.on_next_frame(move |w, cx| await_focus(view, w, cx, started, 0));
+}
+
+fn await_focus(view: Entity<Pad>, w: &mut Window, cx: &mut App, started: Instant, waited: u32) {
+    let pad = view.read(cx);
+    let Some(tab) = pad.tabs.get(pad.active) else {
+        eprintln!("Missing scratch tab");
+        cx.quit();
+        return;
+    };
+    let editor = tab.editor.clone();
+    if editor.read(cx).text().len() != 0 {
+        eprintln!("Scratch editor was not empty");
+        cx.quit();
+        return;
+    }
+    // Cocoa can finish activating a fresh process after the tab is created.
+    // Wait for real editor focus, keep the wait in key_start_ms and never
+    // inject a second key or override the user's focus.
+    if !editor.focus_handle(cx).is_focused(w) {
+        if started.elapsed() > Duration::from_secs(3) || waited >= 30 {
+            eprintln!(
+                "No scratch editor focus after {waited} frames, active={}",
+                w.is_window_active()
+            );
+            cx.quit();
+            return;
+        }
+        w.on_next_frame(move |w, cx| await_focus(view, w, cx, started, waited + 1));
+        return;
+    }
+    // GPUI's synthetic keystroke bypasses native layout lookup. Charge
+    // both variants for resolving the real layout before dispatch so a
+    // first-frame win cannot hide a slower first edit.
+    let layout_probe = std::env::args_os().any(|a| a == "--probe-layout").then(|| {
+        let start = Instant::now();
+        let layout = cx.keyboard_layout();
+        let valid = !layout.id().is_empty() && !layout.name().is_empty();
+        std::hint::black_box(cx.keyboard_mapper().get_key_equivalents());
+        (start.elapsed().as_micros(), valid)
+    });
+    let key = Keystroke::parse("x").expect("literal diagnostic key");
+    let active = w.is_window_active();
+    let renders = RENDERS.get();
+    let menus = MENUS.get();
+    let before = Instant::now();
+    let handled = w.dispatch_keystroke(key, cx);
+    let dispatch = before.elapsed().as_micros();
+    let sync_renders = RENDERS.get() - renders;
+    let received = handled && editor.read(cx).text().to_string() == "x";
+    w.on_next_frame(move |w, cx| {
+        let frame = before.elapsed().as_micros();
+        if received
+            && editor.focus_handle(cx).is_focused(w)
+            && editor.read(cx).text().to_string() == "x"
+        {
+            if let Some((us, valid)) = layout_probe {
+                eprintln!("nrr layout_probe_us={us} valid={valid}");
+            }
+            let (installs, menu_us) = MENUS.get();
+            std::fs::write(
+                crate::test_dir().join("ui-work.tsv"),
+                format!(
+                    "{renders}\t{sync_renders}\t{}\t{installs}\t{menu_us}\t{}\tnatural\t{waited}\n",
+                    RENDERS.get() - renders,
+                    menu_us - menus.1,
+                ),
+            )
+            .expect("write UI work counters");
+            std::fs::write(
+                crate::test_dir().join("first-input.tsv"),
+                format!(
+                    "{}\t{dispatch}\t{frame}\t{active}\n",
+                    before.duration_since(started).as_micros()
+                ),
+            )
+            .expect("write input probe");
+        } else {
+            eprintln!("The editor did not retain the first keystroke");
+        }
+        cx.quit();
+    });
+}
