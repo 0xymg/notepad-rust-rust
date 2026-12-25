@@ -27,9 +27,18 @@ NotepadRR brings the familiar Notepad++ tabs, menus and editing tools to Apple S
 
 ## Install
 
-1. [Download the DMG](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.2/NotepadRR-1.0.0-rc.2-82-arm64-notarized.dmg) for **Apple Silicon** running **macOS 14 or later**.
+NotepadRR runs on **Apple Silicon** with **macOS 14 or later**. Install it with [Homebrew](https://brew.sh):
+
+```sh
+brew install 0xymg/tap/notepadrr
+```
+
+Or use the disk image:
+
+1. [Download the DMG](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.2/NotepadRR-1.0.0-rc.2-82-arm64-notarized.dmg).
 2. Open it, drag **NotepadRR** to **Applications**, then eject the disk image.
-3. Launch NotepadRR from Applications. To enable Finder shortcuts or make it your default text editor, open **Settings → Preferences → File Association**.
+
+Launch NotepadRR from Applications. To enable Finder shortcuts or make it your default text editor, open **Settings → Preferences → File Association**.
 
 The release candidate is signed with Developer ID and notarized by Apple. [Release notes](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.2) · [SHA-256 checksum](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.2/NotepadRR-1.0.0-rc.2-82-arm64-notarized.dmg.sha256)
 
@@ -49,7 +58,7 @@ The release candidate is signed with Developer ID and notarized by Apple. [Relea
 
 ## Command line
 
-On first launch from Applications, NotepadRR sets up `~/.local/bin/nrr` unless an existing command is found. Make sure `~/.local/bin` is on your `PATH`. To reinstall the command, choose **Settings → Install nrr Command…**.
+Homebrew installs the `nrr` command together with the app. If you used the disk image, NotepadRR sets up `~/.local/bin/nrr` on first launch from Applications unless an existing command is found. Make sure `~/.local/bin` is on your `PATH`. To reinstall the command, choose **Settings → Install nrr Command…**.
 
 ```sh
 nrr                          # Open NotepadRR or bring it to the front

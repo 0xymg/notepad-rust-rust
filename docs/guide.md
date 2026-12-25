@@ -12,7 +12,7 @@ If you see **Discard and Quit**, local recovery could not save your edits. Cance
 
 ### Terminal command
 
-Move **NotepadRR.app** to `/Applications` or `~/Applications`, then open it. Starting with RC2, NotepadRR creates a link at `~/.local/bin/nrr` on first launch. This step skips existing commands found in the app’s PATH, `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`. It leaves shell startup files alone. Removing the link after setup keeps it uninstalled.
+Homebrew links `nrr` when it installs the app. Without Homebrew, move **NotepadRR.app** to `/Applications` or `~/Applications`, then open it. Starting with RC2, NotepadRR creates a link at `~/.local/bin/nrr` on first launch. This step skips existing commands found in the app’s PATH, `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`. It leaves shell startup files alone. Removing the link after setup keeps it uninstalled.
 
 On RC1, or to reinstall, choose **Settings → Install nrr Command…** or run `/Applications/NotepadRR.app/Contents/MacOS/NotepadRR --cli --install`. Check with `command -v nrr` and `nrr --version`. If needed, add `export PATH="$HOME/.local/bin:$PATH"` to your shell startup file and open a new Terminal window.
 
@@ -122,11 +122,13 @@ Enable **Print formfeed as page break** to treat U+000C as a page boundary. An i
 
 Once preferences load on each launch, NotepadRR checks the latest public release on GitHub over HTTPS. The request contains no document text, file paths or account credentials. Editing and session recovery continue while the request runs. Automatic checks stay quiet unless a newer eligible version is available. Regular builds follow stable releases. An RC build checks the 30 most recent releases for a newer stable version or a later candidate with the same major, minor and patch numbers. For example, 1.0.0-rc.1 can offer 1.0.0-rc.2 and 1.0.0. It ignores 1.1.0-rc.1.
 
-Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings → Check for Updates…** inside the window to see the result. If a check is already running, the command shows its progress. Choose **Retry** after a connection error, **View Release** to open the matching GitHub page, or **Dismiss** to close the banner. Download and installation are manual.
+Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings → Check for Updates…** inside the window to see the result. If a check is already running, the command shows its progress. Choose **Retry** after a connection error, **View Release** to open the matching GitHub page, or **Dismiss** to close the banner. Download and installation are manual. If you installed NotepadRR with Homebrew, run `brew upgrade notepadrr` instead. It quits the editor, replaces the app and keeps your tabs and unsaved text.
 
 If the list contains only betas or candidates for another version, a manual RC check reports that no compatible release was found. If a newer release lacks its Mac installer or checksum, wait for the upload to finish and choose **Retry**. Neither case interrupts startup.
 
 For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.47` and upload both `NotepadRR-0.9.47-68-arm64-notarized.dmg` and the matching `.dmg.sha256` file, substituting the release version and build number. The checker waits for a nonempty uploaded pair with the same build and version. Local and intermediate signed images do not trigger a banner. This checks availability only. Verify the downloaded image separately. The checker accepts tags with or without a leading `v` and ignores drafts. Mark a candidate such as `v1.0.0-rc.1` as a prerelease on GitHub. Publish a stable version with a matching numeric tag and the prerelease flag off. The Releases button provides a manual link if the check fails or no release exists. Pushing a commit or a tag alone does not trigger a notification.
+
+Then raise `version` and `sha256` in the [Homebrew tap](https://github.com/0xymg/homebrew-tap/blob/main/Casks/notepadrr.rb), so that `brew upgrade` finds the release.
 
 ## Finder integration
 
