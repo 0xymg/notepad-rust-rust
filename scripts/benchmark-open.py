@@ -6,7 +6,9 @@ document. An extended attribute keeps changing while the document is open, as
 LaunchServices does, so a build that confuses metadata with contents reports a
 warning. With --control the contents change instead, keeping the size and
 modification time, and every build has to report it.
-Times are callbacks in the application, not display latency.
+Times are callbacks in the application, not display latency. The window stays
+above others without taking the keyboard. GPUI slows the frames of an inactive
+window, so use --active to compare callbacks.
 """
 import argparse
 import hashlib
@@ -71,7 +73,7 @@ def covered(stages, writes, finished):
     return True
 
 
-def run(bundle, fixture, checksum, control=False, still=False):
+def run(bundle, fixture, checksum, control=False, still=False, markers=()):
     with tempfile.TemporaryDirectory(prefix='test-gpui-', dir=startup['target_dir']()) as d:
         folder = Path(d).resolve()
         app, document = folder / bundle.name, folder / fixture.name
@@ -80,6 +82,8 @@ def run(bundle, fixture, checksum, control=False, still=False):
         # Cloning keeps large documents cheap to prepare.
         subprocess.run(['cp', '-c', fixture, document], check=True)
         (folder / 'open-path').write_text(str(document))
+        for name in markers:
+            (folder / name).touch()
         command = [app / 'Contents/MacOS/NotepadRRCheck', '--probe-quit', '--probe-input',
                    '--probe-open']
         writes = []
@@ -138,7 +142,7 @@ def flatten(stages):
                 row[f'{key}.{field}_p95_ms'] = values[math.ceil(.95 * len(values)) - 1]
         if 'warning' in extra:
             row[f'{key}.warning'] = extra['warning'] is not None
-        for field in ('clean', 'dispatch_us'):
+        for field in ('clean', 'dispatch_us', 'renders', 'rows'):
             if field in extra:
                 row[f'{key}.{field}'] = extra[field]
     return row
@@ -172,12 +176,17 @@ def main():
     parser.add_argument('--still', action='store_true',
                         help='Leave the file alone, to compare a build that refuses to '
                              'promote a document whose attributes changed')
+    parser.add_argument('--wrap', action='store_true',
+                        help='Wrap lines in a narrow window before editing')
+    parser.add_argument('--active', action='store_true',
+                        help='Activate the window, which takes the keyboard')
     args = parser.parse_args()
     if len(args.bundles) > 2 or args.pairs < 1 or min(args.mib) < 1:
         parser.error('Provide one or two builds, and positive sizes and counts')
     names = ['baseline', 'candidate'][-len(args.bundles):]
     apps = {name: path.resolve() for name, path in zip(names, args.bundles)}
     ids = {name: startup['check_bundle'](path) for name, path in apps.items()}
+    markers = ['wrap', 'narrow-window'] * args.wrap + ['active-window'] * args.active
     dest = Path(tempfile.mkdtemp(prefix='open-results-', dir=startup['target_dir']()))
     print('Saving measurements in', dest, flush=True)
     rows, failures = [], []
@@ -191,7 +200,8 @@ def main():
                     entry = dict(variant=name, bundle=ids[name], mib=mib, run=i + 1,
                                  load=os.getloadavg()[0])
                     try:
-                        stages = run(apps[name], fixture, checksum, args.control, args.still)
+                        stages = run(apps[name], fixture, checksum, args.control, args.still,
+                                     markers)
                         if args.control and stages[-1]['extra']['warning'] is None:
                             raise RuntimeError('Missed a change to the open document')
                     except (RuntimeError, subprocess.SubprocessError) as error:

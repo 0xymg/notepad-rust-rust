@@ -1,8 +1,10 @@
 //! Open one document, edit it, undo, then repeat after full-edit promotion.
+//! Finish with one unsaved key, so the recovery write is measured as well.
 //! Each stage ends only once the focused editor holds the expected contents.
 //! Callbacks are not display presentation.
 use super::*;
 use serde_json::{Value, json};
+use std::time::SystemTime;
 
 const KEYS: usize = 60;
 const LIMIT: Duration = Duration::from_secs(30);
@@ -99,6 +101,8 @@ impl Run {
                 self.mark(name, json!({"paged": paged, "bytes": len}));
                 if paged {
                     self.settle(w, cx)
+                } else if crate::test_dir().join("wrap").is_file() {
+                    self.wrap(w, cx)
                 } else {
                     self.edit(w, cx)
                 }
@@ -107,25 +111,47 @@ impl Run {
         }
     }
 
+    // Break long lines into rows, which every line record has to keep.
+    fn wrap(mut self, w: &mut Window, cx: &mut App) {
+        self.view.update(cx, |pad, cx| pad.toggle_wrap(w, cx));
+        w.on_next_frame(move |w, cx| {
+            let pad = self.view.read(cx);
+            let map = pad.tabs[pad.active].editor.read(cx).display_map();
+            let rows = map.display_row_count();
+            self.mark("wrapped", json!({"rows": rows}));
+            self.edit(w, cx);
+        });
+    }
+
     // Insert at the start, where every later row and offset has to move.
     fn edit(mut self, w: &mut Window, cx: &mut App) {
         let pad = self.view.read(cx);
         let editor = pad.tabs[pad.active].editor.clone();
+        // A pending redraw is flushed before the key is resolved. Count it, so a
+        // slow frame is not mistaken for slow input handling.
+        let renders = RENDERS.get();
         let before = Instant::now();
         let handled = w.dispatch_keystroke(Keystroke::parse("x").expect("key"), cx);
         let dispatch = before.elapsed().as_micros();
+        let renders = RENDERS.get() - renders;
         let text = editor.read(cx).text();
         if !handled || text.len() != self.len + 1 || text.byte(0) != b'x' {
             return self.fail("The document did not accept the first key", cx);
         }
         w.on_next_frame(move |w, cx| {
-            self.mark("edited", json!({"dispatch_us": dispatch}));
+            self.mark(
+                "edited",
+                json!({"dispatch_us": dispatch, "renders": renders}),
+            );
             self.typing(Vec::with_capacity(KEYS), w, cx);
         });
     }
 
     fn typing(mut self, mut keys: Vec<(u128, u128)>, w: &mut Window, cx: &mut App) {
-        if keys.len() == KEYS {
+        let wanted = std::env::var("NRR_PROBE_KEYS")
+            .ok()
+            .and_then(|n| n.parse().ok());
+        if keys.len() == wanted.unwrap_or(KEYS) {
             self.mark("typed", json!({ "keys_us": keys }));
             return self.undo(0, w, cx);
         }
@@ -147,7 +173,7 @@ impl Run {
             self.mark("undone", json!({"steps": count, "clean": clean}));
             return self.settle(w, cx);
         }
-        if count > KEYS + 1 {
+        if self.stage.elapsed() > LIMIT {
             return self.fail("Undo did not restore the document length", cx);
         }
         w.dispatch_keystroke(Keystroke::parse("cmd-z").expect("key"), cx);
@@ -168,12 +194,7 @@ impl Run {
                 let warning = tab.external;
                 let paged = tab.file.as_ref().is_some_and(|f| f.page().is_some());
                 self.mark("settled", json!({ "warning": warning }));
-                // A caller may stop here, so every settled stage is saved.
-                let output = serde_json::to_vec(&self.rows).expect("JSON values");
-                let folder = crate::test_dir();
-                std::fs::write(folder.join("open.tmp"), output).expect("write timings");
-                std::fs::rename(folder.join("open.tmp"), folder.join("open.json"))
-                    .expect("publish timings");
+                self.save();
                 if paged && !self.promoted {
                     self.promoted = true;
                     self.stage = Instant::now();
@@ -181,9 +202,49 @@ impl Run {
                     self.view.update(cx, |pad, cx| pad.edit_large_file(w, cx));
                     return self.ready(w, cx);
                 }
+                self.draft(w, cx);
+            });
+        })
+        .detach();
+    }
+
+    // Leave the document unsaved until a recovery file with its text is on disk.
+    fn draft(mut self, w: &mut Window, cx: &mut App) {
+        let file =
+            crate::test_dir().join("Library/Application Support/me.ymg.notepadrr/session-v1.json");
+        let edited = SystemTime::now();
+        w.dispatch_keystroke(Keystroke::parse("z").expect("key"), cx);
+        self.stage = Instant::now();
+        self.cpu = usage().0;
+        let written = move |len: usize| {
+            std::fs::metadata(&file).is_ok_and(|m| {
+                m.len() > len as u64 && m.modified().is_ok_and(|time| time >= edited)
+            })
+        };
+        w.spawn(cx, async move |cx| {
+            while !written(self.len) && self.stage.elapsed() < LIMIT {
+                cx.background_executor()
+                    .timer(Duration::from_millis(20))
+                    .await;
+            }
+            let _ = cx.update(|_, cx| {
+                if !written(self.len) {
+                    return self.fail("Recovery did not save the draft", cx);
+                }
+                self.mark("draft", json!({}));
+                self.save();
                 cx.quit();
             });
         })
         .detach();
+    }
+
+    // A caller may stop at any settled stage, so each one is published.
+    fn save(&self) {
+        let output = serde_json::to_vec(&self.rows).expect("JSON values");
+        let folder = crate::test_dir();
+        std::fs::write(folder.join("open.tmp"), output).expect("write timings");
+        std::fs::rename(folder.join("open.tmp"), folder.join("open.json"))
+            .expect("publish timings");
     }
 }

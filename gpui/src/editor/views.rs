@@ -291,7 +291,7 @@ mod tests {
     }
 }
 
-fn window_level(w: &Window, floating: bool) -> bool {
+pub(super) fn window_level(w: &Window, floating: bool) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     unsafe extern "C" {
         fn nrr_set_floating(view: *mut std::ffi::c_void, floating: i32) -> i32;

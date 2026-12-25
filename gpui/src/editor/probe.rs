@@ -25,7 +25,13 @@ pub(crate) fn first_input(view: Entity<Pad>, window: &mut Window, cx: &mut App, 
     // A directly launched executable can have a focused GPUI editor while
     // Terminal remains the foreground application. Request activation once,
     // then record the OS state separately from GPUI event delivery.
-    if !window.is_window_active() {
+    if std::env::args_os().any(|arg| arg == "--probe-open")
+        && !crate::test_dir().join("active-window").is_file()
+    {
+        // These runs take longer. Leave the keyboard to whoever is using the
+        // desktop and stay above other windows, because frames stop when covered.
+        views::window_level(window, true);
+    } else if !window.is_window_active() {
         cx.activate(true);
         window.activate_window();
     }
