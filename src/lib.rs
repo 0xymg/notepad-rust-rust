@@ -2,7 +2,10 @@ pub mod cli;
 pub mod document;
 pub mod encoding;
 mod files;
+#[cfg(target_os = "linux")]
+pub mod linux;
 pub mod page_lines;
+pub mod paths;
 pub mod recovery;
 pub mod search;
 use serde_json::{Value, json};

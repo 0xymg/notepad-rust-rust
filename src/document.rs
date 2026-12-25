@@ -618,19 +618,21 @@ impl Source {
     }
 
     /// Move only the saved file. The editor keeps its own unsaved buffer.
-    #[cfg(target_os = "macos")]
     pub fn rename(&mut self, name: &str) -> Result<(), String> {
-        use std::{ffi::CString, fs, os::unix::ffi::OsStrExt};
-        if name.trim().is_empty() || name.contains(['/', ':', '\0']) || matches!(name, "." | "..") {
+        use std::fs;
+        // The Finder shows a colon as a slash. Elsewhere it is an ordinary character.
+        let colon = cfg!(target_os = "macos") && name.contains(':');
+        if name.trim().is_empty()
+            || colon
+            || name.contains(['/', '\0'])
+            || matches!(name, "." | "..")
+        {
             return Err("Enter a filename without a path.".into());
         }
         let target = self.path.with_file_name(name);
         if target == self.path {
             return Ok(());
         }
-        let cpath = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string());
-        let from = cpath(&self.path)?;
-        let to = cpath(&target)?;
         use std::os::unix::fs::OpenOptionsExt;
         let file = fs::File::options()
             .read(true)
@@ -644,10 +646,7 @@ impl Source {
         {
             return Err("The file is protected, linked or changed on disk.".into());
         }
-        // SAFETY: both paths are live C strings. RENAME_EXCL atomically refuses
-        // a competing destination even if it appeared after the dialog closed.
-        if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } != 0 {
-            let error = std::io::Error::last_os_error();
+        if let Err(error) = rename_exclusive(&self.path, &target) {
             return Err(if error.kind() == std::io::ErrorKind::AlreadyExists {
                 "That filename is already in use.".into()
             } else {
@@ -723,6 +722,21 @@ impl Source {
         self.adopt_saved(&info)
     }
 }
+
+/// Atomically refuse a competing destination, even one that appeared after the dialog closed.
+#[cfg(target_os = "macos")]
+fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both paths are live C strings.
+    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+#[cfg(target_os = "linux")]
+use crate::linux::rename_exclusive;
 
 /// Publish a completed export without replacing an existing file.
 pub fn write_new_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -941,7 +955,6 @@ mod tests {
         assert_eq!(fs::read(path).unwrap(), b"first");
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn rename_keeps_saved_content_and_revision_and_rejects_conflicts() {
         let dir = tempfile::tempdir().unwrap();
@@ -965,7 +978,6 @@ mod tests {
         assert!(!dir.path().join("stale.txt").exists());
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn rename_leaves_links_untouched() {
         let dir = tempfile::tempdir().unwrap();

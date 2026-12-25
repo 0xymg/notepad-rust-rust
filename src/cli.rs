@@ -1,10 +1,12 @@
 //! Terminal requests are handed to the running app through Launch Services.
 //! The URL contains only a temporary basename. Never accept paths or text in it.
+//! On Linux they go to the app through its socket, see [`crate::linux::instance`].
+use crate::paths::{self, home};
 use serde::{Deserialize, Serialize};
 use std::{
     env,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Read},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::Command,
@@ -142,15 +144,23 @@ fn parse(args: Vec<String>, stdin: impl Read) -> Result<Launch, String> {
     Ok(launch)
 }
 
-fn home() -> io::Result<PathBuf> {
-    env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .ok_or_else(|| io::Error::other("Home directory unavailable"))
+impl Launch {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.items.len() <= 256
+            && self.items.iter().all(|item| match item {
+                Item::Text(s) => s.len() <= LIMIT && !s.contains('\0'),
+                Item::File(_, Some((0, _) | (_, 0))) => false,
+                Item::File(p, _) | Item::Session(p) | Item::Log(p) | Item::Folder(p) => {
+                    p.is_absolute()
+                }
+            })
+    }
 }
+
 fn inbox() -> io::Result<PathBuf> {
-    Ok(home()?.join("Library/Application Support/me.ymg.notepadrr/cli"))
+    Ok(paths::data()?.join("cli"))
 }
+#[cfg(any(target_os = "macos", test))]
 fn stage(dir: &Path, request: &Launch) -> io::Result<tempfile::NamedTempFile> {
     fs::DirBuilder::new()
         .recursive(true)
@@ -167,7 +177,7 @@ fn stage(dir: &Path, request: &Launch) -> io::Result<tempfile::NamedTempFile> {
     {
         let mut writer = io::BufWriter::new(&mut file);
         serde_json::to_writer(&mut writer, request)?;
-        writer.flush()?;
+        io::Write::flush(&mut writer)?;
     }
     if file.as_file().metadata()?.len() > 64 * 1024 * 1024 {
         return Err(io::Error::other("Request too large"));
@@ -201,15 +211,7 @@ fn take(dir: &Path, id: &str) -> io::Result<Launch> {
     let mut data = Vec::with_capacity(meta.len() as usize);
     (&mut file).take(meta.len()).read_to_end(&mut data)?;
     let launch: Launch = serde_json::from_slice(&data)?;
-    if launch.items.len() > 256
-        || launch.items.iter().any(|item| match item {
-            Item::Text(s) => s.len() > LIMIT || s.contains('\0'),
-            Item::File(_, Some((0, _) | (_, 0))) => true,
-            Item::File(p, _) | Item::Session(p) | Item::Log(p) | Item::Folder(p) => {
-                !p.is_absolute()
-            }
-        })
-    {
+    if !launch.is_valid() {
         return Err(invalid());
     }
     fs::remove_file(path)?;
@@ -229,6 +231,36 @@ fn link(exe: &Path, dir: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+// An AppImage runs from a folder that disappears with it. The variables may
+// come from another AppImage that started us, such as a terminal.
+#[cfg(target_os = "linux")]
+fn image() -> Option<PathBuf> {
+    let [folder, image] = ["APPDIR", "APPIMAGE"].map(|name| env::var_os(name).map(PathBuf::from));
+    let folder = folder?.canonicalize().ok()?;
+    let exe = env::current_exe().ok()?.canonicalize().ok()?;
+    image.filter(|p| exe.starts_with(folder) && p.is_absolute() && p.is_file())
+}
+
+#[cfg(target_os = "linux")]
+fn executable() -> io::Result<PathBuf> {
+    match image() {
+        Some(image) => Ok(image),
+        None => env::current_exe()?.canonicalize(),
+    }
+}
+
+/// The name of the command the user typed. An AppImage calls its contents by another one.
+#[cfg(target_os = "linux")]
+pub fn called(first: Option<std::ffi::OsString>) -> Option<std::ffi::OsString> {
+    image().and_then(|_| env::var_os("ARGV0")).or(first)
+}
+
+#[cfg(target_os = "linux")]
+pub fn install() -> io::Result<PathBuf> {
+    link(&executable()?, &home()?.join(".local/bin"))
+}
+
+#[cfg(not(target_os = "linux"))]
 pub fn install() -> io::Result<PathBuf> {
     let exe = env::current_exe()?.canonicalize()?;
     if exe
@@ -259,7 +291,7 @@ fn setup_link(exe: &Path, home: &Path, path: impl Iterator<Item = PathBuf>) -> i
     if exe != Path::new("/").join(bundle) && exe != home.join(bundle) {
         return Ok(());
     }
-    let support = home.join("Library/Application Support/me.ymg.notepadrr");
+    let support = paths::data_in(home);
     let marker = support.join("cli-setup-v1");
     if marker.try_exists()? {
         return Ok(());
@@ -311,10 +343,56 @@ pub fn run(args: Vec<String>, version: &str) -> Result<(), String> {
         return Ok(());
     }
     let launch = parse(args, io::stdin().lock())?;
-    dispatch(&launch).map_err(|e| e.to_string())
+    dispatch(launch).map_err(|e| e.to_string())
 }
 
-fn dispatch(launch: &Launch) -> io::Result<()> {
+#[cfg(target_os = "linux")]
+fn dispatch(launch: Launch) -> io::Result<()> {
+    use crate::linux::instance::{Message, is_running, offer};
+    use std::{os::unix::process::CommandExt, process::Stdio};
+    let dir = paths::data()?;
+    let bare = launch.items.is_empty() && !launch.new_window;
+    let message = Message::new((!bare).then_some(launch));
+    if offer(&dir, &message)? {
+        return Ok(());
+    }
+    let mut command = Command::new(executable()?);
+    command
+        .current_dir(home()?)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // The app outlives this terminal.
+    // SAFETY: setsid is safe between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        })
+    };
+    let mut app = command.spawn()?;
+    let start = Instant::now();
+    while !(if bare {
+        is_running(&dir)
+    } else {
+        offer(&dir, &message)?
+    }) {
+        // It leaves without an error when another start was faster.
+        if app.try_wait()?.is_some_and(|status| !status.success()) {
+            return Err(io::Error::other(
+                "NotepadRR could not start. Run notepadrr in this terminal to see why.",
+            ));
+        }
+        if start.elapsed() > TIMEOUT {
+            return Err(io::Error::other("NotepadRR did not start in time"));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch(launch: Launch) -> io::Result<()> {
     let exe = env::current_exe()?.canonicalize()?;
     let app = exe
         .ancestors()
@@ -326,7 +404,7 @@ fn dispatch(launch: &Launch) -> io::Result<()> {
     let pending = if launch.items.is_empty() && !launch.new_window {
         None
     } else {
-        let request = stage(&inbox()?, launch)?;
+        let request = stage(&inbox()?, &launch)?;
         command.arg(format!(
             "nrr-open://cli/{}",
             request.path().file_name().unwrap().to_string_lossy()

@@ -2,7 +2,6 @@ use super::*;
 use crate::encoding::Encoding;
 use std::io::Write;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
-use tempfile::NamedTempFile;
 
 pub const PAGE: usize = 65536;
 pub(crate) const LONG_LINE: usize = 256 * 1024;
@@ -355,7 +354,17 @@ fn save_with(
     write: impl FnOnce(&mut fs::File) -> Result<()>,
 ) -> Result<Value> {
     let parent = p.parent().ok_or("Missing directory")?;
-    let mut tmp = NamedTempFile::new_in(parent)?;
+    #[cfg(not(target_os = "linux"))]
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    // A new file follows the umask, or the default access list of its folder.
+    #[cfg(target_os = "linux")]
+    let mut tmp = {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if expected.is_empty() { 0o666 } else { 0o600 };
+        tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(mode))
+            .tempfile_in(parent)?
+    };
     let conflict = "File changed externally. Reload or save a copy.";
     if !expected.is_empty() {
         let m = fs::symlink_metadata(p)?;
@@ -384,6 +393,15 @@ fn save_with(
             {
                 return Err("Cannot preserve metadata. Save a copy.".into());
             }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let original = fs::File::open(p)?;
+            if version(&original.metadata()?) != expected {
+                return Err(conflict.into());
+            }
+            crate::linux::copy_metadata(&original, tmp.as_file())
+                .map_err(|e| format!("Cannot preserve metadata. Save a copy. {e}"))?;
         }
         tmp.as_file().set_permissions(m.permissions())?;
     }
@@ -814,4 +832,23 @@ fn no_space_during_streamed_save_keeps_original_and_cleans_temp() {
     assert_eq!(fs::read(&path).unwrap(), b"unchanged");
     assert_eq!(version(&fs::metadata(&path).unwrap()), stamp);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn saves_follow_the_umask_first_and_the_original_later() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new.txt");
+    let mode = |p: &Path| fs::metadata(p).unwrap().mode() & 0o7777;
+    let plain = dir.path().join("plain");
+    fs::File::create(&plain).unwrap();
+    let info = save(&path, "", b"one").unwrap();
+    assert_eq!(mode(&path), mode(&plain));
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(save(&path, info["stamp"].as_str().unwrap(), b"two").is_err());
+    let stamp = version(&fs::metadata(&path).unwrap());
+    save(&path, &stamp, b"two").unwrap();
+    assert_eq!(mode(&path), 0o640);
+    assert_eq!(fs::read(path).unwrap(), b"two");
 }
