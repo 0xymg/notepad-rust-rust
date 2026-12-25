@@ -1,4 +1,5 @@
 use super::*;
+use chrome::Hint as _;
 use input::{Input, InputState};
 use languages::{AUTO, PLAIN, choices, mode};
 
@@ -162,9 +163,7 @@ pub(super) fn language_button(
     let secondary_id = selected.clone();
     div()
         .id("status-language")
-        .tooltip(move |w, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(language.clone()).build(w, cx)
-        })
+        .hint(language)
         .px_1()
         .flex_shrink_0()
         .child(

@@ -79,6 +79,8 @@ With the Document Switcher enabled, hold **Control** and press **Tab** to previe
 
 As you narrow the window, the status bar hides secondary fields to keep the cursor position visible. Use the **Language** menu if the language button is hidden. In Find and Replace, tabs wrap onto another row and you can scroll sideways to reach the action buttons.
 
+Buttons, tabs and the status bar show their tooltip at once. Rows in side panels and result lists wait until the pointer rests, so that a tooltip does not cover the next row.
+
 ## Saving, renaming and printing
 
 | File menu command | What happens |

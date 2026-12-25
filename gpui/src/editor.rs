@@ -254,6 +254,10 @@ const PRODUCT: &str = include_str!("../../PRODUCT_NAME");
 
 pub fn register(cx: &mut App) {
     desktop::register(cx);
+    // For the library's own buttons. See chrome::Hint for the others.
+    gpui_kit::component::tooltip::TooltipDefaults::new()
+        .with_show_delay(std::time::Duration::ZERO)
+        .install(cx);
     cx.bind_keys([
         KeyBinding::new("cmd-shift-l", ShowWindows, None),
         KeyBinding::new("cmd-,", ShowSettings, None),

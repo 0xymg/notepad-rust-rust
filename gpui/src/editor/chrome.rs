@@ -1,6 +1,7 @@
 use super::*;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{Icon, Theme, tooltip::Tooltip};
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Colors {
@@ -72,6 +73,17 @@ impl Colors {
         }
     }
 }
+
+/// Name a control as soon as the pointer reaches it. Rows of a list keep the
+/// usual pause, because a tooltip would cover the next rows.
+pub(super) trait Hint: StatefulInteractiveElement + Sized {
+    fn hint(self, text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        self.tooltip_show_delay(Duration::ZERO)
+            .tooltip(move |w, cx| Tooltip::new(text.clone()).build(w, cx))
+    }
+}
+impl<E: StatefulInteractiveElement> Hint for E {}
 
 fn icon(path: &'static str, size: f32) -> Icon {
     Icon::default().path(path).size(px(size))
@@ -307,6 +319,7 @@ impl Pad {
                             .max_w(px(174.))
                             .when(vertical, |s| s.min_w_0().flex_1())
                             .truncate()
+                            .tooltip_show_delay(Duration::ZERO)
                             .tooltip(switcher::peeker(tab, path, prefs.tab_preview))
                             .child(title.clone()),
                     )
@@ -440,7 +453,7 @@ impl Pad {
                 .flex()
                 .items_center()
                 .justify_center()
-                .tooltip(move |w, cx| Tooltip::new(title).build(w, cx))
+                .hint(title)
                 .hover(move |s| s.bg(rgb(line)))
                 .child(icon(path, 15.))
         };
@@ -655,10 +668,7 @@ impl Pad {
                     .min_w_0()
                     .truncate()
                     .px_2()
-                    .tooltip({
-                        let full = message.to_owned();
-                        move |w, cx| Tooltip::new(full.clone()).build(w, cx)
-                    })
+                    .hint(message.to_owned())
                     .child(message.to_owned()),
             )
             .when(tab.read_only, |bar| {
@@ -669,9 +679,7 @@ impl Pad {
                         } else {
                             tr("Read only")
                         })
-                        .tooltip(move |w, cx| {
-                            Tooltip::new(tr("Allow editing this document")).build(w, cx)
-                        })
+                        .hint(tr("Allow editing this document"))
                         .on_click(cx.listener(|p, _, _, cx| p.toggle_read_only(cx))),
                 )
             })
@@ -680,7 +688,7 @@ impl Pad {
                     s.child(
                         item("Summary")
                             .child(stats())
-                            .tooltip(move |w, cx| Tooltip::new(tr("Summary")).build(w, cx))
+                            .hint(tr("Summary"))
                             .on_click(cx.listener(|p, _, w, cx| p.summary(w, cx))),
                     )
                 })
@@ -689,7 +697,7 @@ impl Pad {
                         .min_w_0()
                         .flex_shrink(1.)
                         .child(div().truncate().child(cursor))
-                        .tooltip(move |w, cx| Tooltip::new(tr("Go to line  ⌘G")).build(w, cx))
+                        .hint(tr("Go to line  ⌘G"))
                         .on_click(cx.listener(|p, _, w, cx| p.go_line(w, cx))),
                 )
                 .when(width >= px(960.), |s| {
@@ -729,12 +737,9 @@ impl Pad {
                             } else {
                                 first_ending(text)
                             })
-                            .tooltip(move |w, cx| {
-                                Tooltip::new(tr(
-                                    "Classic Mac output or first line ending in the loaded text",
-                                ))
-                                .build(w, cx)
-                            }),
+                            .hint(tr(
+                                "Classic Mac output or first line ending in the loaded text",
+                            )),
                     )
                 })
                 .when(width >= px(445.), |s| {

@@ -1,7 +1,7 @@
 //! Draw a single macOS title and menu row while retaining the platform window.
 use super::*;
-use chrome::Colors;
-use gpui_kit::component::{GlobalState, Icon, menu::AppMenuBar, tooltip::Tooltip};
+use chrome::{Colors, Hint as _};
+use gpui_kit::component::{GlobalState, Icon, menu::AppMenuBar};
 
 pub(super) struct Frame {
     menus: Entity<AppMenuBar>,
@@ -217,7 +217,7 @@ impl Pad {
                     w.prevent_default();
                     cx.stop_propagation();
                 })
-                .tooltip(move |w, cx| Tooltip::new(tr(label)).build(w, cx))
+                .hint(tr(label))
                 .child(
                     div()
                         .relative()

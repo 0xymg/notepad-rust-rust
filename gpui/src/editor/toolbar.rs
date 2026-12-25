@@ -1,7 +1,7 @@
 use super::*;
-use chrome::Colors;
+use chrome::{Colors, Hint as _};
 use gpui_kit::assets::{self, IconName as I};
-use gpui_kit::component::{Icon, tooltip::Tooltip};
+use gpui_kit::component::Icon;
 use std::borrow::Cow;
 
 // Keep only the additional glyphs needed by this toolbar in the executable.
@@ -111,7 +111,7 @@ impl Tool {
             .flex()
             .items_center()
             .justify_center()
-            .tooltip(move |w, cx| Tooltip::new(translated).build(w, cx))
+            .hint(translated)
             .when(active, |s| s.bg(rgb(line)))
             .when(!enabled, |s| s.opacity(0.33))
             .when(enabled, |s| {
