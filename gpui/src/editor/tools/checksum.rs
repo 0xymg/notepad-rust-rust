@@ -63,7 +63,7 @@ impl Algorithm {
         }
         let mut opts = std::fs::File::options();
         opts.read(true);
-        #[cfg(target_os = "macos")]
+        #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             // O_NONBLOCK prevents waiting on a FIFO swapped in after metadata().

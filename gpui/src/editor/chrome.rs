@@ -1,6 +1,7 @@
 use super::*;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{Icon, Theme, tooltip::Tooltip};
+use rspad::recovery::preferences::Typeface;
 use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,6 +72,27 @@ impl Colors {
                 muted: 0x606068,
             }
         }
+    }
+}
+
+/// The size of the interface. A Linux window also holds its shadow.
+pub(super) fn viewport(w: &Window) -> Size<Pixels> {
+    let shadow = gpui_kit::component::window_paddings(w);
+    let outer = w.viewport_size();
+    size(
+        outer.width - shadow.left - shadow.right,
+        outer.height - shadow.top - shadow.bottom,
+    )
+}
+
+/// The family for the text of documents.
+pub(super) fn typeface(face: Typeface, cx: &App) -> SharedString {
+    #[cfg(target_os = "linux")]
+    return linux::typeface(face, cx);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = cx;
+        face.name().into()
     }
 }
 
@@ -576,7 +598,7 @@ impl Pad {
         let message = i18n::message(message, prefs.turkish).to_owned();
         let selected = state.selected_range();
         // What is left of the window after a message and wider labels.
-        let width = w.viewport_size().width
+        let width = viewport(w).width
             - px(if message.is_empty() { 0. } else { 130. })
             - px(if locked { 80. } else { 0. })
             - px(if selected.is_empty() { 0. } else { 84. })

@@ -233,6 +233,14 @@ struct StartupData {
     ui_pack: std::io::Result<String>,
 }
 
+/// Where this copy of the editor keeps its files.
+pub(super) fn folder() -> std::io::Result<PathBuf> {
+    #[cfg(feature = "diagnostics")]
+    return Ok(rspad::paths::data_in(&crate::test_dir()));
+    #[cfg(not(feature = "diagnostics"))]
+    rspad::paths::data()
+}
+
 pub(crate) struct Startup(Task<Result<StartupData, String>>);
 
 impl Startup {
@@ -240,11 +248,7 @@ impl Startup {
     // opening the window, but apply the result only once the Pad is attached.
     pub(crate) fn begin(executor: &BackgroundExecutor) -> Self {
         Self(executor.spawn(async {
-            #[cfg(feature = "diagnostics")]
-            let home = crate::test_dir().into_os_string();
-            #[cfg(not(feature = "diagnostics"))]
-            let home = std::env::var_os("HOME").ok_or("Home directory unavailable")?;
-            let dir = PathBuf::from(home).join("Library/Application Support/me.ymg.notepadrr");
+            let dir = folder().map_err(|e| e.to_string())?;
             let mut restored = Store::restore(dir).map_err(|e| e.to_string())?;
             let windows = std::mem::take(&mut restored.session.windows)
                 .into_iter()

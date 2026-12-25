@@ -5,11 +5,14 @@ use serde_json::Value;
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const RELEASES: &str = "https://github.com/0xymg/notepadrr/releases";
-// Every processor has its own disk image. Only offer the one that fits.
-const INSTALLER: &str = if cfg!(target_arch = "x86_64") {
-    "-x86_64-notarized.dmg"
-} else {
-    "-arm64-notarized.dmg"
+#[cfg(all(target_os = "linux", not(feature = "diagnostics")))]
+const FEED: &str = "https://api.github.com/repos/0xymg/notepadrr/releases";
+// Every system and processor has its own file. Only offer the one that fits.
+const INSTALLER: &str = match (cfg!(target_os = "linux"), cfg!(target_arch = "x86_64")) {
+    (false, true) => "-x86_64-notarized.dmg",
+    (false, false) => "-arm64-notarized.dmg",
+    (true, true) => "-linux-x86_64.AppImage",
+    (true, false) => "-linux-arm64.AppImage",
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -169,9 +172,27 @@ async fn latest(proxy: Option<(std::ffi::CString, u16)>) -> ResultKind {
     receiver.recv().await.unwrap_or(ResultKind::Failed)
 }
 
-#[cfg(not(target_os = "macos"))]
-async fn latest(proxy: Option<(std::ffi::CString, u16)>) -> ResultKind {
-    ResultKind::Failed
+#[cfg(target_os = "linux")]
+fn latest(proxy: Option<(std::ffi::CString, u16)>) -> ResultKind {
+    // Diagnostic copies never use the network.
+    #[cfg(feature = "diagnostics")]
+    let answer = {
+        let _ = proxy;
+        let file = crate::test_dir().join("update-response.json");
+        std::fs::read(file).ok().map(|body| (200, body))
+    };
+    #[cfg(not(feature = "diagnostics"))]
+    let answer = {
+        let candidate = Version::parse(CURRENT).is_ok_and(|v| is_candidate(&v));
+        let page = if candidate { "?per_page=30" } else { "/latest" };
+        let proxy = proxy
+            .as_ref()
+            .and_then(|(host, port)| Some((host.to_str().ok()?, *port)));
+        linux::download(&format!("{FEED}{page}"), proxy)
+    };
+    answer.map_or(ResultKind::Failed, |(status, body)| {
+        interpret(status, &body, CURRENT)
+    })
 }
 
 #[derive(Default)]
@@ -230,7 +251,10 @@ impl Pad {
                 .expect("validated proxy")
                 .map(|(h, p)| (std::ffi::CString::new(h).unwrap(), p));
             cx.spawn(async move |view, cx| {
+                #[cfg(not(target_os = "linux"))]
                 let result = latest(proxy).await;
+                #[cfg(target_os = "linux")]
+                let result = cx.background_spawn(async move { latest(proxy) }).await;
                 let _ = view.update(cx, |pad, cx| {
                     pad.updates.finish(result);
                     cx.notify();
@@ -456,16 +480,17 @@ mod tests {
         } else {
             ("arm64", "x86_64")
         };
+        let elsewhere = INSTALLER.replace(this, other);
         for wrong in [
-            format!("1.0.1-68-{this}-notarized"),
-            format!("1.0.0-68-{this}-local"),
-            format!("1.0.0-68-{this}-signed"),
-            format!("1.0.0-68-{other}-notarized"),
-            format!("1.0.0-x-{this}-notarized"),
+            format!("1.0.1-68{INSTALLER}"),
+            format!("1.0.0-68-{this}-local.dmg"),
+            format!("1.0.0-68-{this}-signed.dmg"),
+            format!("1.0.0-68{elsewhere}"),
+            format!("1.0.0-x{INSTALLER}"),
         ] {
             let mut bad = item.clone();
-            bad["assets"][0]["name"] = format!("NotepadRR-{wrong}.dmg").into();
-            bad["assets"][1]["name"] = format!("NotepadRR-{wrong}.dmg.sha256").into();
+            bad["assets"][0]["name"] = format!("NotepadRR-{wrong}").into();
+            bad["assets"][1]["name"] = format!("NotepadRR-{wrong}.sha256").into();
             assert_eq!(check(&bad), Incomplete);
         }
         let mut missing = item;

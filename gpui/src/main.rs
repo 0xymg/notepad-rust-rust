@@ -49,6 +49,11 @@ fn window_options(cx: &App) -> WindowOptions {
         app_owns_titlebar_drag: true,
         #[cfg(feature = "editor")]
         window_min_size: Some(size(px(440.), px(320.))),
+        // The desktop finds the name and the icon through this file name.
+        #[cfg(target_os = "linux")]
+        app_id: Some("me.ymg.notepadrr".into()),
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
     }
 }
@@ -57,7 +62,10 @@ fn main() {
     #[cfg(feature = "editor")]
     {
         let mut args = std::env::args_os();
-        let via_link = args.next().is_some_and(|p| {
+        let command = args.next();
+        #[cfg(target_os = "linux")]
+        let command = rspad::cli::called(command);
+        let via_link = command.is_some_and(|p| {
             std::path::Path::new(&p)
                 .file_name()
                 .is_some_and(|n| n == "nrr")
@@ -100,14 +108,18 @@ fn main() {
     }
     #[cfg(feature = "diagnostics")]
     let started = std::time::Instant::now();
+    #[cfg(all(feature = "editor", target_os = "linux"))]
+    let start = editor::linux::start();
     let application = gpui_kit::application();
     #[cfg(feature = "diagnostics")]
     let application_us = started.elapsed().as_micros();
     #[cfg(feature = "editor")]
     let application = application.with_assets(editor::EditorAssets);
     // Finder can send its initial open event before the first window exists.
-    #[cfg(feature = "editor")]
+    #[cfg(all(feature = "editor", not(target_os = "linux")))]
     let requests = editor::finder::listen(&application);
+    #[cfg(all(feature = "editor", target_os = "linux"))]
+    let requests = editor::finder::listen(start);
     // Compare overlapping the single recovery read with AppKit launch against
     // starting it in the launch callback. Never open a second recovery store.
     #[cfg(all(feature = "editor", feature = "diagnostics"))]
@@ -130,7 +142,11 @@ fn main() {
         let kit_us = started.elapsed().as_micros();
         #[cfg(not(feature = "editor"))]
         cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        #[cfg(not(target_os = "linux"))]
+        let quit = "cmd-q";
+        #[cfg(target_os = "linux")]
+        let quit = "ctrl-q";
+        cx.bind_keys([KeyBinding::new(quit, Quit, None)]);
         #[cfg(feature = "editor")]
         editor::register(cx);
         cx.on_window_closed(|cx, _| {
@@ -146,7 +162,7 @@ fn main() {
         let options = window_options(cx);
         #[cfg(feature = "diagnostics")]
         let options_us = started.elapsed().as_micros();
-        gpui_kit::open_window(options, cx, move |window, cx| {
+        let window = gpui_kit::open_window(options, cx, move |window, cx| {
             #[cfg(feature = "diagnostics")]
             let window_us = started.elapsed().as_micros();
             #[cfg(feature = "editor")]
@@ -204,7 +220,17 @@ fn main() {
             #[cfg(not(any(feature = "editor", feature = "diagnostics")))]
             let _ = window;
             view
+        });
+        #[cfg(not(target_os = "linux"))]
+        window.detach_and_log_err(cx);
+        // Without a window the process would only keep others from starting.
+        #[cfg(target_os = "linux")]
+        cx.spawn(async move |_| {
+            if let Err(error) = window.await {
+                eprintln!("notepadrr: Could not open a window: {error:#}");
+                std::process::exit(1);
+            }
         })
-        .detach_and_log_err(cx);
+        .detach();
     });
 }

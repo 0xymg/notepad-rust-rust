@@ -815,7 +815,7 @@ impl Pad {
                 } else {
                     "Other document"
                 })
-                .font_family(self.settings.prefs.font.name())
+                .font_family(chrome::typeface(self.settings.prefs.font, cx))
                 .text_size(px(self.views.sizes[side]
                     .unwrap_or(self.settings.prefs.size)
                     .into()))

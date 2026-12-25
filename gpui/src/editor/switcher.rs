@@ -176,7 +176,7 @@ impl Pad {
             muted,
             line,
         } = colors;
-        let size = w.viewport_size();
+        let size = chrome::viewport(w);
         let order = self.switcher.order();
         let n = order.len();
         let capacity = (((f32::from(size.height) - 128.) / 34.) as usize)
@@ -360,7 +360,7 @@ pub(super) fn peeker(
                 .flex_col()
                 .gap_1()
                 .py_1()
-                .w((w.viewport_size().width - px(54.)).clamp(px(1.), px(395.)))
+                .w((chrome::viewport(w).width - px(54.)).clamp(px(1.), px(395.)))
                 .child(
                     div()
                         .truncate()
@@ -372,7 +372,7 @@ pub(super) fn peeker(
                     div()
                         .flex()
                         .flex_col()
-                        .font_family("Menlo")
+                        .font_family(chrome::typeface(Default::default(), cx))
                         .text_size(px(11.))
                         .children(lines.iter().map(|(number, active, sample)| {
                             div()

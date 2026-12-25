@@ -28,6 +28,7 @@ pub(super) struct Usage {
     peak_rss: u64,
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn usage() -> Usage {
     // SAFETY: both calls initialize the structure they are given on success.
     unsafe {
@@ -48,12 +49,40 @@ pub(super) fn usage() -> Usage {
     }
 }
 
+// The kernel counts instructions only for programs with extra rights, so they stay zero.
+#[cfg(target_os = "linux")]
+pub(super) fn usage() -> Usage {
+    let status = std::fs::read_to_string("/proc/self/status").expect("process status");
+    let size = |name: &str| {
+        let line = status.lines().find_map(|line| line.strip_prefix(name));
+        let size = line.and_then(|line| line.trim_end_matches("kB").trim().parse::<u64>().ok());
+        size.unwrap_or_default() * 1024
+    };
+    // SAFETY: the call initializes the structure it is given on success.
+    let r = unsafe {
+        let mut r: libc::rusage = std::mem::zeroed();
+        assert_eq!(libc::getrusage(libc::RUSAGE_SELF, &mut r), 0);
+        r
+    };
+    let ms = |t: libc::timeval| t.tv_sec as f64 * 1000.0 + t.tv_usec as f64 / 1000.0;
+    Usage {
+        cpu_ms: ms(r.ru_utime) + ms(r.ru_stime),
+        instructions: 0,
+        footprint: size("RssAnon:") + size("RssShmem:") + size("VmSwap:"),
+        peak_footprint: size("VmHWM:"),
+        peak_rss: size("VmHWM:"),
+    }
+}
+
 fn requested(name: &str) -> bool {
     crate::test_dir().join(name).is_file()
 }
 
 fn press(key: &'static str, w: &mut Window, cx: &mut App) -> bool {
-    w.dispatch_keystroke(Keystroke::parse(key).expect("key"), cx)
+    let key = Keystroke::parse(key).expect("key");
+    #[cfg(target_os = "linux")]
+    let key = linux::adapted(&key).expect("a key of this system");
+    w.dispatch_keystroke(key, cx)
 }
 
 // Wait until the process uses next to no CPU, so no parse is left running.
@@ -318,8 +347,7 @@ impl Run {
 
     // Leave the document unsaved until a recovery file with its text is on disk.
     fn draft(mut self, w: &mut Window, cx: &mut App) {
-        let file =
-            crate::test_dir().join("Library/Application Support/me.ymg.notepadrr/session-v1.json");
+        let file = rspad::paths::data_in(&crate::test_dir()).join("session-v1.json");
         let edited = SystemTime::now();
         press("z", w, cx);
         self.restart();
@@ -370,7 +398,8 @@ impl Run {
         w.spawn(cx, async move |cx| {
             self.unoccupied(cx).await;
             let _ = cx.update(|w, cx| {
-                press("cmd-down", w, cx);
+                let end = ["cmd-down", "ctrl-end"][usize::from(cfg!(target_os = "linux"))];
+                press(end, w, cx);
                 press("w", w, cx);
                 self.restart();
                 self.view

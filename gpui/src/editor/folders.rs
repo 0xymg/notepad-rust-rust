@@ -2,7 +2,7 @@
 //! expanded directories are read or watched, and only while the dock is open.
 use super::{
     Pad, PathBuf,
-    chrome::{Colors, Hint as _},
+    chrome::{self, Colors, Hint as _},
     i18n,
 };
 use gpui_kit::assets::IconName as I;
@@ -585,7 +585,7 @@ impl Pad {
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
-                .w(px(242.).min(w.viewport_size().width * 0.42))
+                .w(px(242.).min(chrome::viewport(w).width * 0.42))
                 .bg(rgb(bg))
                 .border_r_1()
                 .border_color(rgb(line))

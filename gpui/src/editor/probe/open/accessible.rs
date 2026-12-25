@@ -3,8 +3,6 @@
 //! changed, so a line that was left out would be wrong from then on.
 use super::*;
 use input::EditorState;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::ffi::{CStr, c_char, c_void};
 
 const STEPS: u32 = 300;
 /// Longer documents are described around the caret.
@@ -36,13 +34,15 @@ const KEYS: [&str; 24] = [
     "shift-cmd-z",
 ];
 
-unsafe extern "C" {
-    fn nrr_described_text(view: *mut c_void, selection: *mut usize) -> *mut c_char;
-}
-
 /// The text an assistive tool gets and the selected bytes of it. The first call
 /// makes the window describe itself from the next frame on.
+#[cfg(target_os = "macos")]
 pub(super) fn text(w: &Window) -> Option<(String, std::ops::Range<usize>)> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::ffi::{CStr, c_char, c_void};
+    unsafe extern "C" {
+        fn nrr_described_text(view: *mut c_void, selection: *mut usize) -> *mut c_char;
+    }
     let handle = HasWindowHandle::window_handle(w).ok()?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
         return None;
@@ -69,6 +69,12 @@ pub(super) fn text(w: &Window) -> Option<(String, std::ops::Range<usize>)> {
     };
     let selection = bytes(selection[0])..bytes(selection[1]);
     Some((text, selection))
+}
+
+/// Such a tool uses a connection of its own on Linux, so only another program can look.
+#[cfg(target_os = "linux")]
+pub(super) fn text(_: &Window) -> Option<(String, std::ops::Range<usize>)> {
+    None
 }
 
 /// Whether an assistive tool gets the document and the selection, or the part

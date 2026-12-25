@@ -329,7 +329,7 @@ impl Pad {
                 .flex_col()
                 .flex_shrink_0()
                 .min_h_0()
-                .w((w.viewport_size().width * 0.30).clamp(px(180.), px(270.)))
+                .w((chrome::viewport(w).width * 0.30).clamp(px(180.), px(270.)))
                 .border_l_1()
                 .border_color(rgb(colors.line))
                 .bg(rgb(colors.soft))

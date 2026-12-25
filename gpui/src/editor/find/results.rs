@@ -339,7 +339,7 @@ impl Pad {
 
     fn results_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let command = match e.keystroke.key.as_str() {
-            "c" if e.keystroke.modifiers.platform => "copy",
+            "c" if e.keystroke.modifiers.secondary(cx) => "copy",
             "delete" | "backspace" => "delete",
             "escape" => "close",
             k @ ("up" | "down" | "home" | "end" | "left" | "right" | "enter") => k,
@@ -451,7 +451,7 @@ impl Pad {
                 };
                 return base
                     .pl(px(40.))
-                    .font_family(self.settings.prefs.font.name())
+                    .font_family(chrome::typeface(self.settings.prefs.font, cx))
                     .aria_label(format!("{} {line} {}", row.label, row.hit.line))
                     .aria_selected(selected)
                     .when(selected, |s| s.bg(rgb(c.line)))
@@ -526,7 +526,7 @@ impl Pad {
                 .cursor_pointer()
                 .px_1()
                 .hover(move |d| d.bg(rgb(c.line)))
-                .child(match (w.viewport_size().width < px(600.), id) {
+                .child(match (chrome::viewport(w).width < px(600.), id) {
                     (true, "back-results") => "‹",
                     (true, "forward-results") => "›",
                     _ => tr(label),
@@ -625,7 +625,7 @@ impl Pad {
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
-                .h(px(201.).min(w.viewport_size().height * 0.29))
+                .h(px(201.).min(chrome::viewport(w).height * 0.29))
                 .border_t_1()
                 .border_color(rgb(c.line))
                 .bg(rgb(c.bg))

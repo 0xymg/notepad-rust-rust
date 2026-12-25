@@ -47,7 +47,7 @@ fn stack_fields(width: Pixels) -> bool {
 
 impl Panel {
     fn bounds(&self, w: &Window) -> Bounds<Pixels> {
-        let viewport = w.viewport_size();
+        let viewport = chrome::viewport(w);
         if self.tab == Incremental {
             let height = px(if viewport.width < px(670.) { 72. } else { 42. });
             return Bounds::new(
@@ -598,7 +598,7 @@ impl Pad {
                 Field::Find.combo(
                     Input::new(&panel.needle)
                         .when(self.settings.prefs.find_mono, |i| {
-                            i.font_family(self.settings.prefs.font.name())
+                            i.font_family(chrome::typeface(self.settings.prefs.font, cx))
                         })
                         .aria_label(tr("Find what"))
                         .cleanable(true),
@@ -613,7 +613,7 @@ impl Pad {
                 Field::Replace.combo(
                     Input::new(&panel.replacement)
                         .when(self.settings.prefs.find_mono, |i| {
-                            i.font_family(self.settings.prefs.font.name())
+                            i.font_family(chrome::typeface(self.settings.prefs.font, cx))
                         })
                         .aria_label(tr("Replace with"))
                         .cleanable(true),

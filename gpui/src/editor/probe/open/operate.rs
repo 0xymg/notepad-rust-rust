@@ -15,11 +15,17 @@ const PASTED: usize = 10 * 1024 * 1024;
 const CURSORS: usize = 1000;
 const PAGES: usize = 60;
 
-unsafe extern "C" {
-    fn proc_reset_footprint_interval(pid: libc::pid_t) -> libc::c_int;
+#[cfg(target_os = "macos")]
+fn forget_peak() {
+    unsafe extern "C" {
+        fn proc_reset_footprint_interval(pid: libc::pid_t) -> libc::c_int;
+    }
+    // SAFETY: only resets a counter of this process.
+    assert_eq!(unsafe { proc_reset_footprint_interval(libc::getpid()) }, 0);
 }
 
-/// The highest footprint since `proc_reset_footprint_interval`.
+/// The highest footprint since `forget_peak`.
+#[cfg(target_os = "macos")]
 fn peak() -> u64 {
     // SAFETY: the call initializes the structure it is given on success.
     unsafe {
@@ -29,6 +35,16 @@ fn peak() -> u64 {
         assert_eq!(status, 0, "process usage");
         info.ri_interval_max_phys_footprint
     }
+}
+
+#[cfg(target_os = "linux")]
+fn forget_peak() {
+    std::fs::write("/proc/self/clear_refs", "5").expect("reset the peak");
+}
+
+#[cfg(target_os = "linux")]
+fn peak() -> u64 {
+    usage().peak_footprint
 }
 
 struct Work {
@@ -52,8 +68,7 @@ impl Work {
             return;
         }
         quiet(cx).await;
-        // SAFETY: only resets a counter of this process.
-        assert_eq!(unsafe { proc_reset_footprint_interval(libc::getpid()) }, 0);
+        forget_peak();
         self.run.restart();
         let _ = cx.update(start);
         let dispatch = self.run.stage.elapsed();

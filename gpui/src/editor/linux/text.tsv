@@ -1,0 +1,30 @@
+# What a Mac calls differently: the English label, its Linux wording and the Turkish one.
+Reveal in Finder	Show in File Manager	Dosya Yöneticisinde Göster
+Open Folder in Finder	Open Folder in File Manager	Klasörü Dosya Yöneticisinde Aç
+Show Backups in Finder	Show Backups in File Manager	Yedekleri dosya yöneticisinde göster
+Applies to Save and Save All. Copies stay on this Mac until you delete them.	Applies to Save and Save All. Copies stay on this computer until you delete them.	Kaydet ve Tümünü Kaydet için geçerlidir. Kopyalar siz silene kadar bu bilgisayarda kalır.
+Recovery stores unsaved text locally. Turning it off removes the saved session.	Recovery stores unsaved text locally. Turning it off removes the saved session.	Kurtarma, kaydedilmemiş metinleri bu bilgisayarda saklar. Kapatırsanız kayıtlı oturum silinir.
+Save and Save All use a private folder on this Mac.	Save and Save All use a private folder on this computer.	Kaydet ve Tümünü Kaydet bu bilgisayarda özel bir klasör kullanır.
+An existing settings file will be loaded. Documents and local paths stay on this Mac.	An existing settings file will be loaded. Documents and local paths stay on this computer.	Varsa mevcut ayar dosyası yüklenecek. Belgeler ve yerel dosya yolları bu bilgisayarda kalır.
+A newer release is missing its Mac installer or checksum. Try again later.	A newer release is missing its Linux package or checksum. Try again later.	Yeni sürümün Linux paketi veya sağlama toplamı eksik. Daha sonra tekrar deneyin.
+Choose Edit → Modify File Path to link this file on Mac	Choose Edit → Modify File Path to link this file on this computer	Dosyayı bu bilgisayarda bağlamak için Düzen → Dosya Yolunu Değiştir’i seçin
+Delimiter selection (⌥ double-click)	Delimiter selection (Ctrl+double-click)	Ayraçlar arasını seç (Ctrl+çift tık)
+⌘ click to open HTTP and HTTPS links	Ctrl+click to open HTTP and HTTPS links	HTTP ve HTTPS bağlantılarını Ctrl+tıkla aç
+Control-Space shows suggestions on demand.	Ctrl+Space shows suggestions on demand.	Önerileri görmek için Ctrl+Boşluk tuşlarına basın.
+Show switcher on Control-Tab	Show switcher on Ctrl+Tab	Ctrl+Tab ile belge değiştiriciyi göster
+Release Control to switch · Esc to cancel	Release Ctrl to switch · Esc to cancel	Geçmek için Ctrl'yi bırakın · İptal için Esc
+Window level unavailable	Not available here. Right-click the title bar for the window menu.	Burada kullanılamıyor. Pencere menüsü için başlık çubuğuna sağ tıklayın.
+Maximize	Maximize	Büyüt
+Restore	Restore	Önceki boyuta getir
+Full Screen	Full Screen	Tam Ekran
+Use Command, Control or F1–F24. Escape cancels.	Use Ctrl, Super or F1–F24. Escape cancels.	Ctrl, Super veya F1–F24 kullanın. Escape ile iptal edebilirsiniz.
+Rename File	Rename File	Dosyayı Yeniden Adlandır
+The file stays in its current folder. Unsaved edits stay in this tab.	The file stays in its current folder. Unsaved edits stay in this tab.	Dosya bulunduğu klasörde kalır. Kaydedilmemiş düzenlemeler bu sekmede kalır.
+New filename	New filename	Yeni dosya adı
+Insert Date and Time	Insert Date and Time	Tarih ve Saat Ekle
+Use a date pattern such as yyyy-MM-dd HH:mm:ss. Put literal words in single quotes.	Use a date pattern such as yyyy-MM-dd HH:mm:ss. Put literal words in single quotes.	yyyy-MM-dd HH:mm:ss gibi bir tarih kalıbı yazın. Düz metinleri tek tırnak içine alın.
+Date and time format	Date and time format	Tarih ve saat biçimi
+Your desktop decides which application opens a type of file. Choose NotepadRR in its settings, or right-click a file in the file manager and choose Open With.	Your desktop decides which application opens a type of file. Choose NotepadRR in its settings, or right-click a file in the file manager and choose Open With.	Bir dosya türünü hangi uygulamanın açacağını masaüstünüz belirler. Masaüstü ayarlarından NotepadRR’ı seçin ya da dosya yöneticisinde bir dosyaya sağ tıklayıp Birlikte Aç’ı kullanın.
+File changed. Nothing moved.	File changed. Nothing moved.	Dosya değişti. Hiçbir şey taşınmadı.
+Could not move this file to the Trash	Could not move this file to the Trash	Bu dosya Çöp Sepeti’ne taşınamadı
+Open dialog unavailable	Open dialog unavailable	Aç penceresi kullanılamıyor

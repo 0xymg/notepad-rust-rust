@@ -1,0 +1,589 @@
+--- a/gpui_platform_linux/src/gpui_platform_linux.rs
++++ b/gpui_platform_linux/src/gpui_platform_linux.rs
+@@ -1,4 +1,4 @@
+ #![cfg(any(target_os = "linux", target_os = "freebsd"))]
+ mod linux;
+ 
+-pub use linux::{current_platform, linux_platform};
++pub use linux::{current_platform, linux_platform, nrr};
+--- a/gpui_platform_linux/src/linux/nrr.rs
++++ b/gpui_platform_linux/src/linux/nrr.rs
+@@ -0,0 +1,59 @@
++//! What NotepadRR needs beyond the interface of `gpui::Platform`. All of it belongs to the main thread.
++use std::{cell::RefCell, path::PathBuf};
++
++type Bytes = (&'static str, Vec<u8>);
++
++thread_local! {
++    static ACTIVATION: RefCell<Option<String>> = const { RefCell::new(None) };
++    static FOLDER: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
++    static WANTED: RefCell<Option<&'static [&'static str]>> = const { RefCell::new(None) };
++    static OFFERED: RefCell<Option<Bytes>> = const { RefCell::new(None) };
++    static FOUND: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
++}
++
++/// The desktop gives out a token for a request of the user. With it the next window may take the
++/// focus.
++pub fn allow_activation(token: Option<String>) {
++    ACTIVATION.set(token);
++}
++
++pub(crate) fn activation() -> Option<String> {
++    ACTIVATION.take()
++}
++
++/// Where the next dialog for opening files starts.
++pub fn start_in(folder: Option<PathBuf>) {
++    FOLDER.set(folder);
++}
++
++pub(crate) fn folder() -> Option<PathBuf> {
++    FOLDER.take()
++}
++
++/// The bytes of the first of these formats that the clipboard has. `read` calls
++/// `App::read_from_clipboard`.
++pub fn read_clipboard(formats: &'static [&'static str], read: impl FnOnce()) -> Option<Vec<u8>> {
++    WANTED.set(Some(formats));
++    read();
++    WANTED.take();
++    FOUND.take()
++}
++
++pub(crate) fn wanted() -> Option<&'static [&'static str]> {
++    WANTED.take()
++}
++
++pub(crate) fn found(bytes: Option<Vec<u8>>) {
++    FOUND.set(bytes);
++}
++
++/// Offer bytes in one more format. `write` calls `App::write_to_clipboard` with the text.
++pub fn write_clipboard(format: &'static str, bytes: Vec<u8>, write: impl FnOnce()) {
++    OFFERED.set(Some((format, bytes)));
++    write();
++    OFFERED.take();
++}
++
++pub(crate) fn offered() -> Option<Bytes> {
++    OFFERED.take()
++}
+--- a/gpui_platform_linux/src/linux/platform.rs
++++ b/gpui_platform_linux/src/linux/platform.rs
+@@ -828,6 +828,9 @@
+         let identifier = self.connection.borrow().window_identifier();
+ 
+         #[cfg(any(feature = "wayland", feature = "x11"))]
++        let folder = super::nrr::folder();
++
++        #[cfg(any(feature = "wayland", feature = "x11"))]
+         self.foreground_executor()
+             .spawn(async move {
+                 let title = if options.directories {
+@@ -843,6 +846,8 @@
+                     .accept_label(options.prompt.as_ref().map(gpui::SharedString::as_str))
+                     .multiple(options.multiple)
+                     .directory(options.directories)
++                    .current_folder::<PathBuf>(folder)
++                    .expect("pathbuf should not be nul terminated")
+                     .send()
+                     .await
+                 {
+@@ -1306,9 +1311,12 @@
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ pub(super) fn get_xkb_compose_state(cx: &xkb::Context) -> Option<xkb::compose::State> {
+     let mut locales = Vec::default();
+-    if let Some(locale) = env::var_os("LC_CTYPE") {
+-        locales.push(locale);
+-    }
++    locales.extend(
++        ["LC_ALL", "LC_CTYPE", "LANG"]
++            .into_iter()
++            .filter_map(env::var_os)
++            .find(|locale| !locale.is_empty()),
++    );
+     locales.push(OsString::from("C"));
+     let mut state: Option<xkb::compose::State> = None;
+     for locale in locales {
+@@ -1687,7 +1695,8 @@
+ 
+     fn read_sysfs_hex_id(path: &str) -> Option<u32> {
+         let content = std::fs::read_to_string(path).ok()?;
+-        let trimmed = content.trim().trim_prefix("0x");
++        let content = content.trim();
++        let trimmed = content.strip_prefix("0x").unwrap_or(content);
+         u32::from_str_radix(trimmed, 16).ok()
+     }
+ 
+--- a/gpui_platform_linux/src/linux/wayland/client.rs
++++ b/gpui_platform_linux/src/linux/wayland/client.rs
+@@ -1502,6 +1502,9 @@
+             for mime_type in TEXT_MIME_TYPES {
+                 data_source.offer(mime_type.to_string());
+             }
++            if let Some(format) = state.clipboard.extra_format() {
++                data_source.offer(format.to_string());
++            }
+             data_source.offer(state.clipboard.self_mime());
+             data_device.set_selection(Some(&data_source), serial.as_raw());
+         }
+--- a/gpui_platform_linux/src/linux/wayland/clipboard.rs
++++ b/gpui_platform_linux/src/linux/wayland/clipboard.rs
+@@ -10,6 +10,7 @@
+ use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
+ use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
+ 
++use crate::linux::nrr;
+ use crate::linux::platform::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
+ use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
+ 
+@@ -28,6 +29,7 @@
+ 
+     // Internal clipboard
+     contents: Option<ClipboardItem>,
++    bytes: Option<(&'static str, Vec<u8>)>,
+     primary_contents: Option<ClipboardItem>,
+ 
+     // External clipboard
+@@ -143,6 +145,7 @@
+             self_mime: format!("pid/{}", std::process::id()),
+ 
+             contents: None,
++            bytes: None,
+             primary_contents: None,
+ 
+             cached_read: None,
+@@ -154,8 +157,33 @@
+ 
+     pub fn set(&mut self, item: ClipboardItem) {
+         self.contents = Some(item);
++        self.bytes = nrr::offered();
+     }
+ 
++    /// The format to offer besides text.
++    pub fn extra_format(&self) -> Option<&'static str> {
++        self.bytes.as_ref().map(|(format, _)| *format)
++    }
++
++    fn own_bytes(&self, mime_type: &str) -> Option<Vec<u8>> {
++        match &self.bytes {
++            Some((format, bytes)) if *format == mime_type => Some(bytes.clone()),
++            _ if TEXT_MIME_TYPES.contains(&mime_type) => {
++                self.contents.as_ref()?.text().map(String::into_bytes)
++            }
++            _ => None,
++        }
++    }
++
++    fn read_format(&self, formats: &[&str]) -> Option<Vec<u8>> {
++        let offer = self.current_offer.as_ref()?;
++        if offer.has_mime_type(&self.self_mime) {
++            return formats.iter().find_map(|format| self.own_bytes(format));
++        }
++        let format = formats.iter().find(|format| offer.has_mime_type(format))?;
++        offer.read_bytes(&self.connection, format)
++    }
++
+     pub fn set_primary(&mut self, item: ClipboardItem) {
+         self.primary_contents = Some(item);
+     }
+@@ -174,9 +202,9 @@
+         self.self_mime.clone()
+     }
+ 
+-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
+-        if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
+-            self.send_bytes(fd, text.as_bytes().to_owned());
++    pub fn send(&self, mime_type: String, fd: OwnedFd) {
++        if let Some(bytes) = self.own_bytes(&mime_type) {
++            self.send_bytes(fd, bytes);
+         }
+     }
+ 
+@@ -191,6 +219,10 @@
+     }
+ 
+     pub fn read(&mut self) -> Option<ClipboardItem> {
++        if let Some(formats) = nrr::wanted() {
++            nrr::found(self.read_format(formats));
++            return None;
++        }
+         let offer = self.current_offer.as_ref()?;
+         if let Some(cached) = self.cached_read.clone() {
+             return Some(cached);
+--- a/gpui_platform_linux/src/linux/wayland/window.rs
++++ b/gpui_platform_linux/src/linux/wayland/window.rs
+@@ -1910,7 +1910,12 @@
+ 
+     fn activate(&self) {
+         let state = self.borrow();
+-        if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
++        if let Some(activation) = &state.globals.activation
++            && let Some(token) = crate::linux::nrr::activation()
++        {
++            activation.activate(token, &state.surface);
++        } else if let (Some(activation), Some(app_id)) =
++            (&state.globals.activation, state.app_id.clone())
+         {
+             let token = activation.get_activation_token(
+                 &state.globals.qh,
+--- a/gpui_platform_linux/src/linux/x11/client.rs
++++ b/gpui_platform_linux/src/linux/x11/client.rs
+@@ -1737,6 +1737,7 @@
+             supports_xinput_gestures,
+             is_bgr,
+         )?;
++        let x_window = window.0.x_window;
+         check_reply(
+             || "Failed to set XdndAware property",
+             state.xcb_connection.change_property32(
+@@ -1848,13 +1849,16 @@
+ 
+     pub(crate) fn write_to_clipboard(&self, item: gpui::ClipboardItem) {
+         let mut state = self.0.borrow_mut();
+-        state
+-            .clipboard
+-            .set_text(
+-                std::borrow::Cow::Owned(item.text().unwrap_or_default()),
++        let text = item.text().unwrap_or_default();
++        let written = match crate::linux::nrr::offered() {
++            Some((format, bytes)) => state.clipboard.set_bytes(text, format, bytes),
++            None => state.clipboard.set_text(
++                std::borrow::Cow::Owned(text),
+                 clipboard::ClipboardKind::Clipboard,
+                 clipboard::WaitConfig::None,
+-            )
++            ),
++        };
++        written
+             .context("X11: Failed to write to clipboard (clipboard)")
+             .log_with_level(log::Level::Debug);
+         state.clipboard_item.replace(item);
+@@ -1871,6 +1875,10 @@
+ 
+     pub(crate) fn read_from_clipboard(&self) -> Option<gpui::ClipboardItem> {
+         let state = self.0.borrow_mut();
++        if let Some(formats) = crate::linux::nrr::wanted() {
++            crate::linux::nrr::found(state.clipboard.get_bytes(formats).ok());
++            return None;
++        }
+         // if the last copy was from this app, return our cached item
+         // which has metadata attached.
+         if state
+--- a/gpui_platform_linux/src/linux/x11/clipboard.rs
++++ b/gpui_platform_linux/src/linux/x11/clipboard.rs
+@@ -34,11 +34,12 @@
+ use parking_lot::{Condvar, Mutex, MutexGuard, RwLock};
+ use x11rb::{
+     COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, NONE,
+-    connection::Connection,
++    connection::{Connection, RequestConnection as _},
+     protocol::{
+         Event,
+         xproto::{
+-            Atom, AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, PropMode, Property,
++            Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux,
++            EventMask, PropMode, Property,
+             PropertyNotifyEvent, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent,
+             SelectionRequestEvent, Time, WindowClass,
+         },
+@@ -136,6 +137,8 @@
+     primary: Selection,
+     secondary: Selection,
+ 
++    transfers: Mutex<Vec<Transfer>>,
++
+     handover_state: Mutex<ManagerHandoverState>,
+     handover_cv: Condvar,
+ 
+@@ -204,6 +207,17 @@
+     format: Atom,
+ }
+ 
++/// Content that goes out in pieces. The receiver deletes the property to get the next one.
++struct Transfer {
++    window: u32,
++    property: Atom,
++    data: ClipboardData,
++    sent: usize,
++    last: Instant,
++}
++
++const PIECE: usize = 256 * 1024;
++
+ enum ReadSelNotifyResult {
+     GotData(ClipboardData),
+     IncrStarted,
+@@ -225,6 +239,7 @@
+             clipboard: Selection::default(),
+             primary: Selection::default(),
+             secondary: Selection::default(),
++            transfers: Mutex::default(),
+             handover_state: Mutex::new(ManagerHandoverState::Idle),
+             handover_cv: Condvar::new(),
+             serve_stopped: AtomicBool::new(false),
+@@ -720,6 +735,10 @@
+             let data = self.selection_of(selection).data.read();
+             if let Some(data_list) = &*data {
+                 success = match data_list.iter().find(|d| d.format == event.target) {
++                    Some(data) if data.bytes.len() + 64 > self.server.conn.maximum_request_bytes() => {
++                        self.start_transfer(&event, data)?;
++                        true
++                    }
+                     Some(data) => {
+                         self.server
+                             .conn
+@@ -771,6 +790,68 @@
+         self.server.conn.flush().map_err(into_unknown)
+     }
+ 
++    fn start_transfer(&self, event: &SelectionRequestEvent, data: &ClipboardData) -> Result<()> {
++        let conn = &self.server.conn;
++        conn.change_window_attributes(
++            event.requestor,
++            &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
++        )
++        .map_err(into_unknown)?;
++        conn.change_property32(
++            PropMode::REPLACE,
++            event.requestor,
++            event.property,
++            self.atoms.INCR,
++            &[data.bytes.len() as u32],
++        )
++        .map_err(into_unknown)?;
++        let mut transfers = self.transfers.lock();
++        // Drop what a receiver no longer asks for.
++        transfers.retain(|t| {
++            t.last.elapsed() < Duration::from_secs(20)
++                && (t.window, t.property) != (event.requestor, event.property)
++        });
++        transfers.push(Transfer {
++            window: event.requestor,
++            property: event.property,
++            data: data.clone(),
++            sent: 0,
++            last: Instant::now(),
++        });
++        Ok(())
++    }
++
++    fn continue_transfer(&self, event: PropertyNotifyEvent) -> Result<()> {
++        let mut transfers = self.transfers.lock();
++        let Some(index) = transfers.iter().position(|t| {
++            event.state == Property::DELETE && (t.window, t.property) == (event.window, event.atom)
++        }) else {
++            return Ok(());
++        };
++        let transfer = &mut transfers[index];
++        let bytes = &transfer.data.bytes;
++        let end = (transfer.sent + PIECE).min(bytes.len());
++        self.server
++            .conn
++            .change_property8(
++                PropMode::REPLACE,
++                transfer.window,
++                transfer.property,
++                transfer.data.format,
++                &bytes[transfer.sent..end],
++            )
++            .map_err(into_unknown)?;
++        self.server.conn.flush().map_err(into_unknown)?;
++        // An empty piece is the end.
++        if transfer.sent == end {
++            transfers.swap_remove(index);
++        } else {
++            transfer.sent = end;
++            transfer.last = Instant::now();
++        }
++        Ok(())
++    }
++
+     fn ask_clipboard_manager_to_request_our_data(&self) -> Result<()> {
+         if self.server.win_id == 0 {
+             // This shouldn't really ever happen but let's just check.
+@@ -882,6 +963,7 @@
+                     selection.data_changed.notify_all();
+                 }
+             }
++            Event::PropertyNotify(event) => context.continue_transfer(event)?,
+             Event::SelectionRequest(event) => {
+                 log::trace!(
+                     "SelectionRequest - selection is: {}, target is {}",
+@@ -993,6 +1075,42 @@
+             format: self.inner.atoms.UTF8_STRING,
+         }];
+         self.inner.write(data, selection, wait)
++    }
++
++    fn format_atom(&self, conn: &RustConnection, format: &str) -> Result<Atom> {
++        Ok(conn
++            .intern_atom(false, format.as_bytes())
++            .map_err(into_unknown)?
++            .reply()
++            .map_err(into_unknown)?
++            .atom)
++    }
++
++    /// Text and the same bytes in one more format.
++    pub(crate) fn set_bytes(&self, text: String, format: &str, bytes: Vec<u8>) -> Result<()> {
++        let context = XContext::new(&self.inner.display)?;
++        let mut data = vec![ClipboardData {
++            bytes,
++            format: self.format_atom(&context.conn, format)?,
++        }];
++        if !text.is_empty() {
++            data.push(ClipboardData {
++                bytes: text.into_bytes(),
++                format: self.inner.atoms.UTF8_STRING,
++            });
++        }
++        self.inner
++            .write(data, ClipboardKind::Clipboard, WaitConfig::None)
++    }
++
++    /// The bytes of the first of these formats that the clipboard has.
++    pub(crate) fn get_bytes(&self, formats: &[&str]) -> Result<Vec<u8>> {
++        let context = XContext::new(&self.inner.display)?;
++        let formats = formats
++            .iter()
++            .map(|format| self.format_atom(&context.conn, format))
++            .collect::<Result<Vec<_>>>()?;
++        Ok(self.inner.read(&formats, ClipboardKind::Clipboard)?.bytes)
+     }
+ 
+     fn image_format_atom(&self, format: ImageFormat) -> Atom {
+--- a/gpui_platform_linux/src/linux/x11/window.rs
++++ b/gpui_platform_linux/src/linux/x11/window.rs
+@@ -168,6 +168,12 @@
+     black_pixel: u32,
+ }
+ 
++thread_local! {
++    /// The windows are drawn in software. Mesa then sends pictures of 24 bits, which the X server
++    /// refuses for a window with an alpha channel: such a window stays black.
++    static SOFTWARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
+ fn find_visuals(xcb: &XCBConnection, screen_index: usize) -> VisualSet {
+     let screen = &xcb.setup().roots[screen_index];
+     let mut set = VisualSet {
+@@ -466,7 +472,7 @@
+         executor: ForegroundExecutor,
+         gpu_context: gpui_renderer_wgpu::GpuContext,
+         compositor_gpu: Option<CompositorGpuHint>,
+-        params: WindowParams,
++        params: &WindowParams,
+         xcb: &Rc<XCBConnection>,
+         client_side_decorations_supported: bool,
+         x_main_screen_index: usize,
+@@ -490,7 +496,10 @@
+ 
+         let visual_set = find_visuals(xcb, x_screen_index);
+ 
++        let software = SOFTWARE.get();
++        let client_side_decorations_supported = client_side_decorations_supported && !software;
+         let visual = match visual_set.transparent {
++            _ if software => visual_set.opaque.unwrap_or(visual_set.inherit),
+             Some(visual) => visual,
+             None => {
+                 log::warn!("Unable to find a transparent visual",);
+@@ -592,8 +601,8 @@
+                     xcb.configure_window(x_window, &xproto::ConfigureWindowAux::new().x(x).y(y)),
+                 )?;
+             }
+-            if let Some(titlebar) = params.titlebar
+-                && let Some(title) = titlebar.title
++            if let Some(titlebar) = &params.titlebar
++                && let Some(title) = &titlebar.title
+             {
+                 check_reply(
+                     || "X11 ChangeProperty8 on WM_NAME failed.",
+@@ -804,7 +813,7 @@
+                 size_hints.set_normal_hints(xcb, x_window),
+             )?;
+ 
+-            if let Some(image) = params.icon {
++            if let Some(image) = &params.icon {
+                 // https://specifications.freedesktop.org/wm-spec/1.4/ar01s05.html#id-1.6.13
+                 let property_size = 2 + (image.width() * image.height()) as usize;
+                 let mut property_data: Vec<u32> = Vec::with_capacity(property_size);
+@@ -940,14 +949,14 @@
+         supports_xinput_gestures: bool,
+         is_bgr: bool,
+     ) -> anyhow::Result<Self> {
+-        let ptr = X11WindowStatePtr {
+-            state: Rc::new(RefCell::new(X11WindowState::new(
++        let open = |x_window| {
++            X11WindowState::new(
+                 handle,
+-                client,
+-                executor,
+-                gpu_context,
++                client.clone(),
++                executor.clone(),
++                gpu_context.clone(),
+                 compositor_gpu,
+-                params,
++                &params,
+                 xcb,
+                 client_side_decorations_supported,
+                 x_main_screen_index,
+@@ -955,10 +964,32 @@
+                 atoms,
+                 scale_factor,
+                 appearance,
+-                parent_window,
++                parent_window.clone(),
+                 supports_xinput_gestures,
+                 is_bgr,
+-            )?)),
++            )
++        };
++        let mut x_window = x_window;
++        let mut state = open(x_window)?;
++        let specs = state
++            .renderer
++            .as_ref()
++            .and_then(|renderer| renderer.gpu_specs());
++        if !SOFTWARE.get() && specs.is_some_and(|specs| specs.is_software_emulated) {
++            SOFTWARE.set(true);
++            if let Some(parent) = &parent_window {
++                parent.state.borrow_mut().children.remove(&x_window);
++            }
++            state.renderer.take();
++            check_reply(
++                || "X11 DestroyWindow failure.",
++                xcb.destroy_window(x_window),
++            )?;
++            x_window = xcb.generate_id()?;
++            state = open(x_window)?;
++        }
++        let ptr = X11WindowStatePtr {
++            state: Rc::new(RefCell::new(state)),
+             callbacks: Rc::new(RefCell::new(Callbacks::default())),
+             xcb: xcb.clone(),
+             x_window,
+@@ -1558,7 +1589,11 @@
+     }
+ 
+     fn activate(&self) {
+-        let data = [1, xproto::Time::CURRENT_TIME.into(), 0, 0, 0];
++        // Startup notification ends its identifiers with the time of the click.
++        let time = crate::linux::nrr::activation()
++            .and_then(|token| token.rsplit_once("_TIME")?.1.parse().ok())
++            .unwrap_or(xproto::Time::CURRENT_TIME.into());
++        let data = [1, time, 0, 0, 0];
+         let message = xproto::ClientMessageEvent::new(
+             32,
+             self.0.x_window,
+--- a/gpui_platform_linux/src/linux.rs
++++ b/gpui_platform_linux/src/linux.rs
+@@ -2,6 +2,7 @@
+ mod display_connection;
+ mod headless;
+ mod keyboard;
++pub mod nrr;
+ mod platform;
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ mod power;

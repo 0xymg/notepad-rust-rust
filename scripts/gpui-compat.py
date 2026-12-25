@@ -15,6 +15,7 @@ parallel_metal = os.environ.get('RSPAD_PARALLEL_METAL', '1') == '1'
 marker = stage/'metal.ready'
 patches = {
     'gpui_platform_macos': ['gpui_platform_macos-input.patch'],
+    'gpui_platform_linux': ['gpui_platform_linux.patch'],
     # The second one keeps unchanged lines of a text out of the accessibility update.
     'gpui': ['gpui-input.patch', 'gpui-a11y.patch'],
 }
@@ -29,7 +30,8 @@ def apply_patches(crate):
                        input=path.read_bytes(), check=True)
 
 
-for name in ['gpui', 'gpui_platform_apple', 'gpui_platform_macos']:
+# Every system stages all of them, because one lockfile describes all systems.
+for name in ['gpui', 'gpui_platform_apple', 'gpui_platform_macos', 'gpui_platform_linux']:
     package = name + '-0.3.0'
     src = next(registry.glob('index.crates.io-*/' + package), None)
     if src is None:
@@ -37,12 +39,13 @@ for name in ['gpui', 'gpui_platform_apple', 'gpui_platform_macos']:
     dest = stage / name
     # The Apple build script checks ../gpui/src/gpui.rs before invoking
     # cross-platform cargo metadata. Keep the two unbundled crates adjacent.
-    signature = Path(__file__).read_bytes() + (metal.read_bytes() if name != 'gpui' and parallel_metal else b'')
+    signature = Path(__file__).read_bytes() + (metal.read_bytes() if name.endswith(('apple', 'macos')) and parallel_metal else b'')
     signature += b''.join(path.read_bytes() for path in patches.get(name, []))
     if not (dest/'.ready').exists() or (dest/'.ready').read_bytes() != signature:
         marker.unlink(missing_ok=True)
-        (dest/'.ready').unlink(missing_ok=True)
-        shutil.copytree(src, dest, dirs_exist_ok=True)
+        # A patch can add files, which must not be there twice.
+        shutil.rmtree(dest, ignore_errors=True)
+        shutil.copytree(src, dest)
         # copytree preserves registry timestamps. Cargo must see a fresh
         # source when switching back to synchronous Metal.
         if name == 'gpui_platform_apple':
@@ -139,7 +142,7 @@ pub fn nrr_with_direction<T>(rtl: Option<bool>, shape: impl FnOnce() -> T) -> T 
             manifest = dest/'Cargo.toml'
             # The Kit forwards runtime_shaders unconditionally. Compile Metal at build time.
             manifest.write_text(manifest.read_text().replace('runtime_shaders = ["gpui_platform_apple/runtime_shaders"]','runtime_shaders = []'))
-        if name == 'gpui' or (name == 'gpui_platform_macos' and not parallel_metal):
+        if name in ('gpui', 'gpui_platform_linux') or (name == 'gpui_platform_macos' and not parallel_metal):
             apply_patches(name)
         (dest/'.ready').write_bytes(signature)
     patch.append(f'{name} = {{ path = "{dest}" }}')

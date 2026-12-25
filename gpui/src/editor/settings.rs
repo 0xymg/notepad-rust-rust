@@ -16,6 +16,18 @@ use rspad::recovery::preferences::{
     PrintSettings as PrintPrefs, TabLayout, Typeface,
 };
 
+#[cfg(target_os = "linux")]
+use linux::{installed, print::FONTS as PRINT_FONTS};
+
+#[cfg(not(target_os = "linux"))]
+const PRINT_FONTS: [&str; 4] = ["Menlo", "Monaco", "Courier", "Helvetica"];
+
+// Every Mac has the fonts the settings offer.
+#[cfg(not(target_os = "linux"))]
+fn installed(_: &str, _: &App) -> bool {
+    true
+}
+
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
     #[default]
@@ -129,6 +141,7 @@ pub(super) struct Settings {
     grab: Option<Point<Pixels>>,
     pub page: Page,
     sections_scroll: ScrollHandle,
+    #[cfg(target_os = "macos")]
     finder_enabled: bool,
     indent_language: Language,
     designer: Option<styles::Designer>,
@@ -740,10 +753,13 @@ impl Pad {
     }
 
     pub(super) fn refresh_finder_status(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
         if self.settings.visible && self.settings.page == Page::FileAssociation {
             self.settings.finder_enabled = finder::extension_enabled();
             cx.notify();
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = cx;
     }
 
     pub(super) fn toggle_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -914,7 +930,7 @@ impl Pad {
                 .hover(move |s| s.bg(rgb(line)))
                 .child(tr(label))
         };
-        let compact_style = page == Page::Style && w.viewport_size().width < px(680.);
+        let compact_style = page == Page::Style && chrome::viewport(w).width < px(680.);
         let option = |label: &'static str, active: bool, action: Change| {
             div()
                 .id(label)
@@ -1000,6 +1016,8 @@ impl Pad {
             style_group("Font").child(
                 row().children(
                     [Typeface::Menlo, Typeface::Monaco, Typeface::Courier]
+                        .into_iter()
+                        .filter(|font| prefs.font == *font || installed(font.name(), cx))
                         .map(|font| option(font.name(), prefs.font == font, Change::Font(font))),
                 ),
             )
@@ -1169,6 +1187,11 @@ impl Pad {
                     .child(button("Clear history").on_click(cx.listener(|p,_,_,cx| {
                         p.workspace.recent.clear(); p.workspace.closed.clear(); p.write_later(true,cx); cx.notify();
                     })))),
+            #[cfg(not(target_os = "macos"))]
+            Page::FileAssociation => centered()
+                .child(group("Default editor")
+                    .child(tr("Your desktop decides which application opens a type of file. Choose NotepadRR in its settings, or right-click a file in the file manager and choose Open With."))),
+            #[cfg(target_os = "macos")]
             Page::FileAssociation => centered()
                 .child(group("Default editor")
                     .child(tr("Choose which file extensions open in NotepadRR. Search by extension or language and check the current default app."))
@@ -1193,7 +1216,7 @@ impl Pad {
                 let t = &self.tabs[self.active];
                 let label = syntax::label(&t.editor.read(cx).language_name(), self.settings.prefs.turkish);
                 centered().child(group("Language Menu").child(tr("Current document"))
-                    .child(row().child(syntax::language_button(t,label,w.viewport_size().width < px(760.),cx)))
+                    .child(row().child(syntax::language_button(t,label,chrome::viewport(w).width < px(760.),cx)))
                     .when(cfg!(feature="syntax"), |p|p.child(row().child(button("Define your language…").on_click(cx.listener(|p,_,w,cx|p.design_language(w,cx)))))))
             }
             Page::Highlighting => panel
@@ -1276,7 +1299,7 @@ impl Pad {
                         .child(option("Letter",print.letter,update(PrintPrefs{letter:true,..print})))
                         .child(option("Portrait",!print.landscape,update(PrintPrefs{landscape:false,..print})))
                         .child(option("Landscape",print.landscape,update(PrintPrefs{landscape:true,..print}))))
-                    .child(row().children(["Menlo","Monaco","Courier","Helvetica"].into_iter().enumerate().map(|(i,name)|option(name,print.font==i as u8,update(PrintPrefs{font:i as u8,..print})))))
+                    .child(row().children(PRINT_FONTS.into_iter().enumerate().filter(|(i,name)|print.font==*i as u8||installed(name,cx)).map(|(i,name)|option(name,print.font==i as u8,update(PrintPrefs{font:i as u8,..print})))))
                     .child(row().child(tr("Font size")).child(option("−",false,font(-1)))
                         .child(div().w(px(42.)).text_center().child(format!("{} pt",print.font_size)))
                         .child(option("+",false,font(1))))
@@ -1314,7 +1337,7 @@ impl Pad {
         } else {
             (
                 Panel::Preferences,
-                w.viewport_size().width < px(if prefs.turkish { 740. } else { 690. }),
+                chrome::viewport(w).width < px(if prefs.turkish { 740. } else { 690. }),
                 self.settings.position,
             )
         };
@@ -1354,7 +1377,7 @@ impl Pad {
                         }))
                 }))
         };
-        let bounds = panel_bounds(kind, w.viewport_size(), compact, position);
+        let bounds = panel_bounds(kind, chrome::viewport(w), compact, position);
         let card = div()
             .absolute()
             .left(bounds.origin.x)
@@ -1532,9 +1555,13 @@ impl Pad {
                         p.settings.grab = None;
                         return;
                     }
-                    let origin =
-                        panel_bounds(kind, w.viewport_size(), compact, Some(ev.position - delta))
-                            .origin;
+                    let origin = panel_bounds(
+                        kind,
+                        chrome::viewport(w),
+                        compact,
+                        Some(ev.position - delta),
+                    )
+                    .origin;
                     match kind {
                         Panel::Styles => p.settings.style_position = Some(origin),
                         Panel::Preferences => p.settings.position = Some(origin),

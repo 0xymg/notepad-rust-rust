@@ -6,8 +6,14 @@ const ROUNDS: usize = 12;
 
 /// Bytes in live heap allocations.
 fn heap() -> usize {
-    // SAFETY: the call only reads the counters of the allocator.
-    unsafe { libc::mstats() }.bytes_used
+    // SAFETY: the calls only read the counters of the allocator.
+    #[cfg(target_os = "macos")]
+    return unsafe { libc::mstats() }.bytes_used;
+    #[cfg(target_os = "linux")]
+    {
+        let info = unsafe { libc::mallinfo2() };
+        info.uordblks + info.hblkhd
+    }
 }
 
 async fn wait(cx: &mut AsyncWindowContext, ready: impl Fn(&mut Window, &mut App) -> bool) -> bool {

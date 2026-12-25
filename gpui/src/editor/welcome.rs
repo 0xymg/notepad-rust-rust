@@ -82,7 +82,7 @@ impl Pad {
                         .font_weight(FontWeight::MEDIUM)
                         .child(tr(name)),
                 )
-                .child(div().text_color(rgb(muted)).child(shortcut))
+                .child(div().text_color(rgb(muted)).child(tr(shortcut)))
         };
         let mut content = div()
             .w_full()

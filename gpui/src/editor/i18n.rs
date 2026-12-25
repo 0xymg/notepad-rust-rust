@@ -108,14 +108,20 @@ fn custom(key: &str) -> Option<&'static str> {
         }
     })
 }
+#[cfg(not(target_os = "linux"))]
 fn translated(key: &str, turkish: bool) -> Option<&'static str> {
     if turkish { lookup(key) } else { custom(key) }
 }
+#[cfg(target_os = "linux")]
+fn translated(key: &str, turkish: bool) -> Option<&'static str> {
+    let value = if turkish { lookup(key) } else { custom(key) };
+    linux::text::adapted(key, value, turkish)
+}
 pub(super) fn labels(turkish: bool) -> fn(&'static str) -> &'static str {
     if turkish {
-        |key| lookup(key).unwrap_or(key)
+        |key| translated(key, true).unwrap_or(key)
     } else {
-        |key| custom(key).unwrap_or(key)
+        |key| translated(key, false).unwrap_or(key)
     }
 }
 
@@ -147,7 +153,7 @@ fn localize(menu: &mut Menu, turkish: bool) {
 }
 
 pub(super) fn menus(mut items: Vec<Menu>, turkish: bool) -> Vec<Menu> {
-    if turkish || PACK.with_borrow(|p| p.active) {
+    if turkish || cfg!(target_os = "linux") || PACK.with_borrow(|p| p.active) {
         items.iter_mut().for_each(|m| localize(m, turkish));
     }
     items
@@ -261,7 +267,7 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
-    use super::{Menu, MenuItem, TURKISH, labels, menus};
+    use super::{Menu, MenuItem, TURKISH, labels, lookup, menus};
     use crate::editor::{NewTab, ViewChecks, document_menus, languages, syntax};
     use std::collections::HashSet;
 
@@ -349,7 +355,12 @@ mod tests {
         super::activate(true);
         assert_eq!(labels(false)("File"), "Datei");
         assert_eq!(labels(false)("Unknown"), "Unknown");
-        assert_eq!(labels(false)("Find  ⌘F"), "Suchen  ⌘F");
+        let hotkey = if cfg!(target_os = "linux") {
+            "Ctrl+F"
+        } else {
+            "⌘F"
+        };
+        assert_eq!(labels(false)("Find  ⌘F"), format!("Suchen  {hotkey}"));
         assert!(labels(false)("Search results").len() > 30);
         assert!(super::install("Find  ⌘F\tSuchen").is_err());
         assert!(super::install("File\tA\nFile\tB").is_err());
@@ -377,8 +388,13 @@ mod tests {
             if let Some((_, key)) = en.split_once("  ") {
                 assert!(tr.ends_with(key), "{en}");
             }
-            assert_eq!(labels(false)(en), en);
-            assert_eq!(labels(true)(en), tr);
+            assert_eq!(lookup(en), Some(tr));
+            // Linux has its own wording, `linux::text` tests it.
+            #[cfg(not(target_os = "linux"))]
+            {
+                assert_eq!(labels(false)(en), en);
+                assert_eq!(labels(true)(en), tr);
+            }
         }
         let items = menus(
             vec![Menu::new("File").items([

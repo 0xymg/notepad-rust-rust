@@ -275,7 +275,9 @@ impl Pad {
         let mods = &e.keystroke.modifiers;
         if key == "enter" && m.selected.len() == 1 {
             self.activate(m.selected[0], w, cx);
-        } else if matches!(key, "up" | "down" | "home" | "end") || (mods.platform && key == "a") {
+        } else if matches!(key, "up" | "down" | "home" | "end")
+            || (mods.secondary(cx) && key == "a")
+        {
             let order: Vec<_> = self
                 .window_rows(m.sort, cx)
                 .iter()

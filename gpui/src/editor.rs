@@ -7,6 +7,8 @@ mod endings;
 mod external;
 use endings::Ending;
 mod inspection;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
 use edit_extras::{Binary, Format, Paths, Stamp};
 mod desktop;
 mod file_actions;
@@ -264,7 +266,7 @@ pub fn register(cx: &mut App) {
     // process that draws. The caret stays on after ten seconds without input.
     gpui_kit::component::Theme::global_mut(cx).cursor_blink =
         input::CursorBlink::default().with_idle_timeout(std::time::Duration::from_secs(10));
-    cx.bind_keys([
+    let keys = [
         KeyBinding::new("cmd-shift-l", ShowWindows, None),
         KeyBinding::new("cmd-,", ShowSettings, None),
         KeyBinding::new("cmd-=", ZoomIn, None),
@@ -359,7 +361,12 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("cmd-alt-[", Fold, None),
         KeyBinding::new("cmd-alt-]", Unfold, None),
         KeyBinding::new("cmd-alt-w", Wrap, None),
-    ]);
+    ];
+    #[cfg(target_os = "linux")]
+    let keys = linux::keys(keys, cx);
+    cx.bind_keys(keys);
+    #[cfg(target_os = "linux")]
+    linux::register(cx);
 }
 
 fn native_menus(items: Vec<Menu>, turkish: bool, cx: &mut App) {
@@ -546,6 +553,13 @@ fn file_menu(has_document: bool, paged: bool) -> Menu {
             MenuItem::action("Toggle Local Recovery…", ToggleRecovery),
         ]);
     }
+    // A Mac has it in the menu of the application.
+    if cfg!(not(target_os = "macos")) {
+        items.extend([
+            MenuItem::Separator,
+            MenuItem::action("Quit NotepadRR", Quit),
+        ]);
+    }
     Menu::new("File").items(items)
 }
 
@@ -647,6 +661,8 @@ fn document_menus(
             MenuItem::Separator,
             MenuItem::action("Always on Top", AlwaysOnTop).checked(checks.views.top),
             MenuItem::action("Post-It Mode", PostIt).checked(checks.views.post_it),
+            #[cfg(target_os = "linux")]
+            MenuItem::action("Full Screen", linux::ToggleFullScreen),
             MenuItem::action("Summary…", Summary),
             MenuItem::Separator,
             MenuItem::action("Hide Lines", HideLines),
@@ -1268,7 +1284,10 @@ impl Pad {
                 .and_then(|t| t.file.as_ref())
                 .map(Source::path),
         );
+        #[cfg(not(target_os = "linux"))]
         let dialog = external::choose(directory.as_deref());
+        #[cfg(target_os = "linux")]
+        let dialog = linux::choose(directory.as_deref(), cx);
         cx.spawn_in(w, async move |view, cx| {
             if let Ok(Some(path)) = dialog.recv().await {
                 let _ =

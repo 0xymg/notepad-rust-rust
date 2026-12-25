@@ -291,6 +291,10 @@ mod tests {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) use linux::set_floating as window_level;
+
+#[cfg(not(target_os = "linux"))]
 pub(super) fn window_level(w: &Window, floating: bool) -> bool {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     unsafe extern "C" {
@@ -327,6 +331,11 @@ fn hidden_range(
         return Err("Expand overlapping folds before hiding these lines");
     }
     Ok(input::FoldRange::new(header, footer))
+}
+
+// Post-It mode is of use even where a program cannot place its window above the others.
+fn post_it_level(w: &Window, floating: bool) -> bool {
+    window_level(w, floating) || cfg!(target_os = "linux")
 }
 
 impl Pad {
@@ -387,7 +396,7 @@ impl Pad {
         if self.tabs.is_empty() && self.views.options.post_it {
             self.views.options.post_it = false;
             self.frame.dirty = true;
-            if !window_level(w, self.views.options.top) {
+            if !post_it_level(w, self.views.options.top) {
                 self.status = "Window level unavailable".into();
             }
         }
@@ -396,7 +405,7 @@ impl Pad {
     pub(super) fn toggle_post_it(&mut self, w: &Window, cx: &mut Context<Self>) {
         let options = &mut self.views.options;
         let next = !options.post_it;
-        if window_level(w, next || options.top) {
+        if post_it_level(w, next || options.top) {
             options.post_it = next;
             self.frame.dirty = true;
         } else {

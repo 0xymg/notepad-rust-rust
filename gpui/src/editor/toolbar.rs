@@ -354,7 +354,7 @@ impl Render for CommandBar {
         // area so the three fixed commands remain visible in narrow windows.
         div()
             .flex()
-            .w(w.viewport_size().width)
+            .w(chrome::viewport(w).width)
             .min_w_0()
             .items_center()
             .h(px(if large { 41. } else { 35. }))
@@ -381,7 +381,7 @@ impl Render for CommandBar {
                     .items_center()
                     .flex_shrink_0()
                     .pl_1()
-                    .when(w.viewport_size().width < px(860.), |bar| {
+                    .when(chrome::viewport(w).width < px(860.), |bar| {
                         bar.border_l_1().border_color(rgb(colors.line))
                     })
                     .children(

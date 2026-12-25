@@ -24,9 +24,12 @@ fn resident_bytes() -> Option<u64> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn resident_bytes() -> Option<u64> {
-    None
+    let pages = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: u64 = pages.split(' ').nth(1)?.parse().ok()?;
+    // SAFETY: the call has no preconditions.
+    Some(pages * u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?)
 }
 
 fn settle(w: &Window, frames: usize, next: impl FnOnce(&mut Window, &mut App) + 'static) {

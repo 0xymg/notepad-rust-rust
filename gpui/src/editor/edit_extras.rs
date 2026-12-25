@@ -327,7 +327,11 @@ impl Pad {
         let editor = tab.editor.clone();
         let rev = tab.revision;
         let range = editor.read(cx).selected_range();
-        let response = native::stamp(kind, self.settings.prefs.reverse_date);
+        let prefs = self.settings.prefs;
+        #[cfg(not(target_os = "linux"))]
+        let response = native::stamp(kind, prefs.reverse_date);
+        #[cfg(target_os = "linux")]
+        let response = linux::stamp(kind, prefs.reverse_date, prefs.turkish, w, cx);
         cx.spawn_in(w, async move |view, cx| {
             let Ok(Some(value)) = response.recv().await else {
                 return;
@@ -355,7 +359,7 @@ impl Pad {
         if !self.can_insert_once(cx) {
             self.status = "Use one selection in an editable document".into();
         } else {
-            match paste_value(native::read(format), format) {
+            match paste_value(native::read(format, cx), format) {
                 Err(msg) => self.status = msg.into(),
                 Ok((text, hex)) => {
                     self.insert_utility_text(text, w, cx);
@@ -384,7 +388,7 @@ impl Pad {
         let bytes = selected_bytes(content, op);
         match bytes {
             Err(msg) => self.status = msg.into(),
-            Ok(data) if native::copy(&data) => {
+            Ok(data) if native::copy(&data, cx) => {
                 if op == Binary::Cut {
                     self.insert_utility_text("", w, cx);
                 }
@@ -396,8 +400,12 @@ impl Pad {
     }
 }
 
+#[cfg(target_os = "linux")]
+use linux::clipboard as native;
+
+#[cfg(not(target_os = "linux"))]
 mod native {
-    use super::{Format, Stamp};
+    use super::{App, Format, Stamp};
     use std::ffi::{CStr, c_char, c_void};
     unsafe extern "C" {
         fn nrr_copy_binary(bytes: *const u8, count: usize) -> i32;
@@ -413,12 +421,12 @@ mod native {
         );
     }
 
-    pub(super) fn copy(bytes: &[u8]) -> bool {
+    pub(super) fn copy(bytes: &[u8], _: &mut App) -> bool {
         // AppKit copies bytes before returning.
         unsafe { nrr_copy_binary(bytes.as_ptr(), bytes.len()) != 0 }
     }
 
-    pub(super) fn read(format: Format) -> Vec<u8> {
+    pub(super) fn read(format: Format, _: &App) -> Vec<u8> {
         extern "C" fn reply(context: *mut c_void, data: *const u8, len: usize) {
             if !data.is_null() && len <= super::MAX_BYTES {
                 // Both the vector and the pasteboard data live through this synchronous callback.
