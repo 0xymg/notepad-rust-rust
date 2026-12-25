@@ -18,7 +18,7 @@ def summarize(data):
     result = {'rss_mib': dict(zip(('empty', 'typed', 'tabs20', 'with_file', 'scrolled'),
                                   [round(n / 2**20, 2) for n in rss])),
               'file_ready_ms': data['file_ready_us'] / 1000}
-    for kind, columns in [('typing', 2), ('scroll', 3)]:
+    for series, (kind, columns) in enumerate([('typing', 2), ('scroll', 3)]):
         events = data[kind]
         if len(events) != 120 or any(
                 len(row) != columns or not all(math.isfinite(v) for v in row)
@@ -34,6 +34,11 @@ def summarize(data):
         metrics['callbacks_over_120hz_budget'] = sum(t > 1000 / 120 for t in times)
         metrics['callbacks_over_12_5_ms'] = sum(t > 12.5 for t in times)
         metrics['max_callback_ms'] = times[-1]
+        if 'work' in data:
+            # Unlike the times these hardly depend on what else the computer does.
+            before, after = data['work'][2 * series:2 * series + 2]
+            metrics['million_instructions_per_event'] = (after[0] - before[0]) / 1e6 / len(events)
+            metrics['redraws'] = after[1] - before[1]
         if kind == 'scroll':
             moved = [row[2] for row in events]
             if sum(moved) <= 0 or any(d < 0 for d in moved):

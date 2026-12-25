@@ -20,10 +20,12 @@ python3 scripts/test-undo-state.py # after any scripts/gpui.sh command
 cargo clippy --locked --all-targets -- -D warnings
 scripts/gpui.sh test --locked
 scripts/gpui.sh clippy --locked --all-targets -- -D warnings
+scripts/gpui.sh clippy --locked --all-targets --features diagnostics -- -D warnings
 scripts/gpui.sh check --locked --no-default-features
 scripts/gpui.sh test --locked --no-default-features --features editor
 scripts/test-document-actions.sh
 python3 scripts/test-installation.py
+python3 scripts/test-benchmark-open.py
 ```
 
 ## Update a local Developer ID installation
@@ -50,14 +52,20 @@ scripts/package-gpui.sh --diagnostics
 bash scripts/test-desktop.sh /path/to/NotepadRRCheck.app
 ```
 
-For changes to loading, file watching, undo or saved state, also run the document checks and compare memory with the [recorded results](docs/performance/OPTIMIZATION_RESULTS.md). Keep the test window visible.
+For changes to loading, editing, file watching, undo, recovery or the patches under `scripts/`, also run the document checks. Each command fails if a document comes out wrong, a file is reported as changed for no reason or a closed document stays in memory. Keep the test window visible.
 
 ```sh
-python3 scripts/benchmark-open.py /path/to/NotepadRRCheck.app --mib 1 10 100 --pairs 1
-python3 scripts/benchmark-open.py /path/to/NotepadRRCheck.app --mib 1 10 100 --pairs 1 --control
+app=/path/to/NotepadRRCheck.app
+python3 scripts/benchmark-open.py $app --mib 1 10 100 --pairs 1
+python3 scripts/benchmark-open.py $app --mib 1 10 100 --pairs 1 --control
+python3 scripts/benchmark-open.py $app --mib 1 100 --pairs 1 --operations
+python3 scripts/benchmark-open.py $app --mib 1 100 --pairs 1 --restore
+python3 scripts/benchmark-open.py $app --mib 1 50 --pairs 1 --reopen
+python3 scripts/benchmark-open.py $app --mib 1 --pairs 1 --accessibility
+python3 scripts/benchmark-open.py $app --mib 1 --pairs 1 --extension scss
 ```
 
-The first must report no warnings and a clean state after undo. The second must report a warning for every file.
+Compare instructions and memory with the [recorded results](docs/performance/OPTIMIZATION_RESULTS.md), or pass a build of the previous commit first to measure both in turns. The [method](docs/performance/BENCHMARK_METHODOLOGY.md) explains the options and how to read the numbers.
 
 For repeat launches, sustained typing, large-file scrolling and current memory use, follow the [P1 desktop measurements](PERFORMANCE.md#p1-desktop-measurements) with the same diagnostic app.
 

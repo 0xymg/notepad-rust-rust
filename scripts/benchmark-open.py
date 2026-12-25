@@ -56,6 +56,7 @@ LONG_TIMEOUT = 300
 REPLACED = b'00 0123456789abcdef', b'00 replaced'
 PROSE = 'The quick brown fox jumps over the lazy dog'
 TEXTS = {
+    'empty': '\n',
     'short': '7\n',
     'long': '{"id":17,"name":"value","list":[1,2,3],"open":true},',
     'unicode': 'Şu köşe yaz köşesi 数据处理 😀 é נער\n',
@@ -274,6 +275,30 @@ def released(rounds):
     return all(o - c >= s / 2 for s, o, c in rounds) and growth < max(size[0] / 50, 64 * 1024)
 
 
+def problem(stages, control, current):
+    """What a run that reached its end got wrong, if anything. A baseline may have
+    faults that the current build no longer has, but its document has to be right."""
+    extras = [stage['extra'] for stage in stages]
+    last = extras[-1]
+    if control and last['warning'] is None:
+        return 'Missed a change to the open document'
+    if any(e.get('described') is False for e in extras):
+        return 'An assistive tool gets another text'
+    if last.get('restored') is False:
+        return 'The unsaved document did not come back'
+    if control or not current:
+        return None
+    if any(e.get('warning') for e in extras):
+        return 'Reported a change although the contents are the same'
+    if any(e.get('clean') is False for e in extras):
+        return 'Undoing every change left the document unsaved'
+    if 'heaps' in last and not released(last['heaps']):
+        return 'Closed documents stay in memory'
+    if stages[-1]['stage'] == 'verified' and not all(last.values()):
+        return f'Wrong syntax result: {last}'
+    return None
+
+
 def flatten(stages):
     """Name every measurement after its stage; a paged file has two passes."""
     row, prefix = {}, ''
@@ -419,18 +444,9 @@ def main():
                     try:
                         stages = run(apps[name], fixture, checksum, args.control, still,
                                      markers)
-                        if args.control and stages[-1]['extra']['warning'] is None:
-                            raise RuntimeError('Missed a change to the open document')
-                        if any(s['extra'].get('described') is False for s in stages):
-                            raise RuntimeError('An assistive tool gets another text')
-                        if stages[-1]['extra'].get('restored') is False:
-                            raise RuntimeError('The unsaved document did not come back')
-                        if args.reopen and name == 'candidate' and \
-                                not released(stages[-1]['extra']['heaps']):
-                            raise RuntimeError('Closed documents stay in memory')
-                        if stages[-1]['stage'] == 'verified' and name == 'candidate' and \
-                                not all(stages[-1]['extra'].values()):
-                            raise RuntimeError(f"Wrong syntax result: {stages[-1]['extra']}")
+                        wrong = problem(stages, args.control, name == 'candidate')
+                        if wrong:
+                            raise RuntimeError(wrong)
                     except (RuntimeError, subprocess.SubprocessError) as error:
                         failures.append(dict(entry, error=str(error)))
                         print(f'{mib:g} MiB {name} {i + 1} failed: {error}', flush=True)

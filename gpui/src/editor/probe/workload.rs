@@ -52,6 +52,7 @@ pub(super) fn start(view: Entity<Pad>, w: &Window) {
             expected: String::with_capacity(EVENTS),
             typing: Vec::with_capacity(EVENTS),
             scroll: Vec::with_capacity(EVENTS),
+            work: vec![],
         };
         settle(w, 5, move |w, cx| run.type_key(w, cx));
     });
@@ -64,9 +65,15 @@ struct Run {
     expected: String,
     typing: Vec<(u128, u128)>,
     scroll: Vec<(u128, u128, f64)>,
+    // Instructions and redraws of the process at both ends of each series of events.
+    work: Vec<(u64, u32)>,
 }
 
 impl Run {
+    fn count(&mut self) {
+        self.work.push((open::usage().instructions, RENDERS.get()));
+    }
+
     fn type_key(mut self, w: &mut Window, cx: &mut App) {
         let pad = self.view.read(cx);
         let editor = pad.tabs[pad.active].editor.clone();
@@ -81,7 +88,11 @@ impl Run {
             );
             return cx.quit();
         }
+        if self.typing.is_empty() {
+            self.count();
+        }
         if self.typing.len() == EVENTS {
+            self.count();
             self.rss.push(resident_bytes());
             self.view.update(cx, |pad, cx| {
                 for _ in 1..TABS {
@@ -144,10 +155,14 @@ impl Run {
             eprintln!("Lost large document focus");
             return cx.quit();
         }
+        if self.scroll.is_empty() {
+            self.count();
+        }
         if self.scroll.len() == EVENTS {
+            self.count();
             self.rss.push(resident_bytes());
             let result = json!({
-                "rss_bytes":self.rss, "tabs_before_file": TABS,
+                "rss_bytes":self.rss, "tabs_before_file": TABS, "work": self.work,
                 "file_ready_us":open_us, "typing":self.typing, "scroll":self.scroll,
             });
             std::fs::write(crate::test_dir().join("workload.json"), result.to_string())

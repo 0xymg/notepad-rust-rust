@@ -19,16 +19,16 @@ const LIMIT: Duration = Duration::from_secs(30);
 /// What this process has used so far. Unlike the time, the instructions hardly
 /// depend on what else the computer does.
 #[derive(Clone, Copy)]
-struct Usage {
+pub(super) struct Usage {
     cpu_ms: f64,
-    instructions: u64,
+    pub(super) instructions: u64,
     // Bytes, now and at most.
     footprint: u64,
     peak_footprint: u64,
     peak_rss: u64,
 }
 
-fn usage() -> Usage {
+pub(super) fn usage() -> Usage {
     // SAFETY: both calls initialize the structure they are given on success.
     unsafe {
         let mut info: libc::rusage_info_v4 = std::mem::zeroed();
