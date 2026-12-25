@@ -94,13 +94,28 @@ Install Rust 1.95 or later, Python 3 and the full version of Xcode.
 git clone https://github.com/0xymg/notepadrr.git
 cd notepadrr
 xcodebuild -downloadComponent MetalToolchain
-cargo fetch --manifest-path gpui/Cargo.toml --target "$(rustc --print host-tuple)"
+cargo fetch --manifest-path gpui/Cargo.toml --target "$(rustc --print host-tuple)" --target x86_64-unknown-linux-gnu
 scripts/gpui.sh build
 scripts/package-gpui.sh
 open dist/gpui/NotepadRR.app
 ```
 
 The first build prepares local GPUI dependencies. See the [build notes](docs/guide.md#gpui-kit-100) for caching and the [contributing guide](CONTRIBUTING.md#build-and-test-locally) for tests.
+
+## Build on Linux
+
+NotepadRR runs on Wayland and X11. Packages will be part of the next release. Until then, install Rust 1.95 or later and build the editor. These are the libraries for Debian and Ubuntu:
+
+```sh
+sudo apt install build-essential git libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev patch pkg-config python3
+git clone https://github.com/0xymg/notepadrr.git
+cd notepadrr
+cargo fetch --manifest-path gpui/Cargo.toml --target "$(rustc --print host-tuple)" --target aarch64-apple-darwin
+scripts/gpui.sh build
+gpui/target/release/rspad-gpui
+```
+
+See the guide for [the differences from the Mac](docs/guide.md#linux) and for [building packages](docs/guide.md#building-linux-packages).
 
 ## Contributing
 

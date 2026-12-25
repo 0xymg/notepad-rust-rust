@@ -1,6 +1,6 @@
 # Editor guide
 
-NotepadRR runs on Apple Silicon and Intel Macs with macOS 14 or newer. Both app builds use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle displays **NotepadRR** and uses **nrr** as its short name. The app identifier is `me.ymg.notepadrr`.
+NotepadRR runs on Apple Silicon and Intel Macs with macOS 14 or newer, and on [Linux](#linux). This guide names the menus and keys of a Mac. Both app builds use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle displays **NotepadRR** and uses **nrr** as its short name. The app identifier is `me.ymg.notepadrr`.
 
 Before switching from `notepad-rust-rust.app`, save any unsaved tabs, quit the old app and disable its Finder extension to prevent duplicate menus. Install `NotepadRR.app` and enable its extension separately. The new app starts with fresh settings and session storage. Your previous profile stays on disk. If you used the old app as your default editor, select NotepadRR again.
 
@@ -34,6 +34,36 @@ Use `-n` or `--new-window` with any open command. A file already open in another
 git diff | nrr -
 nrr --new-window --goto 42 gpui/src/main.rs
 ```
+
+## Linux
+
+NotepadRR runs on Wayland and X11 desktops with glibc 2.35 or later, such as Ubuntu 22.04, Debian 12 and Fedora 36. It draws with Vulkan or OpenGL ES. Without a graphics driver, as in some virtual machines, it draws in software. Vulkan software drivers are in `mesa-vulkan-drivers`.
+
+- **Debian and Ubuntu:** install the package with `sudo apt install ./NotepadRR-VERSION-linux-ARCH.deb`. It includes the `nrr` command.
+- **Other distributions:** make the AppImage executable and run it. For the `nrr` command, choose **Settings → Install nrr Command…** and keep the AppImage where it is.
+
+Ctrl takes the place of ⌘ and ⌃, and Alt that of ⌥. The menus and the Shortcut Mapper show the keys of your system. Some differ because desktops use them for themselves or have another custom.
+
+| Command | Mac | Linux |
+| --- | --- | --- |
+| Replace | ⌥⌘F | Ctrl+H |
+| Redo | ⇧⌘Z | Ctrl+Y or Ctrl+Shift+Z |
+| Choose a language | ⌥⌘L | Ctrl+Alt+Shift+L |
+| Compare the two editors | ⌥⌘D | Ctrl+Alt+Shift+D |
+| Cycle through signatures | ⌥⌘↑ and ⌥⌘↓ | Ctrl+Shift+Up and Ctrl+Shift+Down |
+| Find (Volatile) | ⌃⌥F3 | No default, set one in the Shortcut Mapper |
+| Full screen | Green button | F11 |
+
+Other differences from the Mac:
+
+- Settings, sessions and recovered text are in `~/.local/share/notepadrr`, or in the folder of that name below `XDG_DATA_HOME`.
+- There is one running editor for each user. Files from the file manager, `notepadrr` or `nrr` open in its active window. **Preferences → Multi-Instance & Date** can send them to a new one.
+- The dialogs to open, save and print come from the desktop through `xdg-desktop-portal` and its backend, such as `xdg-desktop-portal-gtk`. Install them if NotepadRR reports that a dialog is unavailable. **Print Now** needs `lp` from CUPS.
+- PDFs and printouts use DejaVu Sans Mono, Noto Sans Mono, Liberation Mono or DejaVu Sans.
+- Your desktop decides which application opens a type of file. Choose NotepadRR in its settings, or right-click a file in the file manager and choose **Open With**. There are no counterparts to the Finder menus and Quick Look.
+- **Always on Top** works on X11. Wayland leaves it to the menu of the title bar.
+- The update check needs `curl` or `wget` and offers the AppImage for your processor. Packages come with their own updates.
+- Emoji are black and white if DejaVu Sans is installed.
 
 ## Checksums
 
@@ -250,16 +280,18 @@ For a fresh machine, run the following once before packaging. The fetch uses reg
 ```sh
 xcodebuild -downloadComponent MetalToolchain
 xcrun metal --version
-cargo fetch --manifest-path gpui/Cargo.toml --target "$(rustc --print host-tuple)"
+cargo fetch --manifest-path gpui/Cargo.toml --target "$(rustc --print host-tuple)" --target x86_64-unknown-linux-gnu
 scripts/gpui.sh build
 ```
 
-The manifest pins GPUI Kit to exactly 1.0.0. It supplies Editor and EditorState through GPUI Component 1.0.0 and uses GPUI 0.3.0. The stable Rust build uses disposable copies of gpui, gpui_platform_apple, gpui_platform_macos, gpui-base and gpui-component under `target/gpui-compat`. The staged gpui-base reconnects editor events after a tab move and mirrors edits into the second view. The staged gpui-component exposes both highlighter factories. The build script supplies a GraphQL query, enables the correct EJS and ERB injections and handles heading colors for Syntect. The script substitutes stable equivalents for DropGuard and map_or_default and precompiles shaders with Metal. The registry sources and GPUI Kit remain unchanged. Use scripts/gpui.sh for GPUI builds, tests and Clippy so Cargo uses these overrides.
+The lockfile and the overrides describe macOS and Linux together. That is why the fetch names a target of the other system, too.
+
+The manifest pins GPUI Kit to exactly 1.0.0. It supplies Editor and EditorState through GPUI Component 1.0.0 and uses GPUI 0.3.0. The stable Rust build uses disposable copies of gpui, gpui_platform_apple, gpui_platform_macos, gpui_platform_linux, gpui-base and gpui-component under `target/gpui-compat`. The staged gpui-base reconnects editor events after a tab move and mirrors edits into the second view. The staged gpui-component exposes both highlighter factories. The build script supplies a GraphQL query, enables the correct EJS and ERB injections and handles heading colors for Syntect. The script substitutes stable equivalents for DropGuard and map_or_default and precompiles shaders with Metal. The registry sources and GPUI Kit remain unchanged. Use scripts/gpui.sh for GPUI builds, tests and Clippy so Cargo uses these overrides.
 
 For an existing checkout with the generated overrides, fetch new dependencies with the checked-in lockfile. Version 0.8.0 locks `cc` to 1.2.67 to satisfy both Tree-sitter and the SQL grammar.
 
 ```sh
-cargo fetch --locked --manifest-path gpui/Cargo.toml --config "$PWD/target/gpui-compat/config.toml" --target "$(rustc --print host-tuple)"
+cargo fetch --locked --manifest-path gpui/Cargo.toml --config "$PWD/target/gpui-compat/config.toml" --target "$(rustc --print host-tuple)" --target x86_64-unknown-linux-gnu
 scripts/gpui.sh test --locked
 ```
 
@@ -294,6 +326,29 @@ The first window prepares Metal pipelines in parallel with AppKit startup. If th
 - With draft recovery on, the editor schedules a checkpoint after 750 ms of inactivity or, by default, five seconds of continuous edits. **Preferences → Backup** lets you set the continuous editing interval to 1, 5, 10, 30 or 60 seconds. Quitting with ⌘Q or closing the last window flushes the current state. Closing a dirty tab and choosing Discard removes that draft. Keep a saved copy of important work. A crash can lose changes since the last completed write.
 - Restoring a draft retains its original encoding and on-disk revision. If another program changed the file, use Save As for whole documents. For ranges, see the precautions below. Unmodified tabs reopen from disk. A second process cannot write the same recovery profile.
 - UTF-8 and BOM-marked UTF-16 files of 10 MiB or more and files with lines reaching 256 KiB use a read-only viewer with 64 KiB pages. Use ⌘[ and ⌘] for previous and next, ⇧⌘B and ⇧⌘E for first and last. The gutter uses the loaded text. Choose Current page only in Find to restrict a search. Use File → Reload from Disk after an external change.
+
+### Building Linux packages
+
+First [build the editor](../README.md#build-on-linux) on the oldest system that should run the packages. They need its version of glibc or a later one. The releases come from Ubuntu 22.04, where the packages need these tools:
+
+```sh
+sudo apt install curl desktop-file-utils dpkg-dev librsvg2-bin patchelf squashfs-tools
+scripts/package-linux.sh
+```
+
+The script writes a Debian package, an AppImage and their checksums to `dist`. It downloads the [AppImage runtime](https://github.com/AppImage/type2-runtime) and verifies it. The AppImage has its own copies of the keyboard libraries of X11, which some Wayland desktops lack.
+
+To build for another processor, set `NRR_ARCH` to `x86_64` or `arm64`. That takes its Rust target, C compiler and libraries, on arm64 for example:
+
+```sh
+rustup target add x86_64-unknown-linux-gnu
+sudo dpkg --add-architecture amd64 # and an apt source for amd64
+sudo apt install gcc-x86-64-linux-gnu libfontconfig-dev:amd64 libxcb1-dev:amd64 libxkbcommon-x11-dev:amd64
+cargo fetch --locked --manifest-path gpui/Cargo.toml --config "$PWD/target/gpui-compat/config.toml" --target x86_64-unknown-linux-gnu
+NRR_ARCH=x86_64 scripts/package-linux.sh
+```
+
+`scripts/package-linux.sh --diagnostics` builds a separate copy for tests, which keeps its data beside the program.
 
 ### Monitoring and large files
 
@@ -356,7 +411,7 @@ Open **Settings → Preferences…**. Buttons and checkboxes take effect immedia
 | MISC. | Set automatic file reload and scroll behavior, Control-Tab ordering, tab previews, confirmation before Save All and the updater proxy. |
 | Context Menus | Toggle commands and use the arrows to reorder them. At least one command stays in each menu. Reset the editor or tab menu independently. Invalid lists revert to their own defaults. The Finder extension has separate menus. |
 
-**File → Open in Default Viewer** checks whether NotepadRR itself owns the file type. **View → Launch in Browser** offers Safari, Chrome, Firefox, Edge and Brave. Both commands require a saved, unchanged tab. They pass a local file URL to macOS. The status bar distinguishes a missing browser, a missing default viewer and a file type already assigned to NotepadRR. With automatic reload off, the editor can accept a metadata-only update to a clean, regular UTF-8 file up to 10 MiB after verifying the file identity, modification time and exact bytes. Modified tabs keep the normal conflict warning.
+**File → Open in Default Viewer** checks whether NotepadRR itself owns the file type. **View → Launch in Browser** offers Safari, Chrome, Firefox, Edge and Brave. On Linux, Chromium takes the place of Safari. Both commands require a saved, unchanged tab. They pass a local file URL to the system. The status bar distinguishes a missing browser, a missing default viewer and a file type already assigned to NotepadRR. With automatic reload off, the editor can accept a metadata-only update to a clean, regular UTF-8 file up to 10 MiB after verifying the file identity, modification time and exact bytes. Modified tabs keep the normal conflict warning.
 
 **Format → Random Case** changes the selection or the current line when there is no selection. A changed result uses one editor replacement. The command leaves punctuation and emoji in place. Choose **Settings → Edit Context Menus…** to add it to the editor menu.
 

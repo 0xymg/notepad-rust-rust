@@ -2,7 +2,7 @@
 
 ## Test a release candidate
 
-You can help without building the app. Pick a [help wanted issue](https://github.com/0xymg/notepadrr/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) and leave a comment with your Mac model, macOS version, NotepadRR build and result. A reproducible failure or a successful check on another Mac is useful.
+You can help without building the app. Pick a [help wanted issue](https://github.com/0xymg/notepadrr/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) and leave a comment with your Mac model and macOS version or your Linux distribution and desktop, the NotepadRR build and the result. A reproducible failure or a successful check on another computer is useful.
 
 - Start with a scratch document and a temporary directory. Save important work first. For tests that change defaults or replace the app, use a separate macOS login.
 - When reporting an issue, include exact steps and a small synthetic example. For a layout problem include the language, window size and appearance. Redact personal paths and never submit recovery data.
@@ -10,7 +10,7 @@ You can help without building the app. Pick a [help wanted issue](https://github
 
 ## Build and test locally
 
-Start with the [macOS build](README.md#build-on-macos). The Rust core and GPUI application have separate manifests and lockfiles. Run these checks from the repository root.
+Start with the build on [macOS](README.md#build-on-macos) or [Linux](README.md#build-on-linux). The Rust core and GPUI application have separate manifests and lockfiles. Run these checks from the repository root.
 
 ```sh
 cargo fmt --all --check
@@ -27,6 +27,8 @@ scripts/test-document-actions.sh
 python3 scripts/test-installation.py
 python3 scripts/test-benchmark-open.py
 ```
+
+On Linux, leave out `test-document-actions.sh` and `test-installation.py`. They check the parts for Finder and Launch Services. Code for one system can fail on the other, so check a change to shared code on both if you can. For Linux, a virtual machine is enough.
 
 ## Update a local Developer ID installation
 
@@ -108,7 +110,7 @@ Check the panel at the default window size and at the minimum width of 440 point
 
 ## Reporting a problem
 
-Include your macOS version, chip, app version or commit, the shortest steps that reproduce the problem, and what you expected. For encoding and search bugs, specify the encoding and line endings. Use invented text in samples. Keep recovery files, private paths and real documents out of public issues.
+Include your macOS version and chip or your Linux distribution and desktop, the app version or commit, the shortest steps that reproduce the problem, and what you expected. For encoding and search bugs, specify the encoding and line endings. Use invented text in samples. Keep recovery files, private paths and real documents out of public issues.
 
 ## Pull requests
 
