@@ -447,6 +447,24 @@ if not marker.exists() or marker.read_bytes() != signature:
     old = "    fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange>;\n"
     assert text.count(old) == 1, old
     trait.write_text(text.replace(old, "    fn nrr_finish(&self) {}\n\n" + old))
+    # Every letter asks for suggestions. Without any there is no menu to draw.
+    completions = dest / "src/input/editor/lsp/completions.rs"
+    text = completions.read_text()
+    for old, new in [
+        ("                    editor.extras.context_menu_content.completion.open = !completions.is_empty();\n",
+         """                    let nrr_menu = editor.is_context_menu_open(cx) || !completions.is_empty();
+                    editor.extras.context_menu_content.completion.open = !completions.is_empty();
+"""),
+        ("                    editor.extras.context_menu_content.completion.bump();\n                    cx.notify();\n",
+         """                    editor.extras.context_menu_content.completion.bump();
+                    if nrr_menu {
+                        cx.notify();
+                    }
+"""),
+    ]:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    completions.write_text(text)
     # Keep manually hidden ranges independent of syntax candidates. Both
     # sets follow the input engine's existing single and batch edit rules.
     display = dest / "src/input/editor/display_map"
