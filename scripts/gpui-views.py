@@ -18,7 +18,8 @@ bulk = symbols.parent / "bulk_edit.rs"
 edits_patch = Path(__file__).with_name("gpui-edits.py")
 cursor_patch = (Path(__file__).with_name("patches") / "gpui-base-input.patch").read_bytes()
 lines_patch = (Path(__file__).with_name("patches") / "gpui-base-lines.patch").read_bytes()
-signature = (cursor_patch + lines_patch + Path(__file__).read_bytes() + virtual.read_bytes() + virtual_patch.read_bytes() + bulk.read_bytes() + edits_patch.read_bytes() + (symbols / "markers.rs").read_bytes()
+a11y_patch = (Path(__file__).with_name("patches") / "gpui-base-a11y.patch").read_bytes()
+signature = (cursor_patch + lines_patch + a11y_patch + Path(__file__).read_bytes() + virtual.read_bytes() + virtual_patch.read_bytes() + bulk.read_bytes() + edits_patch.read_bytes() + (symbols / "markers.rs").read_bytes()
              + (symbols / "paint.rs").read_bytes())
 
 if not marker.exists() or marker.read_bytes() != signature:
@@ -528,6 +529,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'
     runpy.run_path(str(virtual_patch), init_globals={"base": dest / "src/input/base", "virtual": virtual})
     subprocess.run(["/usr/bin/patch", "-f", "-s", "-F0", "-p2"], cwd=dest,
                    input=cursor_patch, check=True)
+    # Assistive tools get a run of text for each line. A frame captures only changed lines, as
+    # a megabyte took 40 ms for every key and every blink of the caret.
+    subprocess.run(["/usr/bin/patch", "-f", "-s", "-F0", "-p2"], cwd=dest,
+                   input=a11y_patch, check=True)
     runpy.run_path(str(edits_patch), init_globals={"base": dest / "src/input/base", "bulk": bulk})
     marker.write_bytes(signature)
 with (stage / os.environ.get("NRR_PATCH_CONFIG", "config.toml")).open("a") as config:

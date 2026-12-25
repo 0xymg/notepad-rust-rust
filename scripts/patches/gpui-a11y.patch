@@ -1,0 +1,262 @@
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -4581,6 +4581,7 @@
+                 self.platform_window.a11y_tree_update(tree_update);
+             }
+         }
++        self.a11y.nodes.finish_frame(should_send_a11y_update);
+     }
+ 
+     fn prepaint_tooltip(&mut self, cx: &mut App) -> Option<AnyElement> {
+--- a/gpui/src/window/a11y.rs
++++ b/gpui/src/window/a11y.rs
+@@ -109,6 +109,7 @@
+ use gpui_util::collections::{FxHashMap, FxHashSet};
+ use smallvec::SmallVec;
+ use std::hash::{Hash, Hasher};
++use std::rc::Rc;
+ use std::sync::{
+     Arc,
+     atomic::{AtomicBool, Ordering},
+@@ -284,13 +285,16 @@
+     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
+     pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
+         let update = self.nodes.finalize();
+-        self.debug.capture(
+-            &update,
+-            self.nodes.focus,
+-            self.nodes.active_descendant,
+-            self.window_title.as_ref(),
+-            frame,
+-        );
++        // Only tests and development builds read this copy of every node.
++        if cfg!(any(debug_assertions, feature = "test-support")) {
++            self.debug.capture(
++                self.nodes.with_known(update.clone()),
++                self.nodes.focus,
++                self.nodes.active_descendant,
++                self.window_title.as_ref(),
++                frame,
++            );
++        }
+         #[cfg(debug_assertions)]
+         self.debug.capture_node_info(&self.nodes.node_info);
+         update
+@@ -362,6 +366,14 @@
+         pushed
+     }
+ 
++    /// Append a synthetic leaf node that the caller keeps from one frame to the next. The
++    /// platform keeps it as well, so a node it got with the last frame is not sent again.
++    ///
++    /// Returns `false` as [`Self::push_child`] does.
++    pub fn push_shared_child(&mut self, id: NodeId, node: Rc<accesskit::Node>) -> bool {
++        self.nodes.push_shared_leaf(id, node)
++    }
++
+     /// A mutable reference to the parent node.
+     pub fn parent_node(&mut self) -> &mut accesskit::Node {
+         self.nodes
+@@ -377,6 +389,10 @@
+     /// `FxHashMap<NodeId, Node>` to remove the need for `seen_ids`
+     all_nodes: Vec<(NodeId, accesskit::Node)>,
+     seen_ids: FxHashSet<NodeId>,
++    /// This frame's leaves from [`A11ySubtreeBuilder::push_shared_child`].
++    shared_nodes: FxHashMap<NodeId, Rc<accesskit::Node>>,
++    /// Those of the last frame, if the platform got it.
++    known_nodes: FxHashMap<NodeId, Rc<accesskit::Node>>,
+     /// The node that GPUI considers focused. Note that this may be different to
+     /// what is reported to accesskit - see [`Self::active_descendant`]
+     focus: Option<NodeId>,
+@@ -396,6 +412,8 @@
+             nodes_stack: SmallVec::new(),
+             all_nodes: Vec::new(),
+             seen_ids: FxHashSet::default(),
++            shared_nodes: FxHashMap::default(),
++            known_nodes: FxHashMap::default(),
+             focus: None,
+             active_descendant: None,
+             #[cfg(debug_assertions)]
+@@ -458,6 +476,48 @@
+         true
+     }
+ 
++    /// Like [`Self::push_leaf`], but sends the node only if the platform does not have it.
++    fn push_shared_leaf(&mut self, id: NodeId, node: Rc<accesskit::Node>) -> bool {
++        if !self.can_push(id) {
++            return false;
++        }
++
++        if let Some(parent) = self.nodes_stack.last_mut() {
++            parent.push_child(id);
++        }
++        if !self.is_known(id, &node) {
++            self.all_nodes.push((id, accesskit::Node::clone(&node)));
++        }
++        self.shared_nodes.insert(id, node);
++        true
++    }
++
++    fn is_known(&self, id: NodeId, node: &Rc<accesskit::Node>) -> bool {
++        self.known_nodes
++            .get(&id)
++            .is_some_and(|known| Rc::ptr_eq(known, node))
++    }
++
++    /// The whole tree of this frame, from the update that leaves out what the platform has.
++    fn with_known(&self, mut update: TreeUpdate) -> TreeUpdate {
++        let known = self
++            .shared_nodes
++            .iter()
++            .filter(|(id, node)| self.is_known(**id, node));
++        update
++            .nodes
++            .extend(known.map(|(id, node)| (*id, accesskit::Node::clone(node))));
++        update
++    }
++
++    /// End the frame. The next one leaves out what the platform `got` with this one.
++    pub(crate) fn finish_frame(&mut self, got: bool) {
++        self.known_nodes = std::mem::take(&mut self.shared_nodes);
++        if !got {
++            self.known_nodes.clear();
++        }
++    }
++
+     pub(crate) fn current_node_mut(&mut self) -> Option<&mut accesskit::Node> {
+         self.nodes_stack.last_mut()
+     }
+@@ -478,6 +538,7 @@
+         self.ids_stack.clear();
+         self.nodes_stack.clear();
+         self.seen_ids.clear();
++        self.shared_nodes.clear();
+         #[cfg(debug_assertions)]
+         self.node_info.clear();
+         let mut root_node = accesskit::Node::new(accesskit::Role::Window);
+@@ -585,16 +646,14 @@
+             focus,
+         };
+ 
+-        Self::repair_tree_update(update)
++        self.repair_tree_update(update)
+     }
+ 
+     /// Accesskit panics on invalid [`TreeUpdate`]s. This function defensively
+     /// checks invariants that accesskit panics on, and tries to fix them.
+-    fn repair_tree_update(mut update: TreeUpdate) -> TreeUpdate {
+-        let node_ids: FxHashSet<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
+-
++    fn repair_tree_update(&self, mut update: TreeUpdate) -> TreeUpdate {
+         // Focus must point to a node in the tree.
+-        if !node_ids.contains(&update.focus) {
++        if !self.has_node(update.focus) {
+             log::error!(
+                 "a11y: Focused node {:?} is not in the tree ({} nodes). \
+                  Falling back to root. This is a bug in the a11y tree builder.",
+@@ -604,17 +663,17 @@
+             update.focus = ROOT_NODE_ID;
+         }
+ 
+-        // Every child reference must point to a node in the update.
++        // Every child reference must point to a node of this frame.
+         for (id, node) in &mut update.nodes {
+             let has_invalid_child = node
+                 .children()
+                 .iter()
+-                .any(|child_id| !node_ids.contains(child_id));
++                .any(|child_id| !self.has_node(*child_id));
+             if has_invalid_child {
+                 let children = node.children();
+                 let invalid_count = children
+                     .iter()
+-                    .filter(|child_id| !node_ids.contains(child_id))
++                    .filter(|child_id| !self.has_node(**child_id))
+                     .count();
+                 log::error!(
+                     "a11y: Node {:?} references {} children not present in the tree. \
+@@ -625,7 +684,7 @@
+                 let valid: Vec<NodeId> = children
+                     .iter()
+                     .copied()
+-                    .filter(|child_id| node_ids.contains(child_id))
++                    .filter(|child_id| self.has_node(*child_id))
+                     .collect();
+                 node.set_children(valid);
+             }
+@@ -642,6 +701,7 @@
+     use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID};
+     use crate::FocusId;
+     use accesskit::{NodeId, Role};
++    use std::rc::Rc;
+     use std::sync::{Arc, atomic::AtomicBool};
+ 
+     fn test_node() -> accesskit::Node {
+@@ -881,6 +941,39 @@
+         a11y.nodes.pop(); // container
+     }
+ 
++    #[test]
++    fn a_shared_leaf_is_sent_until_the_platform_has_it() {
++        let (field, leaf, other) = (NodeId(1), NodeId(2), NodeId(3));
++        let (shared, new) = (Rc::new(test_node()), Rc::new(test_node()));
++        let mut builder = A11yNodeBuilder::new();
++        // The leaves of a frame, whether the platform got it, and what it held.
++        let mut frame = |leaves: &[(NodeId, &Rc<accesskit::Node>)], got| {
++            builder.begin_frame(None);
++            assert!(builder.push(field, test_node()));
++            for (id, node) in leaves {
++                assert!(builder.push_shared_leaf(*id, (*node).clone()));
++            }
++            builder.pop();
++            let update = builder.finalize();
++            let all = builder.with_known(update.clone());
++            assert_eq!(all.nodes.len(), 2 + leaves.len());
++            let sent = update.nodes.iter().map(|(id, _)| *id);
++            let sent = sent.filter(|id| *id != field && *id != ROOT_NODE_ID);
++            let sent: Vec<_> = sent.collect();
++            let parent = update.nodes.iter().find(|(id, _)| *id == field);
++            assert_eq!(parent.unwrap().1.children().len(), leaves.len());
++            builder.finish_frame(got);
++            sent
++        };
++        assert_eq!(frame(&[(leaf, &shared)], false), [leaf]);
++        assert_eq!(frame(&[(leaf, &shared)], true), [leaf]);
++        assert_eq!(frame(&[(leaf, &shared), (other, &new)], true), [other]);
++        // A node in the place of another, and one that comes back after a frame without it.
++        assert_eq!(frame(&[(leaf, &new)], true), [leaf]);
++        assert_eq!(frame(&[(leaf, &new), (other, &new)], true), [other]);
++        assert_eq!(frame(&[(leaf, &new), (other, &new)], true), []);
++    }
++
+     // Node A is focused; node C (a child of the unfocused node B) claims the
+     // active descendant. The final tree must still report A as focused.
+     #[test]
+--- a/gpui/src/window/a11y/debug.rs
++++ b/gpui/src/window/a11y/debug.rs
+@@ -70,13 +70,14 @@
+ impl A11yDebug {
+     pub(crate) fn capture(
+         &mut self,
+-        update: &TreeUpdate,
++        update: TreeUpdate,
+         gpui_focus: Option<NodeId>,
+         active_descendant: Option<NodeId>,
+         window_title: Option<&SharedString>,
+         frame: FrameDebugInfo,
+     ) {
+-        self.last_tree_update = Some(update.clone());
++        let node_count = update.nodes.len();
++        self.last_tree_update = Some(update);
+         self.last_gpui_focus = gpui_focus;
+         self.last_active_descendant = active_descendant;
+         self.frame_number += 1;
+@@ -86,7 +87,7 @@
+                 .to_string(),
+             frame_number: self.frame_number,
+             window_title: window_title.cloned(),
+-            node_count: update.nodes.len(),
++            node_count,
+             tab_stop_count: frame.tab_stop_count,
+             viewport_size: frame.viewport_size,
+             scale_factor: frame.scale_factor,
