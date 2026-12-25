@@ -226,7 +226,7 @@ def restart(command, folder):
 
 
 def run(bundle, fixture, checksum, control=False, still=False, markers=()):
-    with tempfile.TemporaryDirectory(prefix='test-gpui-', dir=startup['target_dir']()) as d:
+    with startup['app_folder']() as d:
         folder = Path(d).resolve()
         app, document = folder / bundle.name, folder / fixture.name
         output = folder / 'open.json'

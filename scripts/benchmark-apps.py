@@ -35,6 +35,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1 << 20
 write_fixture = runpy.run_path(str(ROOT / 'scripts/benchmark-open.py'))['write_fixture']
+app_folder = runpy.run_path(str(ROOT / 'scripts/benchmark-startup.py'))['app_folder']
 report = runpy.run_path(str(ROOT / 'scripts/benchmark-report.py'))
 
 
@@ -112,7 +113,7 @@ def main():
     print('Saving measurements in', dest, flush=True)
     rows, failures = [], []
     # A diagnostics build accepts only a folder with this prefix.
-    with tempfile.TemporaryDirectory(prefix='test-gpui-', dir=target) as directory:
+    with app_folder() as directory:
         base = Path(directory)
         watch = base / 'watch-app'
         subprocess.run(['xcrun', 'clang', '-O2', '-o', watch, ROOT / 'scripts/watch-app.c',
