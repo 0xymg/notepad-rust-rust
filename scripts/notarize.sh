@@ -24,13 +24,13 @@ if ! xcrun notarytool history --keychain-profile "$profile" >/dev/null; then
     xcrun notarytool store-credentials "$profile" --apple-id "$account" --team-id "$team"
 fi
 name=$(cat PRODUCT_NAME)
-app="dist/gpui/$name.app"
+app="dist/gpui${NRR_ARCH:+-$NRR_ARCH}/$name.app"
 if [[ $# == 4 ]]; then app=$4; fi
 scripts/package-dmg.sh --developer-id "$identities" "$team" "${@:3}"
 info="$app/Contents/Info.plist"
 version=$(plutil -extract NRRReleaseVersion raw "$info")
 build=$(plutil -extract CFBundleVersion raw "$info")
-base="$name-$version-$build-arm64"
+base="$name-$version-$build-$(lipo -archs "$app/Contents/MacOS/$name")"
 signed="dist/$base-signed.dmg"
 final="dist/$base-notarized.dmg"
 mkdir -p target/notary

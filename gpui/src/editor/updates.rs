@@ -5,6 +5,12 @@ use serde_json::Value;
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const RELEASES: &str = "https://github.com/0xymg/notepadrr/releases";
+// Every processor has its own disk image. Only offer the one that fits.
+const INSTALLER: &str = if cfg!(target_arch = "x86_64") {
+    "-x86_64-notarized.dmg"
+} else {
+    "-arm64-notarized.dmg"
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ResultKind {
@@ -50,7 +56,7 @@ fn has_installer(item: &Value, version: &Version) -> bool {
     names.iter().any(|name| {
         let Some(build) = name
             .strip_prefix(&prefix)
-            .and_then(|rest| rest.strip_suffix("-arm64-notarized.dmg"))
+            .and_then(|rest| rest.strip_suffix(INSTALLER))
         else {
             return false;
         };
@@ -357,7 +363,7 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
-    use super::{CURRENT, ResultKind, State, interpret};
+    use super::{CURRENT, INSTALLER, ResultKind, State, interpret};
     use ResultKind::*;
 
     #[test]
@@ -419,7 +425,7 @@ mod tests {
 
     fn fixture(tag: &str, pre: bool, draft: bool) -> serde_json::Value {
         let version = tag.strip_prefix('v').unwrap_or(tag);
-        let dmg = format!("NotepadRR-{version}-68-arm64-notarized.dmg");
+        let dmg = format!("NotepadRR-{version}-68{INSTALLER}");
         serde_json::json!({"tag_name": tag, "prerelease": pre, "draft": draft, "assets":[
             {"name":dmg, "state":"uploaded","size":12345},
             {"name":format!("{dmg}.sha256"),"state":"uploaded","size":110}
@@ -438,19 +444,24 @@ mod tests {
             (
                 1,
                 "name",
-                serde_json::json!("NotepadRR-1.0.0-69-arm64-notarized.dmg.sha256"),
+                serde_json::json!(format!("NotepadRR-1.0.0-69{INSTALLER}.sha256")),
             ),
         ] {
             let mut bad = item.clone();
             bad["assets"][index][key] = value;
             assert_eq!(check(&bad), Incomplete);
         }
+        let (this, other) = if cfg!(target_arch = "x86_64") {
+            ("x86_64", "arm64")
+        } else {
+            ("arm64", "x86_64")
+        };
         for wrong in [
-            "1.0.1-68-arm64-notarized",
-            "1.0.0-68-arm64-local",
-            "1.0.0-68-arm64-signed",
-            "1.0.0-68-intel-notarized",
-            "1.0.0-x-arm64-notarized",
+            format!("1.0.1-68-{this}-notarized"),
+            format!("1.0.0-68-{this}-local"),
+            format!("1.0.0-68-{this}-signed"),
+            format!("1.0.0-68-{other}-notarized"),
+            format!("1.0.0-x-{this}-notarized"),
         ] {
             let mut bad = item.clone();
             bad["assets"][0]["name"] = format!("NotepadRR-{wrong}.dmg").into();

@@ -94,7 +94,7 @@ Install Rust 1.95 or later, Python 3 and the full version of Xcode.
 git clone https://github.com/0xymg/notepadrr.git
 cd notepadrr
 xcodebuild -downloadComponent MetalToolchain
-cargo fetch --manifest-path gpui/Cargo.toml --target aarch64-apple-darwin
+cargo fetch --manifest-path gpui/Cargo.toml --target "$(rustc --print host-tuple)"
 scripts/gpui.sh build
 scripts/package-gpui.sh
 open dist/gpui/NotepadRR.app

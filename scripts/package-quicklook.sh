@@ -2,8 +2,9 @@
 set -euo pipefail
 app=$1
 plugin="$app/Contents/PlugIns/NotepadRRPreview.appex"
+name=$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")
 mkdir -p "$plugin/Contents/MacOS"
-xcrun clang -Os -Wall -Wextra -Werror -fobjc-arc -fblocks -fapplication-extension \
+xcrun clang -arch "$(lipo -archs "$app/Contents/MacOS/$name")" -Os -Wall -Wextra -Werror -fobjc-arc -fblocks -fapplication-extension \
     -mmacosx-version-min=14.0 -framework Foundation -framework UniformTypeIdentifiers \
     -framework QuickLookUI -Wl,-e,_NSExtensionMain mac/QuickLook/{PreviewProvider,TextPreview}.m \
     -o "$plugin/Contents/MacOS/NotepadRRPreview"

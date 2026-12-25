@@ -12,21 +12,28 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
     exit 1
 fi
 marketing_version=${version%%-*}
+# Build for this Mac unless NRR_ARCH names a processor.
+case "${NRR_ARCH:-}" in
+    "") triple= ;;
+    arm64) triple=aarch64-apple-darwin ;;
+    x86_64) triple=x86_64-apple-darwin ;;
+    *) echo "NRR_ARCH must be arm64 or x86_64, got $NRR_ARCH" >&2; exit 1 ;;
+esac
 if [[ "${1:-}" == "--diagnostics" ]]; then
     directory=$(mktemp -d "$PWD/target/test-gpui-XXXXXX")
     id="$id.check.$(basename "$directory")"
     name="${name}Check"
     short_name="$name"
     app="$directory/$name.app"
-    scripts/gpui.sh build --locked --features diagnostics
+    scripts/gpui.sh build --locked ${triple:+--target "$triple"} --features diagnostics
 else
-    app="dist/gpui/$name.app"
-    scripts/gpui.sh build --locked
+    app="dist/gpui${NRR_ARCH:+-$NRR_ARCH}/$name.app"
+    scripts/gpui.sh build --locked ${triple:+--target "$triple"}
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 cp assets/svg/NotepadRR-crab.svg "$app/Contents/Resources/"
-cp gpui/target/release/rspad-gpui "$app/Contents/MacOS/.$name.new"
+cp "gpui/target/${triple:+$triple/}release/rspad-gpui" "$app/Contents/MacOS/.$name.new"
 mv -f "$app/Contents/MacOS/.$name.new" "$app/Contents/MacOS/$name"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

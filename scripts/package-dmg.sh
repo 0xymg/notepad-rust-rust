@@ -15,7 +15,7 @@ if [[ ${1:-} == --developer-id ]]; then
     shift 3
 fi
 name=$(cat PRODUCT_NAME)
-app="dist/gpui/$name.app"
+app="dist/gpui${NRR_ARCH:+-$NRR_ARCH}/$name.app"
 if (( $# )); then
     [[ $# == 2 && $1 == --prepared-app && -d $2 && ! -L $2 ]] || usage
     app=$2
@@ -25,10 +25,9 @@ fi
 version=$(awk -F '"' '/^version = "/ {print $2; exit}' gpui/Cargo.toml)
 build=$(sed -n 's|^<key>CFBundleVersion</key><string>\([0-9]*\)</string>$|\1|p' scripts/package-gpui.sh)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ && $build =~ ^[1-9][0-9]*$ ]] || exit 1
+arch=$(lipo -archs "$app/Contents/MacOS/$name")
 python3 scripts/verify-bundle.py "$app" "$version" "$build"
 mkdir -p target dist
-arch=$(lipo -archs "$app/Contents/MacOS/$name")
-[[ "$arch" == arm64 ]] || { echo "Expected an Apple Silicon build." >&2; exit 1; }
 image="dist/$name-$version-$build-$arch$suffix.dmg"
 stage=$(mktemp -d "$PWD/target/image-XXXXXX")
 mounted=0

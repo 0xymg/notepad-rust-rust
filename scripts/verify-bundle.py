@@ -11,6 +11,10 @@ def require(ok, message):
         raise SystemExit(message)
 
 
+def architecture(path):
+    return subprocess.check_output(["lipo", "-archs", path / "Contents" / "MacOS" / path.stem], text=True).strip()
+
+
 def verify(path, identifier, extension, args):
     root = path / "Contents"
     info = plistlib.loads((root / "Info.plist").read_bytes())
@@ -23,9 +27,7 @@ def verify(path, identifier, extension, args):
         "CFBundleExecutable": path.stem,
     }.items():
         require(info.get(key) == expected, f"{path} expected {key} = {expected}")
-    exe = root / "MacOS" / path.stem
-    require(subprocess.check_output(["lipo", "-archs", exe]).strip() == b"arm64",
-            f"Unexpected architecture in {exe}")
+    require(architecture(path) == args.arch, f"{path} was not built for {args.arch}")
     subprocess.run(["codesign", "--verify", "--strict", path], check=True)
     metadata = subprocess.check_output(["codesign", "-dv", "--verbose=4", path],
                                        stderr=subprocess.STDOUT, text=True)
@@ -57,7 +59,10 @@ def main():
     parser.add_argument("version")
     parser.add_argument("build")
     parser.add_argument("--team")
+    parser.add_argument("--arch", choices=("arm64", "x86_64"), help="processor to expect instead of the one of the app")
     args = parser.parse_args()
+    args.arch = args.arch or architecture(args.app)
+    require(args.arch in ("arm64", "x86_64"), f"Unexpected architecture {args.arch} in {args.app}")
     base = "me.ymg.notepadrr"
     plugins = args.app / "Contents" / "PlugIns"
     require({p.name for p in plugins.iterdir()} == {"NotepadRR.appex", "NotepadRRPreview.appex"},

@@ -69,7 +69,7 @@ Compare instructions and memory with the [recorded results](docs/performance/OPT
 
 For repeat launches, sustained typing, large-file scrolling and current memory use, follow the [P1 desktop measurements](PERFORMANCE.md#p1-desktop-measurements) with the same diagnostic app.
 
-For the CLI, Finder and Quick Look tests, point `NRR_TEST_APP` at a verified copy of the app from the DMG. The CLI installer needs a writable location outside the mounted volume. Use a disposable directory. By default these scripts use the local packaging output in `dist/gpui`.
+For the CLI, Finder and Quick Look tests, point `NRR_TEST_APP` at a verified copy of the app from the DMG. The CLI installer needs a writable location outside the mounted volume. Use a disposable directory. By default these scripts use the local packaging output in `dist/gpui`. The native tests run on the processor the app was built for. See [how to build for Intel Macs](docs/guide.md#building-for-another-processor).
 
 ```sh
 (
@@ -84,7 +84,7 @@ The installation unit tests simulate PlugInKit records. For the [live installati
 
 ## Rehearse updates
 
-Use a trusted stable Apple Silicon image and its adjacent `.dmg.sha256` file. With Python 3 and OpenSSL on PATH, run the following from the repository root. Choose a new directory for each saved download.
+Use a trusted stable image and its adjacent `.dmg.sha256` file. With Python 3 and OpenSSL on PATH, run the following from the repository root. Choose a new directory for each saved download.
 
 ```sh
 python3 scripts/test-updates.py dist/NotepadRR-0.9.47-68-arm64-notarized.dmg --save-to target/update-check

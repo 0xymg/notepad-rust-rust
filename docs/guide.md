@@ -1,6 +1,6 @@
 # Editor guide
 
-NotepadRR runs on Apple Silicon with macOS 14 or newer. Both app builds use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle displays **NotepadRR** and uses **nrr** as its short name. The app identifier is `me.ymg.notepadrr`.
+NotepadRR runs on Apple Silicon and Intel Macs with macOS 14 or newer. Both app builds use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle displays **NotepadRR** and uses **nrr** as its short name. The app identifier is `me.ymg.notepadrr`.
 
 Before switching from `notepad-rust-rust.app`, save any unsaved tabs, quit the old app and disable its Finder extension to prevent duplicate menus. Install `NotepadRR.app` and enable its extension separately. The new app starts with fresh settings and session storage. Your previous profile stays on disk. If you used the old app as your default editor, select NotepadRR again.
 
@@ -130,9 +130,9 @@ Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings �
 
 If the list contains only betas or candidates for another version, a manual RC check reports that no compatible release was found. If a newer release lacks its Mac installer or checksum, wait for the upload to finish and choose **Retry**. Neither case interrupts startup.
 
-For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.47` and upload both `NotepadRR-0.9.47-68-arm64-notarized.dmg` and the matching `.dmg.sha256` file, substituting the release version and build number. The checker waits for a nonempty uploaded pair with the same build and version. Local and intermediate signed images do not trigger a banner. This checks availability only. Verify the downloaded image separately. The checker accepts tags with or without a leading `v` and ignores drafts. Mark a candidate such as `v1.0.0-rc.1` as a prerelease on GitHub. Publish a stable version with a matching numeric tag and the prerelease flag off. The Releases button provides a manual link if the check fails or no release exists. Pushing a commit or a tag alone does not trigger a notification.
+For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.47` and upload both `NotepadRR-0.9.47-68-arm64-notarized.dmg` and the matching `.dmg.sha256` file, substituting the release version and build number. Upload the same pair ending in `-x86_64-notarized.dmg` for Intel Macs. The checker waits for a nonempty uploaded pair with the same build and version for the processor it was built for. Local and intermediate signed images do not trigger a banner. This checks availability only. Verify the downloaded image separately. The checker accepts tags with or without a leading `v` and ignores drafts. Mark a candidate such as `v1.0.0-rc.1` as a prerelease on GitHub. Publish a stable version with a matching numeric tag and the prerelease flag off. The Releases button provides a manual link if the check fails or no release exists. Pushing a commit or a tag alone does not trigger a notification.
 
-Then raise `version` and `sha256` in the [Homebrew tap](https://github.com/0xymg/homebrew-tap/blob/main/Casks/notepadrr.rb), so that `brew upgrade` finds the release.
+Then raise `version` and the `sha256` of both images in the [Homebrew tap](https://github.com/0xymg/homebrew-tap/blob/main/Casks/notepadrr.rb), so that `brew upgrade` finds the release.
 
 ## Finder integration
 
@@ -150,7 +150,7 @@ If the preferred path starts with `/Volumes/NotepadRR`, macOS selected the copy 
 2. If the menus are still missing, open **System Settings → General → Login Items & Extensions → By App** and click ⓘ beside **NotepadRR**. Switch **File Provider** off and back on, then click **Done**. Earlier versions may call it **Finder**. Leave Quick Look enabled.
 3. Run the check again. Right-click a folder background for **New File** and a single TXT or CSV for **Open with NotepadRR**. Press Space on a text file to check the preview.
 
-Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the app and both extensions are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
+Run `scripts/package-dmg.sh` to create a disk image for the processor of your Mac, or [name the other one](#building-for-another-processor). Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the app and both extensions are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
 
 On first launch from Applications after installing or upgrading to 0.9.13, NotepadRR requests the plain text association from macOS once. If Finder shortcuts are enabled and NotepadRR is already your default text editor, the setup sheet stays hidden, even on first launch. Otherwise **Welcome to NotepadRR** introduces two independent settings.
 
@@ -206,6 +206,8 @@ Use a Mac with one valid **Developer ID Application** identity and its private k
 
 ```sh
 scripts/notarize.sh TEAM_ID
+# The image for Intel Macs
+NRR_ARCH=x86_64 scripts/notarize.sh TEAM_ID
 # To use a different existing notarytool keychain profile
 scripts/notarize.sh TEAM_ID PROFILE_NAME
 # Reuse a trusted local build that passed the checks below
@@ -248,7 +250,7 @@ For a fresh machine, run the following once before packaging. The fetch uses reg
 ```sh
 xcodebuild -downloadComponent MetalToolchain
 xcrun metal --version
-cargo fetch --manifest-path gpui/Cargo.toml --target aarch64-apple-darwin
+cargo fetch --manifest-path gpui/Cargo.toml --target "$(rustc --print host-tuple)"
 scripts/gpui.sh build
 ```
 
@@ -257,9 +259,29 @@ The manifest pins GPUI Kit to exactly 1.0.0. It supplies Editor and EditorState 
 For an existing checkout with the generated overrides, fetch new dependencies with the checked-in lockfile. Version 0.8.0 locks `cc` to 1.2.67 to satisfy both Tree-sitter and the SQL grammar.
 
 ```sh
-cargo fetch --locked --manifest-path gpui/Cargo.toml --config "$PWD/target/gpui-compat/config.toml" --target aarch64-apple-darwin
+cargo fetch --locked --manifest-path gpui/Cargo.toml --config "$PWD/target/gpui-compat/config.toml" --target "$(rustc --print host-tuple)"
 scripts/gpui.sh test --locked
 ```
+
+### Building for another processor
+
+Apple Silicon and Intel Macs have separate builds, so nobody downloads code for a processor they do not have. The scripts build for the Mac they run on. To build for Intel Macs on Apple Silicon, install the Rust library and the dependencies for that target once. Rosetta runs the result.
+
+```sh
+softwareupdate --install-rosetta
+rustup target add x86_64-apple-darwin
+cargo fetch --locked --manifest-path gpui/Cargo.toml --config "$PWD/target/gpui-compat/config.toml" --target x86_64-apple-darwin
+```
+
+Then set `NRR_ARCH` to `x86_64` for the packaging scripts. The app goes to `dist/gpui-x86_64`.
+
+```sh
+NRR_ARCH=x86_64 scripts/package-dmg.sh
+scripts/gpui.sh test --locked --target x86_64-apple-darwin
+NRR_TEST_APP=dist/gpui-x86_64/NotepadRR.app scripts/test-finder.sh
+```
+
+Rosetta checks the code but not the graphics driver. Try a release on an Intel Mac before publishing it.
 
 By default the build uses a staged offline cache if `target/gpui-cargo/registry/index` exists. To use the standard Cargo cache after fetching there, run `CARGO_HOME="$HOME/.cargo" scripts/package-gpui.sh`.
 
@@ -780,7 +802,7 @@ scripts/gpui.sh clippy --locked --all-targets -- -D warnings
 
 The remaining sections describe the earlier AppKit build with bundle ID `me.ymg.notepadrr.appkit`.
 
-From this directory, with full Xcode, stable Rust 1.95 and Python 3 installed, run the following. On a new machine with an empty registry cache, first run `cargo fetch --locked --target aarch64-apple-darwin` with internet access.
+From this directory, with full Xcode, stable Rust 1.95 and Python 3 installed, run the following. On a new machine with an empty registry cache, first run `cargo fetch --locked --target "$(rustc --print host-tuple)"` with internet access.
 
 ```sh
 scripts/build.sh

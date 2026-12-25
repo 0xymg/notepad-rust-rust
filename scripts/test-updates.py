@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import ssl
@@ -15,6 +16,8 @@ import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = "editor::updates::tests::controlled_release_feed"
+# An app only accepts the image for its own processor.
+TARGETS = {"arm64": "aarch64-apple-darwin", "x86_64": "x86_64-apple-darwin"}
 
 
 def verify(image):
@@ -94,14 +97,15 @@ def main():
     parser.add_argument("--save-to", type=Path, help="New directory for the verified download")
     args = parser.parse_args()
     image = args.image.resolve()
-    match = re.fullmatch(r"NotepadRR-(\d+\.\d+\.\d+)-[1-9]\d*-arm64-notarized\.dmg", image.name)
+    match = re.fullmatch(r"NotepadRR-(\d+\.\d+\.\d+)-[1-9]\d*-(arm64|x86_64)-notarized\.dmg", image.name)
     if not match:
-        parser.error("Expected a stable, notarized Apple Silicon DMG and its adjacent .sha256")
+        parser.error("Expected a stable, notarized DMG and its adjacent .sha256")
     verify(image)
     with tempfile.TemporaryDirectory() as work:
         feed = deliver(image, match[1], Path(work))
+        target = [] if match[2] == platform.machine() else ["--target", TARGETS[match[2]]]
         command = ([args.test_binary.resolve()] if args.test_binary else
-                   ["scripts/gpui.sh", "test", "--locked", "--bin", "rspad-gpui", "--"])
+                   ["scripts/gpui.sh", "test", "--locked", "--bin", "rspad-gpui", *target, "--"])
         result = subprocess.run([*command, "--ignored", "--exact", TEST], cwd=ROOT, check=True,
                                 env=dict(os.environ, NRR_TEST_RELEASE_FEED=str(feed)),
                                 stdout=subprocess.PIPE, text=True)
