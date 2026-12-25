@@ -83,7 +83,11 @@ impl Work {
                 "extra_peak": peak().saturating_sub(self.run.before.footprint),
             }),
         );
-        if result != Some(true) {
+        let described = !requested("accessibility")
+            || cx
+                .update(|w, cx| accessible::matches(&self.editor, w, cx))
+                .unwrap_or_default();
+        if result != Some(true) || !described {
             self.failed = Some(name);
         }
     }

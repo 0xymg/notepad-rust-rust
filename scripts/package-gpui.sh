@@ -163,6 +163,11 @@ PYPLIST
         [[ "$(plutil -extract NRRReleaseVersion raw "$info")" == "$version" ]]
     done
 fi
+if [[ "${1:-}" == "--diagnostics" ]]; then
+    # Benchmark results name the commit they belong to.
+    commit=${NRR_COMMIT:-$(git describe --always --dirty --exclude '*' 2>/dev/null || echo unknown)}
+    plutil -insert NRRCommit -string "$commit" "$app/Contents/Info.plist"
+fi
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - --options runtime "$app"
 codesign --verify --deep --strict "$app"

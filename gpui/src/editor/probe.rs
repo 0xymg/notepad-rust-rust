@@ -38,6 +38,13 @@ pub(crate) fn first_input(view: Entity<Pad>, window: &mut Window, cx: &mut App, 
     await_session(view, window, cx, started);
 }
 
+// A fixed name keeps the path out of the argument list, where any other
+// argument would be treated as a document to open.
+fn document_path() -> PathBuf {
+    let name = std::fs::read_to_string(crate::test_dir().join("open-path"));
+    name.expect("read the fixture path").trim().into()
+}
+
 fn await_session(view: Entity<Pad>, window: &mut Window, cx: &mut App, started: Instant) {
     if view.read(cx).loading() {
         if started.elapsed() > Duration::from_secs(8) {
@@ -50,17 +57,17 @@ fn await_session(view: Entity<Pad>, window: &mut Window, cx: &mut App, started: 
         window.on_next_frame(move |w, cx| await_session(view, w, cx, started));
         return;
     }
+    if open::restore::requested() {
+        let path = document_path();
+        return open::restore::start(view, path, started, window, cx);
+    }
     if !view.read(cx).blank() || view.read(cx).recovery.store.is_none() {
         eprintln!("The probe requires a blank document in a fresh, writable profile");
         cx.quit();
         return;
     }
-    // A fixed name keeps the path out of the argument list, where any other
-    // argument would be treated as a document to open.
     if std::env::args_os().any(|arg| arg == "--probe-open") {
-        let name = std::fs::read_to_string(crate::test_dir().join("open-path"))
-            .expect("read the fixture path");
-        open::start(view, name.trim().into(), started, window);
+        open::start(view, document_path(), started, window);
         return;
     }
     if std::env::args_os().any(|arg| arg == "--probe-workload") {
@@ -116,13 +123,10 @@ fn await_focus(view: Entity<Pad>, w: &mut Window, cx: &mut App, started: Instant
     let handled = w.dispatch_keystroke(key, cx);
     let dispatch = before.elapsed().as_micros();
     let sync_renders = RENDERS.get() - renders;
-    let received = handled && editor.read(cx).text().to_string() == "x";
+    let received = handled && *editor.read(cx).text() == "x";
     w.on_next_frame(move |w, cx| {
         let frame = before.elapsed().as_micros();
-        if received
-            && editor.focus_handle(cx).is_focused(w)
-            && editor.read(cx).text().to_string() == "x"
-        {
+        if received && editor.focus_handle(cx).is_focused(w) && *editor.read(cx).text() == "x" {
             if let Some((us, valid)) = layout_probe {
                 eprintln!("nrr layout_probe_us={us} valid={valid}");
             }

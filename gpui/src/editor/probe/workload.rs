@@ -73,7 +73,7 @@ impl Run {
         if !w.is_window_active()
             || !editor.focus_handle(cx).is_focused(w)
             || pad.tabs.len() != 1
-            || editor.read(cx).text().to_string() != self.expected
+            || *editor.read(cx).text() != self.expected
         {
             eprintln!(
                 "Lost focus or unexpected editor contents after {} keys",

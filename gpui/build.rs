@@ -16,7 +16,9 @@ fn main() {
     let mut native = cc::Build::new();
     if std::env::var_os("CARGO_FEATURE_DIAGNOSTICS").is_some() {
         println!("cargo:rerun-if-changed=../mac/UpdateFixture.h");
+        println!("cargo:rerun-if-changed=../mac/AccessibilityReader.m");
         native.define("NRR_DIAGNOSTIC_UPDATES", None);
+        native.file("../mac/AccessibilityReader.m");
     }
     native
         .file("../mac/DocumentActions.m")

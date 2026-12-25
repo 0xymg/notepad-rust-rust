@@ -5,7 +5,10 @@
 //! Each stage ends only once the focused editor holds the expected contents.
 //! Callbacks are not display presentation.
 use super::*;
+mod accessible;
 mod operate;
+mod reopen;
+pub(super) mod restore;
 use serde_json::{Value, json};
 use std::time::SystemTime;
 
@@ -121,26 +124,35 @@ impl Run {
         }));
     }
 
+    // Whether the document is a read-only page and the length of its text, once it is
+    // active and focused. A file above the limit for full editing is edited in ranges.
+    fn document(&self, w: &Window, cx: &App) -> Option<(bool, usize)> {
+        let pad = self.view.read(cx);
+        let tab = pad.tabs.get(pad.active)?;
+        let source = tab.file.as_ref()?;
+        let wanted = source.path() == self.path && !tab.reading;
+        let focused = tab.editor.focus_handle(cx).is_focused(w);
+        (wanted && focused).then(|| (source.read_only_page(), tab.editor.read(cx).text().len()))
+    }
+
     // Wait for the document to become active, focused and editable (or paged).
     fn ready(mut self, w: &mut Window, cx: &mut App) {
         if self.stage.elapsed() > LIMIT {
             return self.fail("Timed out waiting for the document", cx);
         }
-        let pad = self.view.read(cx);
-        let found = pad.tabs.get(pad.active).and_then(|tab| {
-            let source = tab.file.as_ref()?;
-            let wanted = source.path() == self.path && !tab.reading;
-            let focused = tab.editor.focus_handle(cx).is_focused(w);
-            (wanted && focused).then(|| (source.page().is_some(), tab.editor.read(cx).text().len()))
-        });
-        match found {
+        match self.document(w, cx) {
             Some((paged, len)) if !(self.promoted && paged) => {
                 self.len = len;
                 let name = if self.promoted { "promoted" } else { "opened" };
                 self.mark(name, json!({"paged": paged, "bytes": len}));
                 // The caller changes the file on disk only from here on.
                 std::fs::write(crate::test_dir().join("opened"), "").expect("tell the caller");
-                if requested("operations") {
+                if requested("accessibility") {
+                    accessible::text(w);
+                }
+                if requested("reopen") {
+                    reopen::start(self, w, cx)
+                } else if requested("operations") {
                     if paged {
                         self.promote(w, cx)
                     } else {
@@ -252,7 +264,8 @@ impl Run {
     // The watcher polls every two seconds. Include its verdict and any
     // background syntax work, recovery writes and memory released meanwhile.
     fn settle(mut self, w: &mut Window, cx: &mut App) {
-        let task = cx.background_executor().timer(Duration::from_secs(5));
+        let wait = if requested("quick") { 300 } else { 5_000 };
+        let task = cx.background_executor().timer(Duration::from_millis(wait));
         w.spawn(cx, async move |cx| {
             task.await;
             if requested("syntax") {
@@ -264,8 +277,13 @@ impl Run {
                     return self.fail("The document was closed during the probe", cx);
                 };
                 let warning = tab.external;
-                let paged = tab.file.as_ref().is_some_and(|f| f.page().is_some());
-                self.mark("settled", json!({ "warning": warning }));
+                let paged = tab.file.as_ref().is_some_and(Source::read_only_page);
+                let described =
+                    requested("accessibility").then(|| accessible::matches(&tab.editor, w, cx));
+                self.mark(
+                    "settled",
+                    json!({"warning": warning, "described": described}),
+                );
                 self.save();
                 if paged && !self.promoted {
                     return self.promote(w, cx);
@@ -322,9 +340,16 @@ impl Run {
                 }
                 self.mark("draft", json!({}));
                 self.save();
+                if requested("restore") {
+                    // The caller kills this process and starts another one.
+                    return;
+                }
                 #[cfg(feature = "syntax")]
                 if requested("syntax") {
                     return self.verify(w, cx);
+                }
+                if requested("accessibility") {
+                    return accessible::start(self, w, cx);
                 }
                 cx.quit();
             });
