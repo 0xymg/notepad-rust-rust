@@ -1,6 +1,7 @@
 //! Diagnostic-only first edit in a scratch profile. No events are sent to
 //! other applications. A sample is valid only if the editor received the key.
 use super::*;
+mod open;
 mod workload;
 use std::time::{Duration, Instant};
 
@@ -46,6 +47,14 @@ fn await_session(view: Entity<Pad>, window: &mut Window, cx: &mut App, started: 
     if !view.read(cx).tabs.is_empty() || view.read(cx).recovery.store.is_none() {
         eprintln!("First-input probe requires a fresh, writable diagnostic profile");
         cx.quit();
+        return;
+    }
+    // A fixed name keeps the path out of the argument list, where any other
+    // argument would be treated as a document to open.
+    if std::env::args_os().any(|arg| arg == "--probe-open") {
+        let name = std::fs::read_to_string(crate::test_dir().join("open-path"))
+            .expect("read the fixture path");
+        open::start(view, name.trim().into(), started, window);
         return;
     }
     if std::env::args_os().any(|arg| arg == "--probe-workload") {

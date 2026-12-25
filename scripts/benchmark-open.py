@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Open, edit, undo and promote documents in diagnostic bundles.
+
+Each run uses a new process, a disposable profile and its own copy of the
+document. An extended attribute keeps changing while the document is open, as
+LaunchServices does, so a build that confuses metadata with contents reports a
+warning. With --control the contents change instead, keeping the size and
+modification time, and every build has to report it.
+Times are callbacks in the application, not display latency.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import runpy
+import statistics
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+startup = runpy.run_path(str(ROOT / 'scripts/benchmark-startup.py'))
+MIB = 1024 * 1024
+TIMEOUT = 180
+# The application checks open files every two seconds.
+POLL = 2.2
+CONTROL_DELAY = 4
+
+
+def write_fixture(path, mib):
+    line = b'%09d 0123456789abcdef 0123456789abcdef 0123456789abcdef 0123456789abcdef '
+    size, row = 0, 0
+    with path.open('xb') as f:
+        while size < mib * MIB:
+            block = b''.join((line % (row + i)).ljust(127, b'.') + b'\n' for i in range(8192))
+            block = block[:mib * MIB - size]
+            f.write(block)
+            size += len(block)
+            row += 8192
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def touch(path, count):
+    subprocess.run(['xattr', '-w', 'me.ymg.notepadrr.probe', str(count), path], check=True)
+
+
+def overwrite(path):
+    """Replace bytes in place, keeping the size and modification time."""
+    times = path.stat()
+    with path.open('r+b') as f:
+        f.write(b'changed!')
+    os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
+
+
+def covered(stages, writes, finished):
+    """Require a disk event the watcher had time to see before each verdict."""
+    start = finished - stages[-1]['process_ms'] / 1000
+    opened = None
+    for stage in stages:
+        at = start + stage['process_ms'] / 1000
+        if stage['stage'] in ('opened', 'promoted'):
+            opened = at
+        elif stage['stage'] == 'settled' and not any(opened < t < at - POLL for t in writes):
+            return False
+    return True
+
+
+def run(bundle, fixture, checksum, control=False, still=False):
+    with tempfile.TemporaryDirectory(prefix='test-gpui-', dir=startup['target_dir']()) as d:
+        folder = Path(d).resolve()
+        app, document = folder / bundle.name, folder / fixture.name
+        output = folder / 'open.json'
+        subprocess.run(['ditto', bundle, app], check=True)
+        # Cloning keeps large documents cheap to prepare.
+        subprocess.run(['cp', '-c', fixture, document], check=True)
+        (folder / 'open-path').write_text(str(document))
+        command = [app / 'Contents/MacOS/NotepadRRCheck', '--probe-quit', '--probe-input',
+                   '--probe-open']
+        writes = []
+        with (folder / 'stderr.txt').open('w+') as log:
+            child = subprocess.Popen(command, env=dict(os.environ, HOME=d), stderr=log)
+            try:
+                deadline = time.monotonic() + TIMEOUT
+                while child.poll() is None and time.monotonic() < deadline:
+                    time.sleep(1)
+                    if still:
+                        continue
+                    if not control:
+                        touch(document, len(writes))
+                        writes.append(time.time())
+                    elif output.is_file():
+                        break
+                    elif not writes and time.monotonic() > deadline - TIMEOUT + CONTROL_DELAY:
+                        overwrite(document)
+                        writes.append(time.time())
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+            log.seek(0)
+            errors = log.read()[-600:]
+        if (child.returncode and not control) or not output.is_file():
+            raise RuntimeError(errors or 'The probe wrote no measurements')
+        stages = json.loads(output.read_text())
+        if not still and not covered(stages, writes, output.stat().st_mtime):
+            raise RuntimeError('No disk event fell between opening and the watcher verdict')
+        if not control and digest(document) != checksum:
+            raise RuntimeError('The document changed on disk without a save')
+        return stages
+
+
+def flatten(stages):
+    """Name every measurement after its stage; a paged file has two passes."""
+    row, prefix = {}, ''
+    for stage in stages:
+        name, extra = stage['stage'], stage['extra']
+        if name == 'opened':
+            row['paged'] = extra['paged']
+        if name == 'promoted':
+            prefix = 'full_'
+        key = prefix + name
+        for field in ('ms', 'process_ms', 'cpu_ms', 'footprint', 'peak_footprint', 'peak_rss'):
+            row[f'{key}.{field}'] = stage[field]
+        if 'keys_us' in extra:
+            for i, field in enumerate(('dispatch', 'callback')):
+                values = sorted(k[i] / 1000 for k in extra['keys_us'])
+                row[f'{key}.{field}_p50_ms'] = statistics.median(values)
+                row[f'{key}.{field}_p95_ms'] = values[math.ceil(.95 * len(values)) - 1]
+        if 'warning' in extra:
+            row[f'{key}.warning'] = extra['warning'] is not None
+        for field in ('clean', 'dispatch_us'):
+            if field in extra:
+                row[f'{key}.{field}'] = extra[field]
+    return row
+
+
+def show(rows, names):
+    fields = list(dict.fromkeys(f for r in rows for f in r if '.' in f))
+    for field in fields:
+        cells = []
+        for name in names:
+            values = [r[field] for r in rows if r['variant'] == name and field in r]
+            if not values:
+                cells.append('-')
+            elif isinstance(values[0], bool):
+                cells.append(f'{sum(values)}/{len(values)}')
+            else:
+                scale = MIB if field.endswith(('footprint', 'rss')) else 1
+                cells.append(f'{statistics.median(values)/scale:.2f} (max {max(values)/scale:.2f})')
+        print(f'  {field:32}', '  '.join(f'{c:>26}' for c in cells))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('bundles', nargs='+', type=Path,
+                        help='One build, or a baseline followed by a candidate')
+    parser.add_argument('--mib', type=int, nargs='+', default=[1, 10, 50, 100])
+    parser.add_argument('--pairs', type=int, default=3)
+    parser.add_argument('--extension', default='log')
+    parser.add_argument('--control', action='store_true',
+                        help='Overwrite the open document and require a warning')
+    parser.add_argument('--still', action='store_true',
+                        help='Leave the file alone, to compare a build that refuses to '
+                             'promote a document whose attributes changed')
+    args = parser.parse_args()
+    if len(args.bundles) > 2 or args.pairs < 1 or min(args.mib) < 1:
+        parser.error('Provide one or two builds, and positive sizes and counts')
+    names = ['baseline', 'candidate'][-len(args.bundles):]
+    apps = {name: path.resolve() for name, path in zip(names, args.bundles)}
+    ids = {name: startup['check_bundle'](path) for name, path in apps.items()}
+    dest = Path(tempfile.mkdtemp(prefix='open-results-', dir=startup['target_dir']()))
+    print('Saving measurements in', dest, flush=True)
+    rows, failures = [], []
+    with tempfile.TemporaryDirectory(prefix='test-gpui-', dir=startup['target_dir']()) as d:
+        for mib in args.mib:
+            fixture = Path(d) / f'{mib}.{args.extension}'
+            write_fixture(fixture, mib)
+            checksum = digest(fixture)
+            for i in range(args.pairs):
+                for name in names if i % 2 == 0 else names[::-1]:
+                    entry = dict(variant=name, bundle=ids[name], mib=mib, run=i + 1,
+                                 load=os.getloadavg()[0])
+                    try:
+                        stages = run(apps[name], fixture, checksum, args.control, args.still)
+                        if args.control and stages[-1]['extra']['warning'] is None:
+                            raise RuntimeError('Missed a change to the open document')
+                    except (RuntimeError, subprocess.SubprocessError) as error:
+                        failures.append(dict(entry, error=str(error)))
+                        print(f'{mib} MiB {name} {i + 1} failed: {error}', flush=True)
+                    else:
+                        rows.append(dict(entry, **flatten(stages), stages=stages))
+                    (dest / 'samples.json').write_text(
+                        json.dumps({'samples': rows, 'failures': failures}, indent=1) + '\n')
+            print(f'{mib} MiB, {" / ".join(names)}', flush=True)
+            show([r for r in rows if r['mib'] == mib], names)
+            fixture.unlink()
+    if failures:
+        raise SystemExit(f'{len(failures)} runs failed')
+
+
+if __name__ == '__main__':
+    main()
