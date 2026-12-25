@@ -1,0 +1,711 @@
+--- a/gpui-component/src/highlighter/highlighter.rs
++++ b/gpui-component/src/highlighter/highlighter.rs
+@@ -1,6 +1,6 @@
+ #[cfg(test)]
+ use crate::highlighter::HighlightTheme;
+-use crate::highlighter::LanguageRegistry;
++use crate::highlighter::{GrammarConfig, LanguageRegistry, nrr_shared::Shared};
+ 
+ use anyhow::{Context, Result, anyhow};
+ use gpui::{HighlightStyle, SharedString};
+@@ -92,8 +92,23 @@
+     language_capture_index: Option<u32>,
+     patterns: Vec<InjectionPatternMeta>,
+     incremental_meta: Option<IncrementalQueryMeta>,
++}
++
++/// What the documents in one language share. Compiling the queries takes up to
++/// 100 ms, so it happens once, and never on the main thread.
++pub(crate) struct LanguageQueries {
++    query: Query,
++    /// Pre-interned capture names for `query`, avoiding per-token string
++    /// allocations in `match_styles` / `capture_names`.
++    capture_names: Vec<SharedString>,
++    /// The compiled injections query with precomputed pattern metadata.
++    injections: Option<Arc<CompiledInjectionsQuery>>,
+ }
+ 
++static LANGUAGE_QUERIES: Shared<LanguageQueries> = Shared::new();
++/// The highlight queries of languages embedded in another one.
++static INJECTED_QUERIES: Shared<CompiledHighlightQuery> = Shared::new();
++
+ impl CompiledInjectionsQuery {
+     fn new(grammar: &tree_sitter::Language, source: &str) -> Option<Self> {
+         if source.is_empty() {
+@@ -345,22 +360,12 @@
+ #[allow(unused)]
+ pub struct SyntaxHighlighter {
+     language: SharedString,
+-    query: Option<Query>,
+-    /// Pre-interned capture names for `query`, avoiding per-token string
+-    /// allocations in `match_styles` / `capture_names`.
+-    capture_names: Vec<SharedString>,
+-    /// The compiled injections query with precomputed pattern metadata.
++    queries: Option<Arc<LanguageQueries>>,
++    /// The queries are being compiled. Until they are there, the text is
++    /// parsed but has no styles.
++    awaits_queries: bool,
+     injections_query: Option<Arc<CompiledInjectionsQuery>>,
+ 
+-    locals_pattern_index: usize,
+-    highlights_pattern_index: usize,
+-    // highlight_indices: Vec<Option<Highlight>>,
+-    non_local_variable_patterns: Vec<bool>,
+-    local_scope_capture_index: Option<u32>,
+-    local_def_capture_index: Option<u32>,
+-    local_def_value_capture_index: Option<u32>,
+-    local_ref_capture_index: Option<u32>,
+-
+     /// The last parsed source text.
+     text: Rope,
+     parser: Parser,
+@@ -1154,6 +1159,15 @@
+ impl SyntaxHighlighter {
+     /// Create a new SyntaxHighlighter for the given language.
+     pub fn new(lang: &str) -> Self {
++        let mut highlighter = Self::open(lang);
++        highlighter.receive_queries(None);
++        highlighter
++    }
++
++    /// Like [`Self::new`], but does not wait for the queries of the language.
++    /// An update with a budget waits for them that long and returns `false`
++    /// without them.
++    pub fn open(lang: &str) -> Self {
+         match Self::build_for_language(&lang) {
+             Ok(result) => result,
+             Err(err) => {
+@@ -1171,16 +1185,9 @@
+     fn build_inert(language: SharedString) -> Self {
+         Self {
+             language,
+-            query: None,
+-            capture_names: Vec::new(),
++            queries: None,
++            awaits_queries: false,
+             injections_query: None,
+-            locals_pattern_index: 0,
+-            highlights_pattern_index: 0,
+-            non_local_variable_patterns: Vec::new(),
+-            local_scope_capture_index: None,
+-            local_def_capture_index: None,
+-            local_def_value_capture_index: None,
+-            local_ref_capture_index: None,
+             text: Rope::new(),
+             parser: Parser::new(),
+             tree: None,
+@@ -1222,103 +1229,97 @@
+             .set_language(&grammar)
+             .context("parse set_language")?;
+ 
++        let mut highlighter = Self::build_inert(config.name);
++        highlighter.parser = parser;
++        highlighter.awaits_queries = true;
++        // Has them compiled unless that has begun already.
++        highlighter.receive_queries(Some(Instant::now()));
++        Ok(highlighter)
++    }
++
++    /// The queries of a language, compiled if this is the first time they are
++    /// asked for. `None` if that has not ended by the deadline, and
++    /// `Some(None)` if they cannot be compiled.
++    pub(crate) fn language_queries(
++        lang: &str,
++        deadline: Option<Instant>,
++    ) -> Option<Option<Arc<LanguageQueries>>> {
++        let registry = LanguageRegistry::singleton();
++        let generation = registry.generation();
++        let name = lang.to_owned();
++        LANGUAGE_QUERIES.get(lang, generation, deadline, move || {
++            let config = registry.language(&name)?;
++            let grammar = registry.grammar(&name).ok()?;
++            match Self::compile_queries(&config, &grammar) {
++                Ok(queries) => Some(queries),
++                Err(error) => {
++                    tracing::warn!("no highlighting for {name:?}: {error:?}");
++                    None
++                }
++            }
++        })
++    }
++
++    /// Take the queries once they are compiled. Returns whether it is known
++    /// what the highlighter has to work with.
++    fn receive_queries(&mut self, deadline: Option<Instant>) -> bool {
++        if self.awaits_queries {
++            match Self::language_queries(&self.language, deadline) {
++                Some(queries) => self.set_queries(queries),
++                None => return false,
++            }
++        }
++        true
++    }
++
++    pub(crate) fn awaits_queries(&self) -> bool {
++        self.awaits_queries
++    }
++
++    pub(crate) fn set_queries(&mut self, queries: Option<Arc<LanguageQueries>>) {
++        self.awaits_queries = false;
++        if queries.is_none() {
++            // As for a language without a grammar.
++            self.parser = Parser::new();
++            self.tree = None;
++        }
++        self.injections_query = queries
++            .as_ref()
++            .and_then(|queries| queries.injections.clone());
++        self.queries = queries;
++        self.invalidate_cache();
++    }
++
++    fn compile_queries(
++        config: &GrammarConfig,
++        grammar: &tree_sitter::Language,
++    ) -> Result<LanguageQueries> {
+         // Concatenate the query strings, keeping track of the start offset of each section.
+         let mut query_source = String::new();
+         query_source.push_str(&config.injections);
+         let locals_query_offset = query_source.len();
+         query_source.push_str(&config.locals);
+-        let highlights_query_offset = query_source.len();
+         query_source.push_str(&config.highlights);
+ 
+-        // Construct a single query by concatenating the three query strings, but record the
+-        // range of pattern indices that belong to each individual string.
+-        let mut query = Query::new(&grammar, &query_source).context("new query")?;
++        let mut query = Query::new(grammar, &query_source).context("new query")?;
++        let injections = CompiledInjectionsQuery::new(grammar, &config.injections).map(Arc::new);
+ 
+-        let mut locals_pattern_index = 0;
+-        let mut highlights_pattern_index = 0;
+-        for i in 0..(query.pattern_count()) {
+-            let pattern_offset = query.start_byte_for_pattern(i);
+-            if pattern_offset < highlights_query_offset {
+-                if pattern_offset < highlights_query_offset {
+-                    highlights_pattern_index += 1;
+-                }
+-                if pattern_offset < locals_query_offset {
+-                    locals_pattern_index += 1;
+-                }
+-            }
+-        }
+-
+-        let injections_query =
+-            CompiledInjectionsQuery::new(&grammar, &config.injections).map(Arc::new);
+-
+         // Injection layers are computed separately during parsing, so do not
+         // emit injection captures from the main highlight query.
+-        for pattern_index in 0..locals_pattern_index {
+-            query.disable_pattern(pattern_index);
+-        }
+-
+-        // Find all of the highlighting patterns that are disabled for nodes that
+-        // have been identified as local variables.
+-        let non_local_variable_patterns = (0..query.pattern_count())
+-            .map(|i| {
+-                query
+-                    .property_predicates(i)
+-                    .iter()
+-                    .any(|(prop, positive)| !*positive && prop.key.as_ref() == "local")
+-            })
+-            .collect();
+-
+-        // Store the numeric ids for all of the special captures.
+-        let mut local_def_capture_index = None;
+-        let mut local_def_value_capture_index = None;
+-        let mut local_ref_capture_index = None;
+-        let mut local_scope_capture_index = None;
+-        for (i, name) in query.capture_names().iter().enumerate() {
+-            let i = Some(i as u32);
+-            match *name {
+-                "local.definition" => local_def_capture_index = i,
+-                "local.definition-value" => local_def_value_capture_index = i,
+-                "local.reference" => local_ref_capture_index = i,
+-                "local.scope" => local_scope_capture_index = i,
+-                _ => {}
++        for pattern_index in 0..query.pattern_count() {
++            if query.start_byte_for_pattern(pattern_index) < locals_query_offset {
++                query.disable_pattern(pattern_index);
+             }
+         }
+-
+-        // let highlight_indices = vec![None; query.capture_names().len()];
+         let capture_names = query
+             .capture_names()
+             .iter()
+             .map(|&name| SharedString::from(name.to_string()))
+             .collect();
+-
+-        Ok(Self {
+-            language: config.name.clone(),
+-            query: Some(query),
++        Ok(LanguageQueries {
++            query,
+             capture_names,
+-            injections_query,
+-
+-            locals_pattern_index,
+-            highlights_pattern_index,
+-            non_local_variable_patterns,
+-            local_scope_capture_index,
+-            local_def_capture_index,
+-            local_def_value_capture_index,
+-            local_ref_capture_index,
+-            text: Rope::new(),
+-            parser,
+-            tree: None,
+-            injection_layers: Mutex::default(),
+-            deferred_injections: Mutex::default(),
+-            deferred_injection_timeout: None,
+-            combined_entries: HashMap::new(),
+-            injections_complete: false,
+-            combined_truncated: false,
+-            has_guarded_pattern_layer: false,
+-            max_deferred_match_lead: 0,
+-            pending_dirty_ranges: Vec::new(),
+-            registry_generation: LanguageRegistry::singleton().generation(),
+-            generation: AtomicU64::new(0),
+-            scratch: Mutex::default(),
++            injections,
+         })
+     }
+ 
+@@ -1544,7 +1545,7 @@
+         text: &Rope,
+         timeout: Option<Duration>,
+     ) -> bool {
+-        if self.text.eq(text) {
++        if self.text.eq(text) && !self.awaits_queries {
+             return true;
+         }
+         self.invalidate_cache();
+@@ -1632,6 +1633,9 @@
+ 
+         self.tree = Some(new_tree.clone());
+         self.text = text.clone();
++        if !self.receive_queries(timeout.map(|budget| start + budget)) {
++            return false;
++        }
+         // A bounded parse keeps the fixed per-layer budget; an unbounded one
+         // lets every layer run to completion like the host grammar.
+         let injection_timeout = timeout.map(|_| INJECTION_PARSE_TIMEOUT);
+@@ -1652,6 +1656,17 @@
+             query,
+             old_layers: self.reusable_injection_layers(),
+             registry_generation: self.registry_generation,
++        })
++    }
++
++    /// The same for a document whose queries have only just been compiled.
++    pub(crate) fn first_injection_parse_data(
++        queries: &LanguageQueries,
++    ) -> Option<InjectionParseData> {
++        Some(InjectionParseData {
++            query: queries.injections.clone()?,
++            old_layers: Vec::new(),
++            registry_generation: LanguageRegistry::singleton().generation(),
+         })
+     }
+ 
+@@ -1771,32 +1786,46 @@
+         })
+     }
+ 
++    /// Sets `timed_out` if the query of the language is not compiled by the
++    /// deadline.
+     fn resolve_injection_language(
+         language_name: &str,
+         query_cache: &mut HashMap<SharedString, Arc<CompiledHighlightQuery>>,
++        deadline: Option<Instant>,
++        timed_out: &Cell<bool>,
+     ) -> Option<(SharedString, Arc<CompiledHighlightQuery>)> {
+-        let config = LanguageRegistry::singleton().language(language_name)?;
+-        if let Some(query) = query_cache.get(&config.name) {
+-            return Some((config.name, query.clone()));
++        let registry = LanguageRegistry::singleton();
++        let generation = registry.generation();
++        let config = registry.language(language_name)?;
++        let name = config.name.clone();
++        if let Some(query) = query_cache.get(&name) {
++            return Some((name, query.clone()));
+         }
+ 
+-        let grammar = LanguageRegistry::singleton().grammar(language_name).ok()?;
+-        let query = match Query::new(&grammar, &config.highlights) {
+-            Ok(query) => Arc::new(CompiledHighlightQuery::new(query)),
+-            Err(error) => {
+-                tracing::error!(
+-                    "failed to build injection query for {:?}: {:?}",
+-                    config.name,
+-                    error
+-                );
+-                return None;
++        let grammar = registry.grammar(language_name).ok()?;
++        let query = INJECTED_QUERIES.get(&name, generation, deadline, move || {
++            match Query::new(&grammar, &config.highlights) {
++                Ok(query) => Some(CompiledHighlightQuery::new(query)),
++                Err(error) => {
++                    tracing::error!(
++                        "failed to build injection query for {:?}: {:?}",
++                        config.name,
++                        error
++                    );
++                    None
++                }
+             }
++        });
++        let Some(query) = query else {
++            timed_out.set(true);
++            return None;
+         };
+-        query_cache.insert(config.name.clone(), query.clone());
+-        Some((config.name, query))
++        let query = query?;
++        query_cache.insert(name.clone(), query.clone());
++        Some((name, query))
+     }
+ 
+-    #[allow(clippy::type_complexity)]
++    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
+     fn resolve_match_language(
+         compiled: &CompiledInjectionsQuery,
+         query_match: &tree_sitter::QueryMatch<'_, '_>,
+@@ -1807,6 +1836,8 @@
+             Option<(SharedString, Arc<CompiledHighlightQuery>)>,
+         >,
+         pattern_resolved: &mut [Option<Option<(SharedString, Arc<CompiledHighlightQuery>)>>],
++        deadline: Option<Instant>,
++        timed_out: &Cell<bool>,
+     ) -> Option<(SharedString, Arc<CompiledHighlightQuery>)> {
+         let pattern = &compiled.patterns[query_match.pattern_index];
+         if let Some(static_lang) = &pattern.language {
+@@ -1816,7 +1847,12 @@
+             let resolved = if let Some(resolved) = resolved_languages.get(static_lang) {
+                 resolved.clone()
+             } else {
+-                let resolved = Self::resolve_injection_language(static_lang, highlight_queries);
++                let resolved = Self::resolve_injection_language(
++                    static_lang,
++                    highlight_queries,
++                    deadline,
++                    timed_out,
++                );
+                 resolved_languages.insert(static_lang.clone(), resolved.clone());
+                 resolved
+             };
+@@ -1832,7 +1868,12 @@
+         if let Some(resolved) = resolved_languages.get(&raw_language_name) {
+             resolved.clone()
+         } else {
+-            let resolved = Self::resolve_injection_language(&raw_language_name, highlight_queries);
++            let resolved = Self::resolve_injection_language(
++                &raw_language_name,
++                highlight_queries,
++                deadline,
++                timed_out,
++            );
+             resolved_languages.insert(raw_language_name, resolved.clone());
+             resolved
+         }
+@@ -1981,14 +2022,20 @@
+                 continue;
+             }
+ 
+-            let Some((language_name, highlight_query)) = Self::resolve_match_language(
++            let resolved = Self::resolve_match_language(
+                 compiled,
+                 query_match,
+                 text,
+                 &mut highlight_queries,
+                 &mut resolved_languages,
+                 &mut pattern_resolved,
+-            ) else {
++                query_budget.map(|budget| total_start + budget),
++                &query_timed_out,
++            );
++            if query_timed_out.get() {
++                break;
++            }
++            let Some((language_name, highlight_query)) = resolved else {
+                 continue;
+             };
+ 
+@@ -2820,14 +2867,20 @@
+                 let pattern = &compiled.patterns[query_match.pattern_index];
+                 let combined = pattern.combined;
+ 
+-                let Some((language_name, highlight_query)) = Self::resolve_match_language(
++                let resolved = Self::resolve_match_language(
+                     &compiled,
+                     query_match,
+                     &self.text,
+                     &mut highlight_queries,
+                     &mut resolved_languages,
+                     &mut pattern_resolved,
+-                ) else {
++                    query_budget.map(|budget| total_start + budget),
++                    &query_timed_out,
++                );
++                if query_timed_out.get() {
++                    break;
++                }
++                let Some((language_name, highlight_query)) = resolved else {
+                     continue;
+                 };
+ 
+@@ -3260,7 +3313,12 @@
+             return highlights;
+         };
+ 
+-        let Some(query) = &self.query else {
++        let Some(LanguageQueries {
++            query,
++            capture_names,
++            ..
++        }) = self.queries.as_deref()
++        else {
+             return highlights;
+         };
+ 
+@@ -3274,7 +3332,7 @@
+ 
+         while let Some(query_match) = matches.next() {
+             for cap in query_match.captures() {
+-                let Some(highlight_name) = self.capture_names.get(cap.index as usize) else {
++                let Some(highlight_name) = capture_names.get(cap.index as usize) else {
+                     continue;
+                 };
+ 
+@@ -3406,7 +3464,12 @@
+         let Some(tree) = &self.tree else {
+             return vec![(range.start..range.end, HighlightStyle::default())];
+         };
+-        let Some(query) = &self.query else {
++        let Some(LanguageQueries {
++            query,
++            capture_names,
++            ..
++        }) = self.queries.as_deref()
++        else {
+             return vec![(range.start..range.end, HighlightStyle::default())];
+         };
+ 
+@@ -3496,7 +3559,7 @@
+         cached_names.clear();
+         palette.clear();
+         capture_to_slot.clear();
+-        capture_to_slot.resize(self.capture_names.len(), 0);
++        capture_to_slot.resize(capture_names.len(), 0);
+ 
+         let mut boundary = FastCharBoundary::new(&self.text);
+ 
+@@ -3508,7 +3571,7 @@
+         while let Some(query_match) = matches.next() {
+             for cap in query_match.captures() {
+                 let cap_ix = cap.index as usize;
+-                let Some(highlight_name) = self.capture_names.get(cap_ix) else {
++                let Some(highlight_name) = capture_names.get(cap_ix) else {
+                     continue;
+                 };
+ 
+--- a/gpui-component/src/highlighter/input_adapter.rs
++++ b/gpui-component/src/highlighter/input_adapter.rs
+@@ -50,28 +50,59 @@
+     /// parse that misses the budget is restored as the empty placeholder
+     /// tree, so keying "first parse" off `tree()` would miss it.
+     parsed: Rc<Cell<bool>>,
++    /// Whether the buffer's text has reached the highlighter.
++    opened: bool,
+ }
+ 
+ impl TreeSitterInputHighlighter {
+     fn new(language: &str) -> Self {
+         Self {
+-            inner: Rc::new(RefCell::new(SyntaxHighlighter::new(language))),
++            inner: Rc::new(RefCell::new(SyntaxHighlighter::open(language))),
+             parse_task: Rc::new(RefCell::new(None)),
+             parsed: Rc::new(Cell::new(false)),
++            opened: false,
+         }
+     }
+ 
+-    /// The synchronous parse budget: the larger first-parse budget while no
+-    /// parse of the buffer has ever landed (including a retry before the
+-    /// background parse of a first parse that missed the budget lands, since
+-    /// that parse is cold too), the small edit budget once one has.
+-    fn parse_timeout(&self) -> Option<Duration> {
+-        let first_parse = !self.parsed.get();
+-        Some(if first_parse {
+-            FIRST_PARSE_TIMEOUT
+-        } else {
+-            SYNC_PARSE_TIMEOUT
+-        })
++    /// Bring the tree to `text`: at once if that is quick, otherwise in the
++    /// background. The larger first-parse budget is for the text the buffer
++    /// opens with, the small one for every edit.
++    fn update_tree(
++        &mut self,
++        edits: &[InputEdit],
++        text: &Rope,
++        folding: bool,
++        window: &mut gpui::Window,
++        cx: &mut gpui::Context<EditorState>,
++    ) {
++        let opening = !std::mem::replace(&mut self.opened, true);
++        let large = text.len() > SYNC_PARSE_MAX_BYTES;
++        let completed = {
++            let mut highlighter = self.inner.borrow_mut();
++            if !opening && !large && highlighter.text().eq(text) {
++                // The parse of this text has ended or is still to come.
++                return;
++            }
++            // An edit before the first parse has landed would have to do all
++            // of its work, so it leaves that to the background as well.
++            if large || !(opening || self.parsed.get()) {
++                if edits.is_empty() {
++                    highlighter.edit_tree(None, text);
++                }
++                for edit in edits {
++                    highlighter.edit_tree(Some(*edit), text);
++                }
++                false
++            } else {
++                let budget = if opening {
++                    FIRST_PARSE_TIMEOUT
++                } else {
++                    SYNC_PARSE_TIMEOUT
++                };
++                highlighter.update_edits(edits, text, Some(budget))
++            }
++        };
++        self.finish_update(completed, opening, text, folding, window, cx);
+     }
+ 
+     /// Settle after the edits reached the tree: drop a pending background
+@@ -79,6 +110,7 @@
+     fn finish_update(
+         &mut self,
+         completed: bool,
++        opening: bool,
+         text: &Rope,
+         folding: bool,
+         window: &mut gpui::Window,
+@@ -93,10 +125,9 @@
+         let highlighter = self.inner.clone();
+         let parse_task = self.parse_task.clone();
+         let parsed = self.parsed.clone();
+-        // The debounce exists to coalesce edits; a buffer's first parse has
+-        // nothing to coalesce, and paying it there delays the first colours
++        // The debounce exists to coalesce edits; the text a buffer opens with
++        // has nothing to coalesce, and paying it there delays the first colours
+         // by the full debounce for no benefit.
+-        let first_parse = !parsed.get();
+         let text = text.clone();
+         let text_for_apply = text.clone();
+         let cancel = Arc::new(AtomicBool::new(false));
+@@ -109,14 +140,14 @@
+                 }
+             }
+             let _cancel_guard = CancelOnDrop(cancel.clone());
+-            if !first_parse {
++            if !opening {
+                 cx.background_executor().timer(PARSE_DEBOUNCE).await;
+             }
+ 
+             // Capture the host tree and injection snapshot only after the
+             // debounce window settles, so rapid keystrokes cancelled before
+             // debounce never clone (or drop on the main thread) all syntax trees.
+-            let (language, old_tree, injection_data) = {
++            let (language, old_tree, injection_data, awaits_queries) = {
+                 let inner = highlighter.borrow();
+                 if !inner.text().eq(&text) {
+                     return;
+@@ -125,6 +156,7 @@
+                     inner.language().clone(),
+                     inner.tree().cloned(),
+                     inner.injection_parse_data(),
++                    inner.awaits_queries(),
+                 )
+             };
+ 
+@@ -151,6 +183,15 @@
+                     if parse_cancel.load(Ordering::Relaxed) {
+                         return None;
+                     }
++                    // They are compiled while the text is parsed.
++                    let queries = awaits_queries
++                        .then(|| SyntaxHighlighter::language_queries(&language, None).flatten());
++                    let injection_data = match &queries {
++                        Some(queries) => queries
++                            .as_deref()
++                            .and_then(SyntaxHighlighter::first_injection_parse_data),
++                        None => injection_data,
++                    };
+                     let host_changed_ranges = old_tree
+                         .as_ref()
+                         .map(|old| collect_changed_ranges(old, &tree))
+@@ -176,14 +217,18 @@
+                     } else {
+                         Vec::new()
+                     };
+-                    Some((tree, injections, folds))
++                    Some((queries, tree, injections, folds))
+                 })
+                 .await;
+ 
+-            if let Some((tree, injections, folds)) = result {
+-                highlighter
+-                    .borrow_mut()
+-                    .apply_background_tree(tree, &text_for_apply, injections);
++            if let Some((queries, tree, injections, folds)) = result {
++                {
++                    let mut highlighter = highlighter.borrow_mut();
++                    if let Some(queries) = queries {
++                        highlighter.set_queries(queries);
++                    }
++                    highlighter.apply_background_tree(tree, &text_for_apply, injections);
++                }
+                 parsed.set(true);
+                 let _ = entity.update(cx, |state, cx| {
+                     state.apply_highlighter_fold_candidates(folds, cx);
+@@ -219,17 +264,7 @@
+         cx: &mut gpui::Context<EditorState>,
+     ) {
+         let edit = edit.map(to_tree_sitter_edit);
+-        let timeout = self.parse_timeout();
+-        let completed = {
+-            let mut highlighter = self.inner.borrow_mut();
+-            if text.len() > SYNC_PARSE_MAX_BYTES {
+-                highlighter.edit_tree(edit, text);
+-                false
+-            } else {
+-                highlighter.update(edit, text, timeout)
+-            }
+-        };
+-        self.finish_update(completed, text, folding, window, cx);
++        self.update_tree(edit.as_slice(), text, folding, window, cx);
+     }
+ 
+     fn update_batch(
+@@ -246,19 +281,7 @@
+             .iter()
+             .map(|(edit, _)| to_tree_sitter_edit(*edit))
+             .collect();
+-        let timeout = self.parse_timeout();
+-        let completed = {
+-            let mut highlighter = self.inner.borrow_mut();
+-            if text.len() > SYNC_PARSE_MAX_BYTES {
+-                for edit in edits {
+-                    highlighter.edit_tree(Some(edit), text);
+-                }
+-                false
+-            } else {
+-                highlighter.update_edits(&edits, text, timeout)
+-            }
+-        };
+-        self.finish_update(completed, text, folding, window, cx);
++        self.update_tree(&edits, text, folding, window, cx);
+     }
+ 
+     fn styles(

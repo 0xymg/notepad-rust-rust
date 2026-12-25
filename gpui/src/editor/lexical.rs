@@ -15,6 +15,9 @@ use std::borrow::Cow;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 mod rules;
+// Used by the staged highlighter.
+#[cfg(test)]
+mod shared;
 pub(super) mod structure;
 mod styled;
 

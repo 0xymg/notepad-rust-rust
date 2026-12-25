@@ -696,6 +696,29 @@ mod grammar_tests {
         }
     }
 
+    // The editor opens a document without waiting for the queries of its language.
+    #[test]
+    fn a_document_opened_without_queries_gets_the_same_colors() {
+        let theme = HighlightTheme::default_dark();
+        for (id, code) in [
+            ("rust", "fn main() { println!(\"{}\", 1 + 2); }\n"),
+            ("typescript", "const city: string = `İzmir ${1 + 2}`;\n"),
+            ("erb", "<p><% if @user %><%= @user %><% end %></p>\n"),
+            ("markdown", "# İzmir\n\n```python\ndef city(): pass\n```\n"),
+        ] {
+            let all = 0..code.len();
+            let mut opened = SyntaxHighlighter::open(id);
+            let start = Rope::from(&code[..code.len() - 1]);
+            opened.update(None, &start, Some(std::time::Duration::ZERO));
+            assert!(opened.update(None, &Rope::from(code), None));
+            let mut full = SyntaxHighlighter::new(id);
+            assert!(full.update(None, &Rope::from(code), None));
+            let styles = full.styles(&all, theme.as_ref());
+            assert!(styles.iter().any(|(_, s)| s.color.is_some()), "{id}");
+            assert_eq!(opened.styles(&all, theme.as_ref()), styles, "{id}");
+        }
+    }
+
     #[test]
     fn plaintext_skips_tree_creation() {
         let mut highlighter = SyntaxHighlighter::new(PLAIN);

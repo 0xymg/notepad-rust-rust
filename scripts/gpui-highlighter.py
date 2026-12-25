@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shutil
+import subprocess
 
 stage = Path(__file__).resolve().parents[1] / "target/gpui-compat"
 registry = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "registry/src"
@@ -12,7 +13,10 @@ dest = stage / "gpui-component"
 marker = dest / ".ready"
 graphql = Path(__file__).with_name("graphql-highlights.scm")
 syntect = Path(__file__).resolve().parents[1] / "gpui/src/editor/lexical/syntect.rs"
-signature = Path(__file__).read_bytes() + graphql.read_bytes() + syntect.read_bytes()
+shared = syntect.with_name("shared.rs")
+queries_patch = (Path(__file__).with_name("patches") / "gpui-component-queries.patch").read_bytes()
+signature = (Path(__file__).read_bytes() + graphql.read_bytes() + syntect.read_bytes()
+             + shared.read_bytes() + queries_patch)
 
 
 def replace_once(path, before, after):
@@ -27,6 +31,12 @@ if not marker.exists() or marker.read_bytes() != signature:
     shutil.copytree(source, dest, dirs_exist_ok=True)
     base = dest / "src/highlighter"
     module = base / "mod.rs"
+    # Compile the queries of a language once for all documents, and never on the main thread.
+    # The original does it for every document, and for embedded languages with every key until
+    # a parse has landed. Such a parse used to be started by every key as well.
+    subprocess.run(["/usr/bin/patch", "-f", "-s", "-F0", "-p2"], cwd=dest,
+                   input=queries_patch, check=True)
+    shutil.copyfile(shared, base / "nrr_shared.rs")
     # Compile Syntect alongside Tree-sitter. Keep the default adapter unchanged.
     replace_once(module, '''#[cfg(all(feature = "syntect", not(feature = "tree-sitter")))]
 mod syntect_backend;''', '''#[cfg(feature = "syntect")]
@@ -34,6 +44,8 @@ mod syntect_backend;''', '''#[cfg(feature = "syntect")]
 mod syntect_backend;''')
     with module.open("a") as out:
         out.write("""
+#[cfg(feature = "tree-sitter")]
+mod nrr_shared;
 #[cfg(feature = "tree-sitter")]
 pub fn tree_sitter_factory() -> gpui_base::input::InputHighlighterFactory {
     input_highlighter_factory()
