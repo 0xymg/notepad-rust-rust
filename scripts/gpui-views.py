@@ -104,6 +104,18 @@ if not marker.exists() or marker.read_bytes() != signature:
     pub fn nrr_set_palette(&mut self, read: fn() -> [Option<u32>; 9]) {
         self.nrr_palette = Some(read);
     }
+
+    // Selects a match of a search. It has its own colors until the selection
+    // changes, and shows them while a search field has the focus.
+    pub fn nrr_select_found(&mut self, range: std::ops::Range<usize>, reversed: bool, cx: &mut Context<Self>) {
+        self.set_selected_range_with_direction(range, reversed, cx);
+        self.nrr_found = Some(self.selected_range()).filter(|range| !range.is_empty());
+    }
+
+    pub fn nrr_found(&self) -> Option<std::ops::Range<usize>> {
+        self.nrr_found.clone().filter(|found| self.selections.is_single() && self.selected_range() == *found)
+    }
+
     pub fn nrr_set_display(&mut self, width:u8, column:u16, cx:&mut Context<Self>) {
         self.nrr_caret_width = width.clamp(1,4);
         self.nrr_edge = column;
@@ -236,6 +248,7 @@ if not marker.exists() or marker.read_bytes() != signature:
     pub(super) nrr_caret_width: u8,
     pub(super) nrr_palette: Option<fn() -> [Option<u32>; 9]>,
     pub(super) nrr_edge: u16,
+    pub(super) nrr_found: Option<std::ops::Range<usize>>,
     nrr_pairs: Option<crate::input::LanguageConfig>,
     nrr_closer: Option<fn(&ropey::Rope, usize) -> Option<String>>,
     pub(crate) text_align: TextAlign,""")
@@ -246,6 +259,7 @@ if not marker.exists() or marker.read_bytes() != signature:
             nrr_caret_width: 1,
             nrr_palette: None,
             nrr_edge: 0,
+            nrr_found: None,
             nrr_pairs: None,
             nrr_closer: None,
             text_align: TextAlign::Left,""")
@@ -362,6 +376,35 @@ if not marker.exists() or marker.read_bytes() != signature:
                 ));
             }
             // Paint indent guides
+"""),
+        # The match a search selected: dark text on yellow in every theme.
+        ("        let state = self.state.read(cx);\n        let text = &state.text;\n        let is_multi_line = state.is_multi_line();\n\n        let (mut highlighter, diagnostics)", """
+        let state = self.state.read(cx);
+        let nrr_found: Vec<_> = (state.nrr_found().into_iter())
+            .map(|range| crate::input::TextDecoration::new(range, HighlightStyle {
+                color: Some(gpui::rgb(0x1c1c1e).into()),
+                ..Default::default()
+            }))
+            .collect();
+        let text = &state.text;
+        let is_multi_line = state.is_multi_line();
+
+        let (mut highlighter, diagnostics)"""),
+        ("                        Vec::new(),\n                        state.extras.decoration_layers().into_iter(),",
+         "                        Vec::new(),\n                        std::iter::once(&nrr_found[..]).chain(state.extras.decoration_layers()),"),
+        ("                styles,\n                state.extras.decoration_layers().into_iter(),",
+         "                styles,\n                std::iter::once(&nrr_found[..]).chain(state.extras.decoration_layers()),"),
+        ("        if !state.has_selection_focus(window, cx) {\n            return vec![];",
+         "        if !state.has_selection_focus(window, cx) && state.nrr_found().is_none() {\n            return vec![];"),
+        ("            state.prepaint_caret_geometry = caret_geometry;\n",
+         "            state.prepaint_caret_geometry = caret_geometry;\n            state.nrr_found = state.nrr_found();\n"),
+        ("            // Paint selections\n", """
+            if self.state.read(cx).nrr_found().is_some() {
+                for path in prepaint.selection_paths.drain(..) {
+                    window.paint_path(path, gpui::rgb(0xffd60a));
+                }
+            }
+            // Paint selections
 """),
         ("text_width - RIGHT_MARGIN)\n    }",
          "text_width - nrr_paint::margin(state.nrr_symbols))\n    }"),

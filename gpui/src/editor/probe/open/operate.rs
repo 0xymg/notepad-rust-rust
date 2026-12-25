@@ -101,8 +101,8 @@ impl Work {
             move |cx| {
                 let message = seen.read(cx).probe_message()?;
                 let state = editor.read(cx);
-                let selected = state.text().slice(state.selected_range()).to_string();
-                Some(message == expected || selected == expected)
+                let found = state.nrr_found().map(|range| state.text().slice(range));
+                Some(message == expected || found.is_some_and(|text| text == *expected))
             },
         )
         .await;

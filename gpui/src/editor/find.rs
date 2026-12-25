@@ -982,7 +982,7 @@ impl Pad {
                             let line =
                                 tab.editor.read(cx).text().offset_to_point(range.start).row + 1;
                             tab.editor
-                                .update(cx, |state, cx| state.set_selected_range(range, cx));
+                                .update(cx, |state, cx| state.nrr_select_found(range, false, cx));
                             captured = Some((tab.editor.clone(), false));
                             format!("Match on line {line}")
                         } else {
@@ -1085,7 +1085,7 @@ impl Pad {
                                     state.set_selected_range(range, cx);
                                     state.replace(output, w, cx);
                                     if let Some(range) = next {
-                                        state.set_selected_range(range, cx);
+                                        state.nrr_select_found(range, false, cx);
                                         advanced = true;
                                     } else if action == SearchAction::ReplaceOne && backward {
                                         state.set_selected_range(start..start, cx);
@@ -1255,7 +1255,7 @@ impl Pad {
             && text.offset_to_position(hit.range.start).line as usize + 1 == hit.line
         {
             t.editor.update(cx, |state, cx| {
-                state.set_selected_range(hit.range.clone(), cx)
+                state.nrr_select_found(hit.range.clone(), false, cx)
             });
         } else {
             self.status = "Result moved or outside the current page".into();

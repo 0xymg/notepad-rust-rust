@@ -256,7 +256,7 @@ impl Pad {
                             let focus = panel.extra.as_ref().map(|extra| extra.focus().clone());
                             tab.editor.update(cx, |state, cx| {
                                 state.set_selection_focus(focus, cx);
-                                state.set_selected_range_with_direction(next, backward, cx)
+                                state.nrr_select_found(next, backward, cx)
                             });
                             match (&panel.extra, highlights) {
                                 (Some(Extra::Incremental { preview, .. }), Some(Ok(ranges))) => {

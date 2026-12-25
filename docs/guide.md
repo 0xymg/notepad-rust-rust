@@ -553,6 +553,8 @@ In windows narrower than 600 points, the search fields sit above the options and
 
 Press **⌘F** for Find, **⌥⌘F** for Replace or **⇧⌘F** for Advanced Find. All three open the same movable panel. Switch tabs to keep the current search text. Drag its title bar to reveal the match underneath. Escape closes the panel.
 
+The match a search selects is highlighted in yellow. It stays visible while you type in a search field or go through the results, until you move the caret or select something else.
+
 The arrows beside Find, Replace, Filters and Directory recall up to 20 entries per field, each up to 8 KiB. History is shared between windows in memory and cleared when you quit. Use the transfer menu to swap the fields or copy text in either direction. Turn on **Two find buttons** for separate backward and forward buttons. With **Transparency** enabled, set opacity from 20% to 100%.
 
 | Tab | How to use it |

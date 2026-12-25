@@ -287,7 +287,7 @@ impl Pad {
                             range.start < original.start
                         };
                         editor.update(cx, |state, cx| {
-                            state.set_selected_range_with_direction(range, backward, cx);
+                            state.nrr_select_found(range, backward, cx);
                             state.focus(w, cx);
                         });
                         pad.status = if wrapped {

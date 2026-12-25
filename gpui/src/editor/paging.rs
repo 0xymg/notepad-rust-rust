@@ -319,7 +319,7 @@ impl Pad {
                                 if let Some((range, _)) = &selection {
                                     let position = state.text().offset_to_position(range.start);
                                     state.set_cursor_position(position, w, cx);
-                                    state.set_selected_range(range.clone(), cx);
+                                    state.nrr_select_found(range.clone(), false, cx);
                                 } else {
                                     state.set_cursor_position(input::Position::new(0, 0), w, cx);
                                 }
