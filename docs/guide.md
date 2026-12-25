@@ -163,7 +163,7 @@ If the list contains only betas or candidates for another version, a manual RC c
 
 For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.47` and upload both `NotepadRR-0.9.47-68-arm64-notarized.dmg` and the matching `.dmg.sha256` file, substituting the release version and build number. Upload the same pair ending in `-x86_64-notarized.dmg` for Intel Macs. For Linux, upload everything that [`scripts/package-linux.sh`](#building-linux-packages) writes for both processors. The editor there looks for its AppImage and the checksum. The checker waits for a nonempty uploaded pair with the same build and version for the processor it was built for. Local and intermediate signed images do not trigger a banner. This checks availability only. Verify the downloaded image separately. The checker accepts tags with or without a leading `v` and ignores drafts. Mark a candidate such as `v1.0.0-rc.1` as a prerelease on GitHub. Publish a stable version with a matching numeric tag and the prerelease flag off. The Releases button provides a manual link if the check fails or no release exists. Pushing a commit or a tag alone does not trigger a notification.
 
-Then raise `version` and the `sha256` of both images in the [Homebrew tap](https://github.com/0xymg/homebrew-tap/blob/main/Casks/notepadrr.rb), so that `brew upgrade` finds the release.
+Then raise `version` and every `sha256` in the [Homebrew tap](https://github.com/0xymg/homebrew-tap/blob/main/Casks/notepadrr.rb), so that `brew upgrade` finds the release. Publish the Debian and RPM packages in [their repositories](#building-linux-packages).
 
 ## Finder integration
 
@@ -354,10 +354,22 @@ NRR_ARCH=x86_64 scripts/package-linux.sh
 `scripts/linux-repository.sh` turns the packages into repositories for `apt`, `dnf` and `zypper`, signed with your GPG key. It needs `apt-utils`, `createrepo-c`, `gpg` and `rpm`. Give it the name of the key, the address where people will find the folder, a new folder and the packages:
 
 ```sh
-scripts/linux-repository.sh KEY https://example.com/linux target/linux-repository dist/NotepadRR-*-linux-*.{deb,rpm}
+scripts/linux-repository.sh KEY https://0xymg.github.io/linux-packages target/linux-repository dist/NotepadRR-*-linux-*.{deb,rpm}
 ```
 
 A web server can offer the folder as it is. It has one file for each kind of system: `notepadrr.sources` belongs in `/etc/apt/sources.list.d` and `notepadrr.repo` in `/etc/yum.repos.d`, or give its address to `zypper addrepo`.
+
+The releases are in [linux-packages](https://github.com/0xymg/linux-packages). Its branch `gh-pages` is the website. To publish a version, replace the folder there. The branch keeps a single commit, as the packages of a version take about 75 MB:
+
+```sh
+git clone --branch gh-pages https://github.com/0xymg/linux-packages.git target/linux-packages
+cd target/linux-packages
+rm -rf apt rpm
+cp -R ../linux-repository/. .
+git add --all
+git commit --amend --no-edit
+git push --force
+```
 
 ### Monitoring and large files
 
