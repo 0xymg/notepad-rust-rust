@@ -39,8 +39,9 @@ nrr --new-window --goto 42 gpui/src/main.rs
 
 NotepadRR runs on Wayland and X11 desktops with glibc 2.35 or later, such as Ubuntu 22.04, Debian 12 and Fedora 36. It draws with Vulkan or OpenGL ES. Without a graphics driver, as in some virtual machines, it draws in software. Vulkan software drivers are in `mesa-vulkan-drivers`.
 
-- **Debian and Ubuntu:** install the package with `sudo apt install ./NotepadRR-VERSION-linux-ARCH.deb`. It includes the `nrr` command.
-- **Fedora:** install the package with `sudo dnf install ./NotepadRR-VERSION-linux-ARCH.rpm`. On openSUSE, use `sudo zypper install --allow-unsigned-rpm` with the same file.
+- **Debian and Ubuntu:** install the package from the [release](https://github.com/0xymg/notepadrr/releases) with `sudo apt install ./NotepadRR-VERSION-linux-ARCH.deb`. It includes the `nrr` command.
+- **Fedora and openSUSE:** run `sudo dnf install ./NotepadRR-VERSION-linux-ARCH.rpm`. On openSUSE, use `sudo zypper install --allow-unsigned-rpm` with the same file.
+- **Homebrew:** run `brew install 0xymg/tap/notepadrr`.
 - **Other distributions:** make the AppImage executable and run it. For the `nrr` command, choose **Settings → Install nrr Command…** and keep the AppImage where it is.
 
 Ctrl takes the place of ⌘ and ⌃, and Alt that of ⌥. The menus and the Shortcut Mapper show the keys of your system. Some differ because desktops use them for themselves or have another custom.
@@ -171,7 +172,7 @@ The Finder extension includes the editor's built-in filename extensions. It chec
 
 If shortcuts disappear after an upgrade, run `python3 scripts/check-installation.py` from the project directory in Terminal. Optionally pass the installed app path. The check verifies the bundle and reports the preferred Finder and Quick Look registrations and any additional copies. It changes no settings. A connection error leaves registration unverified.
 
-To check a specific installation, run `python3 scripts/check-installation.py --expect 1.0.0-rc.2 82` with the release and build you copied. The check stops if a different build is installed. It also reports an outdated extension version when PlugInKit supplies one. A second registration alone is informational if the correct copy is preferred.
+To check a specific installation, run `python3 scripts/check-installation.py --expect 1.0.0-rc.3 83` with the release and build you copied. The check stops if a different build is installed. It also reports an outdated extension version when PlugInKit supplies one. A second registration alone is informational if the correct copy is preferred.
 
 If you open NotepadRR from its disk image, a read-only volume or a temporary macOS App Translocation folder, choose **Continue Editing** to use the editor. You can search file associations and see current defaults. To change them or configure Finder, copy the app to Applications, quit the temporary copy, eject the installer and open the installed copy.
 

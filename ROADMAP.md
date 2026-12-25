@@ -1,8 +1,18 @@
 # NotepadRR release plan
 
-**Release candidate** [1.0.0-rc.2](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.2) · Apple Silicon · macOS 14+ · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
+**Release candidate** [1.0.0-rc.3](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.3) · macOS 14+ on Apple Silicon and Intel · Linux · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
 
 [Early milestones](#early-milestones) · [Detailed checklist](#0937--search-and-replacement) · [Verification log](#verification-log) · [Changelog](CHANGELOG.md)
+
+## 1.0.0-rc.3 — Linux, Intel Macs and large files
+
+- [x] Run the editor on Linux with Wayland and X11. Package it for Debian, Ubuntu, Fedora and openSUSE and as an AppImage, for x86_64 and arm64. See [the differences from the Mac](docs/guide.md#linux).
+- [ ] Offer the Linux packages in [signed repositories](https://github.com/0xymg/linux-packages) for apt, dnf and zypper.
+- [x] Build for Intel Macs, with a disk image and update notices of their own.
+- [x] Open, edit, search, save and recover large documents with less memory and shorter pauses. See the [results](docs/performance/OPTIMIZATION_RESULTS.md) and the [regression report](docs/performance/REGRESSION_REPORT.md).
+- [x] Tell a changed tag from a changed file, clear the unsaved mark when Undo reaches the saved text and let ranges of files above 128 MiB be edited.
+- [x] Start with a blank text document, show tooltips at once and put the line and column on the left of a simpler status bar.
+- [x] Sign both disk images with Developer ID, attach the Apple notarization tickets and check them with Gatekeeper.
 
 ## 1.0.0-rc.2 — Startup and Terminal
 
@@ -15,7 +25,8 @@
 
 - [ ] **Data integrity** — Recheck interrupted recovery, large-file writes and rollback with limited free space ([#16](https://github.com/0xymg/notepadrr/issues/16)). A reproducible lost edit, corrupted save or crash blocks release.
 - [ ] **Installation** — Test a clean install and an RC1 upgrade. Check Finder, Quick Look, file associations and first-launch CLI setup with an existing command ([#19](https://github.com/0xymg/notepadrr/issues/19)).
-- [ ] **Performance** — Repeat the [interactive checks](docs/parity.md#terminal-and-startup-checks-for-rc2) with a physical keyboard, input source changes and IME composition. The diagnostic median was 176 ms to the first callback and 252 ms through the first verified edit. The 100 ms first-callback target remains open ([#20](https://github.com/0xymg/notepadrr/issues/20)).
+- [ ] **Performance** — Repeat the [interactive checks](docs/parity.md#terminal-and-startup-checks-for-rc2) with a physical keyboard, input source changes and IME composition. The diagnostic median is 198 ms to the first callback and 272 ms through the first verified edit. The 100 ms first-callback target remains open, since a window made with AppKit alone takes about 130 ms ([#20](https://github.com/0xymg/notepadrr/issues/20)).
+- [ ] **New platforms** — Collect results from Intel Macs, whose build has only run under Rosetta, and from Linux desktops with a graphics driver, KDE and input methods. The Linux build has only run in virtual machines.
 - [ ] **Compatibility** — Record the remaining cross-application and UI results in the [community checks](#community-checks-for-the-stable-release) below.
 - [ ] **Distribution** — Verify the final signed app and extensions, notarization, Gatekeeper, downloads and update channels again for the stable release.
 
@@ -390,6 +401,7 @@ The reproduction cases above establish the starting behavior. Append a row for e
 | A05, Q01, Q03, R02, R03 partial | 78 | Rust 1.95.0 and Xcode 27.3 on Apple Silicon | 139 core, 300 editor and 2 grammar tests passed. The separate 1 GiB test, 272 reduced editor tests plus 2 grammar tests, three benchmarks and local HTTPS checks passed. Verified 394 Finder associations, Quick Look, document actions, CLI and temporary profile upgrades from 68, 75 and 77. Cross-board transfer requires a graphical pasteboard server. |
 | Q03 | 78 | `discard_confirmation_expires_when_any_window_changes` | Check the window set, document identities, tab and project revisions and pending work again after the discard prompt. The test covers stale revisions, changed windows and busy state. A live multi-window prompt check is still useful. |
 | RC2, Q02 and Q03 partial | [Startup and Terminal](https://github.com/0xymg/notepadrr/commit/acdc90b) · 2026-12-22 | Rust and GPUI suites, CLI, Finder, Quick Look, print and PDF, local HTTPS feed, installation and benchmark tests | Passed 144 core and upgrade checks, 308 editor checks and two grammar tests including the separately run cases. The 1 GiB edit and rollback from RC2 to a local RC1 copy passed in isolation. Finder checked 394 extensions. Live cross-board transfer still needs a pasteboard server. |
+| RC3, Q01–Q03 and R02 partial | 83 · 2026-12-25 | Rust and GPUI suites on macOS, on macOS for Intel under Rosetta and on Ubuntu, CLI, Finder, Quick Look, print and PDF, installation, upgrade and benchmark tests, [regression report](docs/performance/REGRESSION_REPORT.md) | Passed 154 core tests, including the 1 GiB edit, 322 editor and grammar tests and 287 in the reduced editor. The Intel build passed the core and editor tests and the CLI, Finder and Quick Look checks. On Ubuntu 158 core and 333 editor and grammar tests passed. Apple accepted both disk images. The upgrade from RC2 and the rollback passed in isolation with the final arm64 image. An Intel Mac, a Linux desktop with a graphics driver, KDE and input methods remain open. |
 
 [preRC68]: https://github.com/0xymg/notepadrr/commit/50ff02ada39d1b99692dc396b0ba8063b5a13dda
 [build68]: https://github.com/0xymg/notepadrr/commit/adbba9a4cb6337c5b1adf2cb0be755e0d3cc38c1

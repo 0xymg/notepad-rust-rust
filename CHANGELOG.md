@@ -2,7 +2,7 @@
 
 [Download NotepadRR](https://github.com/0xymg/notepadrr/releases) · [Roadmap](ROADMAP.md)
 
-## Unreleased
+## 1.0.0-rc.3
 
 - NotepadRR runs on Linux with Wayland or X11, as a Debian or RPM package or an AppImage for arm64 and x86_64. The [guide](docs/guide.md#linux) lists the differences from the Mac.
 - NotepadRR runs on Intel Macs with macOS 14 or later. They have their own disk image, and each app only offers updates for its own processor.
