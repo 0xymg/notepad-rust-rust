@@ -67,12 +67,12 @@ use paging::Direction;
 mod session;
 
 pub(crate) enum WindowSource {
-    Startup(session::Startup),
+    Startup(Box<session::Startup>),
     Parent(Entity<Pad>),
 }
 
 pub(crate) fn prepare_startup(executor: &BackgroundExecutor) -> WindowSource {
-    WindowSource::Startup(session::Startup::begin(executor))
+    WindowSource::Startup(Box::new(session::Startup::begin(executor)))
 }
 
 use super::Quit;
@@ -946,7 +946,7 @@ impl Pad {
                     pad.load_macro_library(cx);
                 }
             }
-            WindowSource::Startup(startup) => pad.restore(startup, window, cx),
+            WindowSource::Startup(startup) => pad.restore(*startup, window, cx),
         }
         Self::watch_file(window, cx);
         let view = cx.weak_entity();
