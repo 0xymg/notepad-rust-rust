@@ -51,6 +51,19 @@ pub fn decode(bytes: &[u8], hint: &str) -> Result<(String, String)> {
     Ok((decode_body(&bytes[bom..], name)?, name.into()))
 }
 
+/// Decode a buffer the caller no longer needs. UTF-8 keeps the same allocation,
+/// so a large document never exists as raw bytes and text at the same time.
+fn decode_owned(bytes: Vec<u8>, name: &str) -> Result<String> {
+    if !matches!(name, "UTF-8" | "UTF-8 BOM") {
+        return decode_body(&bytes, name);
+    }
+    let text = String::from_utf8(bytes).map_err(|_| "Unknown encoding")?;
+    if text.contains('\0') {
+        return Err("Binary data or embedded NUL".into());
+    }
+    Ok(text)
+}
+
 pub(crate) fn decode_body(bytes: &[u8], name: &str) -> Result<String> {
     let text = if let Some(codec) = Utf16::for_encoding(name) {
         if !bytes.len().is_multiple_of(2) {
@@ -416,15 +429,16 @@ pub(crate) fn load_text(
             if Utf16::for_encoding(name).is_none() && !matches!(name, "UTF-8" | "UTF-8 BOM") {
                 return Err("Large-file editing requires UTF-8 or UTF-16".into());
             }
-            let mut data = vec![0; size as usize];
-            file.read_exact_at(&mut data, 0)?;
-            decode_body(&data[bom..], name)?
+            let mut data = vec![0; size as usize - bom];
+            file.read_exact_at(&mut data, bom as u64)?;
+            decode_owned(data, name)?
         }
         OpenMode::Auto(_) => {
-            let mut data = Vec::new();
-            let mut run = 0;
+            // The mark counts toward the first line but never enters the text buffer.
+            let mut left = size - bom as u64;
+            let mut data = Vec::with_capacity(left as usize);
+            let mut run = bom;
             let mut buf = [0; PAGE];
-            let mut left = size;
             let utf16 = Utf16::for_encoding(name);
             while left != 0 && run < LONG_LINE {
                 let n = left.min(PAGE as u64) as usize;
@@ -457,7 +471,7 @@ pub(crate) fn load_text(
             if run >= LONG_LINE {
                 read_page(0)?
             } else {
-                decode_body(&data[bom..], name)?
+                decode_owned(data, name)?
             }
         }
     };
@@ -498,6 +512,54 @@ pub fn load(path: &Path, hint: &str, offset: Option<u64>) -> Result<Value> {
         info["next"] = json!(range.end);
     }
     Ok(info)
+}
+
+#[test]
+fn owned_loads_match_borrowed_decoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.txt");
+    // Put multi-byte characters across the 64 KiB read boundary, with and without a mark.
+    let long = format!(
+        "{}\n{}🤗λ\r\nend",
+        "a".repeat(PAGE / 2),
+        "b".repeat(PAGE / 2 - 3)
+    );
+    let mut cases: Vec<Vec<u8>> = ["", "a\rb", "İ\r\nλ", &long]
+        .iter()
+        .flat_map(|text| {
+            ["UTF-8", "UTF-8 BOM", "UTF-16 LE", "UTF-16 BE"].map(|name| encode(text, name).unwrap())
+        })
+        .collect();
+    cases.extend([
+        b"bad\xff".to_vec(),
+        b"nul\0".to_vec(),
+        b"\xef\xbb\xbf\0".to_vec(),
+        b"\xff\xfea".to_vec(),
+    ]);
+    for bytes in cases {
+        fs::write(&path, &bytes).unwrap();
+        let expected = decode(&bytes, "").map_err(|e| e.to_string());
+        for mode in [OpenMode::Auto(LIMIT), OpenMode::EditLarge] {
+            let got = load_text(&path, "", mode, None)
+                .map(|file| {
+                    assert!(file.range.is_none());
+                    (file.text, file.encoding)
+                })
+                .map_err(|e| e.to_string());
+            assert_eq!(got, expected);
+        }
+    }
+}
+
+#[test]
+fn long_line_limit_includes_the_byte_order_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("line.txt");
+    for (len, paged) in [(LONG_LINE - 4, false), (LONG_LINE - 3, true)] {
+        fs::write(&path, encode(&"x".repeat(len), "UTF-8 BOM").unwrap()).unwrap();
+        let file = load_text(&path, "", OpenMode::Auto(LIMIT), None).unwrap();
+        assert_eq!(file.range.is_some(), paged);
+    }
 }
 
 #[test]
