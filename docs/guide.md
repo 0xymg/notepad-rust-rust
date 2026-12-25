@@ -40,6 +40,7 @@ nrr --new-window --goto 42 gpui/src/main.rs
 NotepadRR runs on Wayland and X11 desktops with glibc 2.35 or later, such as Ubuntu 22.04, Debian 12 and Fedora 36. It draws with Vulkan or OpenGL ES. Without a graphics driver, as in some virtual machines, it draws in software. Vulkan software drivers are in `mesa-vulkan-drivers`.
 
 - **Debian and Ubuntu:** install the package with `sudo apt install ./NotepadRR-VERSION-linux-ARCH.deb`. It includes the `nrr` command.
+- **Fedora:** install the package with `sudo dnf install ./NotepadRR-VERSION-linux-ARCH.rpm`. On openSUSE, use `sudo zypper install --allow-unsigned-rpm` with the same file.
 - **Other distributions:** make the AppImage executable and run it. For the `nrr` command, choose **Settings → Install nrr Command…** and keep the AppImage where it is.
 
 Ctrl takes the place of ⌘ and ⌃, and Alt that of ⌥. The menus and the Shortcut Mapper show the keys of your system. Some differ because desktops use them for themselves or have another custom.
@@ -160,7 +161,7 @@ Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings �
 
 If the list contains only betas or candidates for another version, a manual RC check reports that no compatible release was found. If a newer release lacks its Mac installer or checksum, wait for the upload to finish and choose **Retry**. Neither case interrupts startup.
 
-For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.47` and upload both `NotepadRR-0.9.47-68-arm64-notarized.dmg` and the matching `.dmg.sha256` file, substituting the release version and build number. Upload the same pair ending in `-x86_64-notarized.dmg` for Intel Macs. The checker waits for a nonempty uploaded pair with the same build and version for the processor it was built for. Local and intermediate signed images do not trigger a banner. This checks availability only. Verify the downloaded image separately. The checker accepts tags with or without a leading `v` and ignores drafts. Mark a candidate such as `v1.0.0-rc.1` as a prerelease on GitHub. Publish a stable version with a matching numeric tag and the prerelease flag off. The Releases button provides a manual link if the check fails or no release exists. Pushing a commit or a tag alone does not trigger a notification.
+For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.47` and upload both `NotepadRR-0.9.47-68-arm64-notarized.dmg` and the matching `.dmg.sha256` file, substituting the release version and build number. Upload the same pair ending in `-x86_64-notarized.dmg` for Intel Macs. For Linux, upload everything that [`scripts/package-linux.sh`](#building-linux-packages) writes for both processors. The editor there looks for its AppImage and the checksum. The checker waits for a nonempty uploaded pair with the same build and version for the processor it was built for. Local and intermediate signed images do not trigger a banner. This checks availability only. Verify the downloaded image separately. The checker accepts tags with or without a leading `v` and ignores drafts. Mark a candidate such as `v1.0.0-rc.1` as a prerelease on GitHub. Publish a stable version with a matching numeric tag and the prerelease flag off. The Releases button provides a manual link if the check fails or no release exists. Pushing a commit or a tag alone does not trigger a notification.
 
 Then raise `version` and the `sha256` of both images in the [Homebrew tap](https://github.com/0xymg/homebrew-tap/blob/main/Casks/notepadrr.rb), so that `brew upgrade` finds the release.
 
@@ -332,11 +333,11 @@ The first window prepares Metal pipelines in parallel with AppKit startup. If th
 First [build the editor](../README.md#build-on-linux) on the oldest system that should run the packages. They need its version of glibc or a later one. The releases come from Ubuntu 22.04, where the packages need these tools:
 
 ```sh
-sudo apt install curl desktop-file-utils dpkg-dev librsvg2-bin patchelf squashfs-tools
+sudo apt install curl desktop-file-utils dpkg-dev librsvg2-bin patchelf rpm squashfs-tools
 scripts/package-linux.sh
 ```
 
-The script writes a Debian package, an AppImage and their checksums to `dist`. It downloads the [AppImage runtime](https://github.com/AppImage/type2-runtime) and verifies it. The AppImage has its own copies of the keyboard libraries of X11, which some Wayland desktops lack.
+The script writes a Debian package, an RPM package, an AppImage and their checksums to `dist`. It downloads the [AppImage runtime](https://github.com/AppImage/type2-runtime) and verifies it. The AppImage has its own copies of the keyboard libraries of X11, which some Wayland desktops lack.
 
 To build for another processor, set `NRR_ARCH` to `x86_64` or `arm64`. That takes its Rust target, C compiler and libraries, on arm64 for example:
 

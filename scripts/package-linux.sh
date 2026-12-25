@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the Debian package and the AppImage for Linux, or a diagnostic copy of the editor.
+# Build the Debian and RPM packages and the AppImage for Linux, or a diagnostic copy of the editor.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 id=me.ymg.notepadrr
@@ -50,7 +50,7 @@ if [[ "${1:-}" == --diagnostics ]]; then
     exit
 fi
 
-for tool in curl dpkg-deb dpkg-shlibdeps mksquashfs patchelf rsvg-convert desktop-file-validate; do
+for tool in curl dpkg-deb dpkg-shlibdeps mksquashfs patchelf rpmbuild rsvg-convert desktop-file-validate; do
     command -v "$tool" >/dev/null || { echo "Install $tool" >&2; exit 1; }
 done
 scripts/gpui.sh build --locked "${target[@]}"
@@ -62,6 +62,8 @@ if [[ $arch == "$host" ]]; then
     fi
 fi
 
+# Debian and RPM sort 1.0.0~rc.2 before 1.0.0.
+release=${version/-rc./~rc.}
 mkdir -p target dist
 stage=$(mktemp -d "$PWD/target/linux-XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -74,7 +76,7 @@ ln -s notepadrr "$usr/bin/nrr"
 install -D -m 644 "linux/$id.desktop" "$usr/share/applications/$id.desktop"
 desktop-file-validate "$usr/share/applications/$id.desktop"
 mkdir -p "$usr/share/metainfo"
-sed -e "s/@VERSION@/${version/-rc./~rc.}/" -e "s/@DATE@/$(date -u +%F)/" \
+sed -e "s/@VERSION@/$release/" -e "s/@DATE@/$(date -u +%F)/" \
     "linux/$id.metainfo.xml" > "$usr/share/metainfo/$id.metainfo.xml"
 icons=$usr/share/icons/hicolor
 install -D -m 644 assets/svg/AppIcon.svg "$icons/scalable/apps/$id.svg"
@@ -84,14 +86,17 @@ for size in 16 24 32 48 64 128 256 512; do
 done
 install -D -m 644 LICENSE "$usr/share/doc/notepadrr/copyright"
 
-# Debian sorts 1.0.0~rc.2 before 1.0.0.
+summary='text editor with the tabs, menus and tools of Notepad++'
+description='NotepadRR is a graphical editor for text files and source code. It has syntax
+highlighting for more than 170 languages, find and replace across folders,
+split views, macros and sessions, and it remembers unsaved text.'
 mkdir "$tree/DEBIAN" "$stage/debian"
 touch "$stage/debian/control"
 depends=$(cd "$stage" && DEB_HOST_ARCH=$debian dpkg-shlibdeps -O --ignore-missing-info -e"$usr/bin/notepadrr" 2>/dev/null |
     sed -n 's/^shlibs:Depends=//p')
 cat > "$tree/DEBIAN/control" <<CONTROL
 Package: notepadrr
-Version: ${version/-rc./~rc.}-$build
+Version: $release-$build
 Architecture: $debian
 Maintainer: NotepadRR <0xymg@users.noreply.github.com>
 Installed-Size: $(du -sk "$usr" | cut -f1)
@@ -101,13 +106,45 @@ Suggests: cups-client
 Section: editors
 Priority: optional
 Homepage: https://github.com/0xymg/notepadrr
-Description: text editor with the tabs, menus and tools of Notepad++
- NotepadRR is a graphical editor for text files and source code. It has syntax
- highlighting for more than 170 languages, find and replace across folders,
- split views, macros and sessions, and it remembers unsaved text.
+Description: $summary
+$(sed 's/^/ /' <<< "$description")
 CONTROL
 output=dist/$name-$version-$build-linux-$arch
 dpkg-deb --root-owner-group -Zxz --build "$tree" "$stage/package.deb"
+
+# The package for Fedora and openSUSE, whose names for other packages differ. rpmbuild finds the
+# libraries itself. The steps that are switched off would change files that are ready.
+cat > "$stage/package.spec" <<SPEC
+Name: notepadrr
+Version: $release
+Release: $build
+Summary: ${summary^}
+License: MIT
+URL: https://github.com/0xymg/notepadrr
+Requires: hicolor-icon-theme
+Requires: (dejavu-sans-mono-fonts or google-noto-sans-mono-vf-fonts or liberation-mono-fonts or dejavu-fonts or google-noto-sans-mono-fonts or liberation-fonts)
+Recommends: (vulkan-loader or libvulkan1)
+Recommends: (mesa-vulkan-drivers or libvulkan_lvp)
+Recommends: xdg-desktop-portal
+Recommends: xdg-utils
+Suggests: cups-client
+%description
+$description
+%install
+mkdir -p %{buildroot}
+cp -a "$usr" %{buildroot}/usr
+%files
+/usr/bin/*
+/usr/share/applications/*
+/usr/share/icons/hicolor/*/apps/*
+/usr/share/metainfo/*
+%dir /usr/share/doc/notepadrr
+%license /usr/share/doc/notepadrr/copyright
+SPEC
+rpmbuild -bb --quiet --target "${triple%%-*}-linux" --define "_topdir $stage/rpm" \
+    --define '_build_id_links none' --define 'debug_package %{nil}' --define '__os_install_post %{nil}' \
+    --define '_binary_payload w19.zstdio' "$stage/package.spec"
+mv "$stage/rpm/RPMS/"*/*.rpm "$stage/package.rpm"
 
 # Desktops without X11 may lack the libraries that read its keyboard. The two for keyboards
 # belong together.
@@ -131,7 +168,7 @@ echo "$checksum  $stage/runtime" | sha256sum --check --quiet
 cat "$stage/runtime" "$stage/files" > "$stage/package.AppImage"
 chmod 755 "$stage/package.AppImage"
 
-for kind in deb AppImage; do
+for kind in deb rpm AppImage; do
     mv "$stage/package.$kind" "$output.$kind"
     (cd dist && sha256sum "$(basename "$output").$kind" > "$(basename "$output").$kind.sha256")
     echo "$output.$kind"
