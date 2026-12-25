@@ -1,4 +1,6 @@
 """Check the arithmetic and the documents of the document benchmark without a window."""
+import codecs
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -100,6 +102,15 @@ class Documents(unittest.TestCase):
         self.assertTrue(self.make('a.log', .01, 'utf-16').decode('utf-16').endswith('dog\n'))
         self.assertNotIn(b'\n', self.make('a.log', .01, 'cr'))
         self.assertNotIn(b'\n', self.make('a.log', .01, 'long'))
+
+    def test_saved_ranges(self):
+        for text, encoding in ((None, 'utf-8'), ('utf-16', 'utf-16-le')):
+            mark = codecs.BOM_UTF16_LE if text else b''
+            with tempfile.NamedTemporaryFile() as f:
+                f.write(mark + 'abc'.encode(encoding))
+                f.flush()
+                self.assertEqual(bench['ranges_digest'](Path(f.name), text),
+                                 hashlib.sha256(mark + 'zabcw'.encode(encoding)).hexdigest())
 
     def test_languages_are_valid(self):
         self.assertGreater(len(json.loads(self.make('a.json', .1))), 1000)

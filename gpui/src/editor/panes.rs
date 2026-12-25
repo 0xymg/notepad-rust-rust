@@ -781,7 +781,7 @@ impl Pad {
                 let tr = i18n::labels(self.settings.prefs.turkish);
                 let read_only = tab.read_only
                     || inactive(side).is_some()
-                    || tab.file.as_ref().and_then(Source::page).is_some();
+                    || tab.file.as_ref().is_some_and(Source::read_only_page);
                 let state = state.downgrade();
                 editor = editor.context_menu(move |menu, _, cx| {
                     let selected = state
@@ -807,7 +807,7 @@ impl Pad {
                 .readonly(
                     tab.read_only
                         || inactive(side).is_some()
-                        || tab.file.as_ref().and_then(Source::page).is_some(),
+                        || tab.file.as_ref().is_some_and(Source::read_only_page),
                 )
                 .bordered(false)
                 .aria_label(if i == self.active && inactive(side).is_none() {

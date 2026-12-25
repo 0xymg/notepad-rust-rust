@@ -21,7 +21,8 @@ fn restored(run: &Run, cx: &App) -> bool {
             rest = rest.get(chunk.len()..).unwrap_or_default();
             same
         })
-        && rest.is_empty()
+        // A range of a large file is all that its tab holds.
+        && (rest.is_empty() || tab.file.as_ref().is_some_and(Source::editing_window))
 }
 
 pub(in crate::editor::probe) fn start(

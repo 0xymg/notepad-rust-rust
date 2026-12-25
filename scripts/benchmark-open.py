@@ -6,6 +6,8 @@ document. An extended attribute keeps changing while the document is open, as
 LaunchServices does, so a build that confuses metadata with contents reports a
 warning. With --control the contents change instead, keeping the size and
 modification time, and every build has to report it.
+Files above 128 MiB are edited in ranges. There the run ends with a key in the first
+and one in the last range, and both have to be in the saved file.
 With --extension rs, js, ts, json, xml or md the document is made of valid text in
 that language. With --extension scss it is colored by Syntect. The run then also
 types with pauses, waits for all background parsing, and requires the colors
@@ -52,6 +54,8 @@ MIB = 1024 * 1024
 TIMEOUT = 60
 # Runs that wait for background work between their stages.
 LONG_TIMEOUT = 300
+# Larger files (in MiB) are edited in ranges, which the run also saves.
+FULL_EDIT_LIMIT = 128
 # The last edit of --operations, also made by gpui/src/editor/probe/open/operate.rs.
 REPLACED = b'00 0123456789abcdef', b'00 replaced'
 PROSE = 'The quick brown fox jumps over the lazy dog'
@@ -164,6 +168,17 @@ def digest(path):
 
 def replaced_digest(path):
     return hashlib.sha256(path.read_bytes().replace(*REPLACED)).hexdigest()
+
+
+def ranges_digest(path, text=None):
+    """Two keys saved in the first and in the last range of a large file."""
+    encoding, mark = ('utf-16-le', 2) if text == 'utf-16' else ('utf-8', 0)
+    with path.open('rb') as f:
+        whole = hashlib.sha256(f.read(mark) + 'z'.encode(encoding))
+        while block := f.read(MIB):
+            whole.update(block)
+    whole.update('w'.encode(encoding))
+    return whole.hexdigest()
 
 
 def touch(path, count):
@@ -414,6 +429,9 @@ def main():
     if args.restore and (args.control or args.operations or args.reopen or
                          args.extension == 'scss' or args.text == 'utf-16'):
         parser.error('Use --restore with UTF-8 documents and without another scenario')
+    whole = args.operations or args.reopen or args.accessibility
+    if whole and max(args.mib) > FULL_EDIT_LIMIT:
+        parser.error(f'This scenario needs files up to {FULL_EDIT_LIMIT} MiB')
     if args.accessibility and args.extension != 'log':
         parser.error('Use --accessibility with the default document or --text')
     if args.quick and args.control:
@@ -436,7 +454,12 @@ def main():
         for mib in args.mib:
             fixture = Path(d) / f'{mib:g}.{args.extension}'
             write_fixture(fixture, mib, args.text)
-            checksum = (replaced_digest if args.operations else digest)(fixture)
+            if args.operations:
+                checksum = replaced_digest(fixture)
+            elif mib > FULL_EDIT_LIMIT and not (args.control or args.restore):
+                checksum = ranges_digest(fixture, args.text)
+            else:
+                checksum = digest(fixture)
             for i in range(args.pairs):
                 for name in names if i % 2 == 0 else names[::-1]:
                     entry = dict(variant=name, bundle=ids[name], mib=mib, run=i + 1,

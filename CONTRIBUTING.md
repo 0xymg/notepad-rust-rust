@@ -56,10 +56,10 @@ For changes to loading, editing, file watching, undo, recovery or the patches un
 
 ```sh
 app=/path/to/NotepadRRCheck.app
-python3 scripts/benchmark-open.py $app --mib 1 10 100 --pairs 1
+python3 scripts/benchmark-open.py $app --mib 1 10 100 130 --pairs 1
 python3 scripts/benchmark-open.py $app --mib 1 10 100 --pairs 1 --control
 python3 scripts/benchmark-open.py $app --mib 1 100 --pairs 1 --operations
-python3 scripts/benchmark-open.py $app --mib 1 100 --pairs 1 --restore
+python3 scripts/benchmark-open.py $app --mib 1 100 130 --pairs 1 --restore
 python3 scripts/benchmark-open.py $app --mib 1 50 --pairs 1 --reopen
 python3 scripts/benchmark-open.py $app --mib 1 --pairs 1 --accessibility
 python3 scripts/benchmark-open.py $app --mib 1 --pairs 1 --extension scss

@@ -351,10 +351,61 @@ impl Run {
                 if requested("accessibility") {
                     return accessible::start(self, w, cx);
                 }
+                let pad = self.view.read(cx);
+                let file = pad.tabs[pad.active].file.as_ref();
+                if file.is_some_and(Source::editing_window) {
+                    return self.ranges(w, cx);
+                }
                 cx.quit();
             });
         })
         .detach();
+    }
+
+    // Files above the limit for full editing are edited in ranges. Change the last
+    // one as well and save both. The caller changes its copy in the same way.
+    fn ranges(mut self, w: &mut Window, cx: &mut App) {
+        self.view
+            .update(cx, |pad, cx| pad.navigate(paging::Direction::Last, w, cx));
+        w.spawn(cx, async move |cx| {
+            self.unoccupied(cx).await;
+            let _ = cx.update(|w, cx| {
+                press("cmd-down", w, cx);
+                press("w", w, cx);
+                self.restart();
+                self.view
+                    .update(cx, |pad, cx| pad.save(SaveMode::Save, w, cx));
+            });
+            self.unoccupied(cx).await;
+            let _ = cx.update(|_, cx| {
+                let pad = self.view.read(cx);
+                if pad.tabs[pad.active].dirty() {
+                    return self.fail("The ranges were not saved", cx);
+                }
+                self.mark("saved", json!({}));
+                self.save();
+                cx.quit();
+            });
+        })
+        .detach();
+    }
+
+    // Wait until the active document is neither read nor saved.
+    async fn unoccupied(&self, cx: &mut AsyncWindowContext) {
+        let started = Instant::now();
+        while started.elapsed() < LIMIT {
+            cx.background_executor()
+                .timer(Duration::from_millis(5))
+                .await;
+            let busy = cx.update(|_, cx| {
+                let pad = self.view.read(cx);
+                let tab = &pad.tabs[pad.active];
+                tab.reading || tab.saving
+            });
+            if !busy.unwrap_or(true) {
+                return;
+            }
+        }
     }
 
     // Close a block, type a comment above it and compare the result with a
