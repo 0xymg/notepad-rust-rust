@@ -437,7 +437,7 @@
              }
              cursor.next();
          }
-@@ -1337,69 +1524,118 @@
+@@ -1337,128 +1524,182 @@
      }
  
      fn wrap_line_item<F>(
@@ -562,6 +562,81 @@
 +        }
      }
  
+-    /// Splice several sorted, disjoint `(old_start_row, old_end_row, new_start_row, new_end_row)`
+-    /// edits into `self.lines` in a single forward `SumTree` pass.
+-    fn splice_row_ranges<F>(
+-        &mut self,
+-        changed_text: &Rope,
+-        row_splices: &[(usize, usize, usize, usize)],
++    /// Measure the lines of `text` that change their rows at `wrap_width`.
++    ///
++    /// Reads the text once. A line that wraps has a record of its own, and looking up the place
++    /// of each one took longer than measuring it.
++    fn wrap_stale_rows<F>(
++        &self,
++        text: &Rope,
++        wrap_width: Pixels,
++        runs: &mut RunBuilder,
+         wrap_line: &mut F,
+     ) where
+         F: FnMut(&str, Pixels, usize) -> MeasuredWrap + ?Sized,
+     {
+-        let wrap_width = self.wrap_width;
+-        let wrapping_indent = self.wrapping_indent;
+-
+-        if self.lines.is_empty() {
+-            let last_row = changed_text.offset_to_point(changed_text.len()).row;
+-            let mut new_lines = Vec::with_capacity(last_row + 1);
+-            let mut lines = LinesFrom::new(changed_text, 0);
+-            for _ in 0..=last_row {
+-                let (line_start, line_str) = lines
+-                    .next()
+-                    .unwrap_or((changed_text.len(), Cow::Borrowed("")));
+-                new_lines.push(Self::wrap_line_item(
++        let mut lines = LinesFrom::new(text, 0);
++        for run in self.lines.iter() {
++            let measured = lines.by_ref().take(run.lines as usize);
++            if run.valid_widths.contains(wrap_width) {
++                measured.for_each(drop);
++                runs.push(run.clone());
++                continue;
++            }
++            for (line_start, line_str) in measured {
++                runs.push(Self::wrap_line_item(
+                     wrap_width,
+-                    wrapping_indent,
++                    self.wrapping_indent,
+                     &line_str,
+                     line_start,
+                     wrap_line,
+                 ));
+             }
+-            self.lines = SumTree::from_iter(new_lines, &());
+-        } else {
+-            let mut cursor = self.lines.cursor::<BufferRows>(&());
+-            let mut new_tree = SumTree::new(&());
+-            for &(old_start_row, old_end_row, new_start_row, new_end_row) in row_splices {
+-                new_tree.append(cursor.slice(&BufferRows(old_start_row), Bias::Right), &());
+-                cursor.seek_forward(&BufferRows(old_end_row + 1), Bias::Right);
++        }
++    }
+ 
+-                let mut new_lines =
+-                    Vec::with_capacity(new_end_row.saturating_sub(new_start_row) + 1);
+-                let mut lines = LinesFrom::new(changed_text, new_start_row);
+-                for _ in new_start_row..=new_end_row {
+-                    let (line_start, line_str) = lines
+-                        .next()
+-                        .unwrap_or((changed_text.len(), Cow::Borrowed("")));
+-                    new_lines.push(Self::wrap_line_item(
+-                        wrap_width,
+-                        wrapping_indent,
+-                        &line_str,
+-                        line_start,
+-                        wrap_line,
+-                    ));
+-                }
+-                new_tree.extend(new_lines, &());
 +    /// Copy what is known about `rows` of the current text, which an edit leaves alone.
 +    ///
 +    /// Moves `cursor` forward. An edit at either end cuts the run it falls into, and the lines
@@ -583,9 +658,12 @@
 +            runs.push_unbroken(&self.text, rows.start..end.min(rows.end), run.valid_widths);
 +            if end >= rows.end {
 +                return;
-+            }
+             }
+-            new_tree.append(cursor.suffix(), &());
+-            drop(cursor);
+-            self.lines = new_tree;
 +            cursor.next();
-+        }
+         }
 +        runs.append(cursor.slice(&BufferRows(rows.end), Bias::Right));
 +        if cursor.start().0 < rows.end
 +            && let Some(run) = cursor.item()
@@ -593,60 +671,25 @@
 +            runs.push_unbroken(&self.text, cursor.start().0..rows.end, run.valid_widths);
 +        }
 +    }
-+
-     /// Splice several sorted, disjoint `(old_start_row, old_end_row, new_start_row, new_end_row)`
-     /// edits into `self.lines` in a single forward `SumTree` pass.
-     fn splice_row_ranges<F>(
-@@ -1410,55 +1646,27 @@
-     ) where
-         F: FnMut(&str, Pixels, usize) -> MeasuredWrap + ?Sized,
-     {
--        let wrap_width = self.wrap_width;
--        let wrapping_indent = self.wrapping_indent;
--
+ 
++    /// Splice several sorted, disjoint `(old_start_row, old_end_row, new_start_row, new_end_row)`
++    /// edits into `self.lines` in a single forward `SumTree` pass.
++    fn splice_row_ranges<F>(
++        &mut self,
++        changed_text: &Rope,
++        row_splices: &[(usize, usize, usize, usize)],
++        wrap_line: &mut F,
++    ) where
++        F: FnMut(&str, Pixels, usize) -> MeasuredWrap + ?Sized,
++    {
 +        let mut runs = RunBuilder::new(self.wrap_width);
-         if self.lines.is_empty() {
-             let last_row = changed_text.offset_to_point(changed_text.len()).row;
--            let mut new_lines = Vec::with_capacity(last_row + 1);
--            let mut lines = LinesFrom::new(changed_text, 0);
--            for _ in 0..=last_row {
--                let (line_start, line_str) = lines
--                    .next()
--                    .unwrap_or((changed_text.len(), Cow::Borrowed("")));
--                new_lines.push(Self::wrap_line_item(
--                    wrap_width,
--                    wrapping_indent,
--                    &line_str,
--                    line_start,
--                    wrap_line,
--                ));
--            }
--            self.lines = SumTree::from_iter(new_lines, &());
++        if self.lines.is_empty() {
++            let last_row = changed_text.offset_to_point(changed_text.len()).row;
 +            self.wrap_rows(changed_text, 0..last_row + 1, &mut runs, wrap_line);
-         } else {
-             let mut cursor = self.lines.cursor::<BufferRows>(&());
--            let mut new_tree = SumTree::new(&());
++        } else {
++            let mut cursor = self.lines.cursor::<BufferRows>(&());
 +            let mut row = 0;
-             for &(old_start_row, old_end_row, new_start_row, new_end_row) in row_splices {
--                new_tree.append(cursor.slice(&BufferRows(old_start_row), Bias::Right), &());
--                cursor.seek_forward(&BufferRows(old_end_row + 1), Bias::Right);
--
--                let mut new_lines =
--                    Vec::with_capacity(new_end_row.saturating_sub(new_start_row) + 1);
--                let mut lines = LinesFrom::new(changed_text, new_start_row);
--                for _ in new_start_row..=new_end_row {
--                    let (line_start, line_str) = lines
--                        .next()
--                        .unwrap_or((changed_text.len(), Cow::Borrowed("")));
--                    new_lines.push(Self::wrap_line_item(
--                        wrap_width,
--                        wrapping_indent,
--                        &line_str,
--                        line_start,
--                        wrap_line,
--                    ));
--                }
--                new_tree.extend(new_lines, &());
++            for &(old_start_row, old_end_row, new_start_row, new_end_row) in row_splices {
 +                self.keep_rows(row..old_start_row, &mut cursor, &mut runs);
 +                self.wrap_rows(
 +                    changed_text,
@@ -655,18 +698,15 @@
 +                    wrap_line,
 +                );
 +                row = old_end_row + 1;
-             }
--            new_tree.append(cursor.suffix(), &());
--            drop(cursor);
--            self.lines = new_tree;
++            }
 +            self.keep_rows(row..self.lines_count(), &mut cursor, &mut runs);
-         }
- 
++        }
++
 +        self.lines = runs.finish();
          self.text = changed_text.clone();
          self.version = self.version.wrapping_add(1);
      }
-@@ -1474,63 +1682,42 @@
+@@ -1474,63 +1715,33 @@
      ) where
          F: FnMut(&str, Pixels, usize) -> MeasuredWrap + ?Sized,
      {
@@ -681,7 +721,7 @@
 -        // To add the new lines.
 -        let new_start_row = changed_text.offset_to_point(range.start).row;
 +        // The new lines.
-+        let mut new_row = changed_text.offset_to_point(range.start).row;
++        let new_row = changed_text.offset_to_point(range.start).row;
          let new_end_row = changed_text
              .offset_to_point(range.start + new_text.len())
              .row;
@@ -705,21 +745,13 @@
 -                {
 -                    new_lines.push(previous.clone());
 -                    continue;
+-                }
 +        let mut runs = RunBuilder::new(self.wrap_width);
 +        let mut cursor = self.lines.cursor::<BufferRows>(&());
 +        self.keep_rows(0..start_row, &mut cursor, &mut runs);
-+        if reuse_rows {
-+            for run in self.lines.iter() {
-+                let end = new_row + run.lines as usize;
-+                if self
-+                    .wrap_width
-+                    .is_some_and(|width| run.valid_widths.contains(width))
-+                {
-+                    runs.push(run.clone());
-+                } else {
-+                    self.wrap_rows(changed_text, new_row..end, &mut runs, wrap_line);
-                 }
-+                new_row = end;
++        match self.wrap_width {
++            Some(width) if reuse_rows => {
++                self.wrap_stale_rows(changed_text, width, &mut runs, wrap_line)
              }
 -            new_lines.push(Self::wrap_line_item(
 -                wrap_width,
@@ -728,7 +760,7 @@
 -                line_start,
 -                wrap_line,
 -            ));
-         }
+-        }
 -
 -        drop(previous);
 -        if self.lines.is_empty() {
@@ -743,8 +775,8 @@
 -            new_tree.append(cursor.suffix(), &());
 -            drop(cursor);
 -            self.lines = new_tree;
--        }
-+        self.wrap_rows(changed_text, new_row..new_end_row + 1, &mut runs, wrap_line);
++            _ => self.wrap_rows(changed_text, new_row..new_end_row + 1, &mut runs, wrap_line),
+         }
 +        self.keep_rows(end_row + 1..buffer_line_count, &mut cursor, &mut runs);
 +        drop(cursor);
  
@@ -752,7 +784,7 @@
          self.text = changed_text.clone();
          self.version = self.version.wrapping_add(1);
      }
-@@ -1567,12 +1754,15 @@
+@@ -1567,12 +1778,15 @@
          let mut cursor = self.lines.cursor::<Dimensions<BufferRows, WrapRows>>(&());
          cursor.seek(&BufferRows(row), Bias::Right);
          let wrapped_row = cursor.start().1.0;
@@ -770,7 +802,7 @@
              // With affinity the boundary offset closes the current row instead of opening the
              // next one, so the range is matched inclusively.
              let matches =
-@@ -1587,9 +1777,9 @@
+@@ -1587,9 +1801,9 @@
          }
  
          // Otherwise return the eof of the line.
@@ -783,7 +815,7 @@
      }
  
      /// Return byte offset in the text from the given display point (with soft wrap).
-@@ -1599,15 +1789,18 @@
+@@ -1599,15 +1813,18 @@
          // Seek to wrap row `point.row`
          let mut cursor = self.lines.cursor::<Dimensions<WrapRows, BufferRows>>(&());
          cursor.seek(&WrapRows(point.row), Bias::Right);

@@ -190,7 +190,8 @@ impl Run {
                 } else if paged {
                     self.settle(w, cx)
                 } else if requested("wrap") {
-                    self.wrap(w, cx)
+                    // People turn it on in a document they see, beside its line numbers.
+                    w.on_next_frame(move |w, cx| self.wrap(w, cx))
                 } else {
                     self.edit(w, cx)
                 }

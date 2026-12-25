@@ -294,6 +294,13 @@ if not marker.exists() or marker.read_bytes() != signature:
     old = "line.wrapped_lines.get(wrap_point.local_row)"
     assert text.count(old) == 2, old
     text = text.replace(old, "line.row(wrap_point.local_row)")
+    # Turning on wrapping used the width of the whole field, and the next frame
+    # wrapped the text again beside the line numbers.
+    old = '''                .and_then(|b| b.wrap_width)
+                .unwrap_or(self.input_bounds.size.width);'''
+    assert text.count(old) == 1, old
+    text = text.replace(old, '''                .and_then(|b| <TextElement<M>>::wrap_width(self, b.text_width))
+                .unwrap_or(self.input_bounds.size.width);''')
     # Edits outside history rename every retained state. Replaying an entry
     # restores known contents, so it keeps the names.
     for old, new in [
@@ -420,6 +427,8 @@ if not marker.exists() or marker.read_bytes() != signature:
             }
             // Paint selections
 """),
+        ("    fn wrap_width(state: &InputBaseState<M>, text_width: Pixels)",
+         "    pub(super) fn wrap_width(state: &InputBaseState<M>, text_width: Pixels)"),
         ("text_width - RIGHT_MARGIN)\n    }",
          "text_width - nrr_paint::margin(state.nrr_symbols))\n    }"),
         ("longest_line_width + reserved_width + RIGHT_MARGIN > bounds.size.width",
