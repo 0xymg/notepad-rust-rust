@@ -28,7 +28,6 @@ MIB = 1024 * 1024
 TIMEOUT = 60
 # The application checks open files every two seconds.
 POLL = 2.2
-CONTROL_DELAY = 2
 
 
 def write_fixture(path, mib):
@@ -100,7 +99,7 @@ def run(bundle, fixture, checksum, control=False, still=False, markers=()):
                         writes.append(time.time())
                     elif output.is_file():
                         break
-                    elif not writes and time.monotonic() > deadline - TIMEOUT + CONTROL_DELAY:
+                    elif not writes and (folder / 'opened').is_file():
                         overwrite(document)
                         writes.append(time.time())
             finally:

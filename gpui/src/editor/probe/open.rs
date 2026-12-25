@@ -99,6 +99,8 @@ impl Run {
                 self.len = len;
                 let name = if self.promoted { "promoted" } else { "opened" };
                 self.mark(name, json!({"paged": paged, "bytes": len}));
+                // The caller changes the file on disk only from here on.
+                std::fs::write(crate::test_dir().join("opened"), "").expect("tell the caller");
                 if paged {
                     self.settle(w, cx)
                 } else if crate::test_dir().join("wrap").is_file() {
