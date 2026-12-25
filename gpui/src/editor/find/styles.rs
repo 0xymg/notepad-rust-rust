@@ -220,6 +220,13 @@ impl Highlights {
         self.incremental.clear(cx);
     }
 
+    /// Let the next `sync_to` copy everything again.
+    pub(in crate::editor) fn outdate(&self) {
+        for version in self.versions.iter().chain([&*self.incremental.version]) {
+            version.set(u64::MAX);
+        }
+    }
+
     pub(in crate::editor) fn sync_to(&self, mirror: &Self, cx: &mut App) {
         for (style, &color) in COLORS.iter().enumerate() {
             let version = self.versions[style].get();

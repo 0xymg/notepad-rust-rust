@@ -272,9 +272,19 @@ mod tests {
                             query.matching_ranges(text, scope.clone(), 99, || false),
                             query.matching_rows(text, scope.clone(), 99, || false),
                             query.count_matches(text, scope.clone(), || false),
+                            query.replacements(text, scope.clone(), "x", || false),
                         )
                     });
                     assert_eq!(found, expected, "{place}");
+                    // The edits give the same text as a replacement in the whole scope.
+                    let (edits, count) = found.4.unwrap();
+                    let mut output = text[scope.clone()].to_owned();
+                    for (range, new) in edits.iter().rev() {
+                        let range = range.start - scope.start..range.end - scope.start;
+                        output.replace_range(range, new);
+                    }
+                    let direct = blocks.replace(&text[scope], "x").unwrap();
+                    assert_eq!((output, count), direct, "{place}");
                 }
                 for flags in 0..8 {
                     let [backward, wrap, skip] = [1, 2, 4].map(|flag| flags & flag != 0);

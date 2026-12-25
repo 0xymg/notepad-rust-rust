@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod bulk_edit;
 mod column;
 mod definitions;
 mod edit_extras;
@@ -1131,12 +1133,9 @@ impl Pad {
                 if let Some(t) = pad.tabs.iter_mut().find(|t| t.editor == *buffer)
                     && !t.file.as_ref().is_some_and(Source::read_only_page)
                 {
-                    for (edit, _) in event.edits() {
-                        t.history.borrow_mut().edit(
-                            edit.start_position.row,
-                            edit.old_end_position.row,
-                            edit.new_end_position.row,
-                        );
+                    let mut history = t.history.borrow_mut();
+                    for [start, old_end, new_end] in event.nrr_rows() {
+                        history.edit(start, old_end, new_end);
                     }
                 }
                 pad.mirror_edits(buffer.entity_id(), event, w, cx);

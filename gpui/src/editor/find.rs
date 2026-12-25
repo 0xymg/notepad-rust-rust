@@ -167,7 +167,7 @@ enum Output {
         EntityId,
         u64,
         Range<usize>,
-        String,
+        Vec<rspad::search::Edit>,
         usize,
         Option<Range<usize>>,
     ),
@@ -850,7 +850,7 @@ impl Pad {
                             id,
                             revision,
                             &query,
-                            &text.0.to_string(),
+                            &text,
                             &replacement,
                             &mut bytes,
                             || check.load(Ordering::Relaxed),
@@ -883,7 +883,8 @@ impl Pad {
                                     || check.load(Ordering::Relaxed),
                                 )?
                             };
-                            return Ok(Output::Edit(id, revision, selected, output, 1, next));
+                            let edits = vec![(selected.clone(), output)];
+                            return Ok(Output::Edit(id, revision, selected, edits, 1, next));
                         }
                         let next = query.step(
                             &text,
@@ -916,14 +917,11 @@ impl Pad {
                         return Ok(Output::Marks(id, revision, range, found, lines));
                     }
                     if action == SearchAction::Replace {
-                        let text = text.0.slice(range.clone()).to_string();
-                        let (output, count) =
-                            query.replace_cancelled(&text, &replacement, || {
+                        let (edits, count) =
+                            query.replacements(&text, range.clone(), &replacement, || {
                                 check.load(Ordering::Relaxed)
                             })?;
-                        return Ok::<_, String>(Output::Edit(
-                            id, revision, range, output, count, None,
-                        ));
+                        return Ok(Output::Edit(id, revision, range, edits, count, None));
                     }
                     for hit in query.try_hits(&text, range, result_limit - rows.len(), || {
                         check.load(Ordering::Relaxed)
@@ -1062,7 +1060,7 @@ impl Pad {
                             }
                         }
                     }
-                    Ok(Output::Edit(id, rev, range, output, count, next)) => {
+                    Ok(Output::Edit(id, rev, range, edits, count, next)) => {
                         let t = &pad.tabs[pad.active];
                         if t.editor.entity_id() != id
                             || t.revision != rev
@@ -1074,16 +1072,15 @@ impl Pad {
                         {
                             "Document or selection changed. Try again.".into()
                         } else {
-                            captured = Some((t.editor.clone(), count > 0));
-                            if count > 0 {
+                            captured = Some((t.editor.clone(), !edits.is_empty()));
+                            if !edits.is_empty() {
                                 let next_empty =
                                     next.as_ref().filter(|r| r.is_empty()).map(|r| r.start);
                                 let marks = t.marked_rows(cx);
                                 let lines = t.editor.read(cx).text().lines_len();
                                 t.editor.update(cx, |state, cx| {
                                     let start = range.start;
-                                    state.set_selected_range(range, cx);
-                                    state.replace(output, w, cx);
+                                    state.nrr_replace_all(&edits, range.end, w, cx);
                                     if let Some(range) = next {
                                         state.nrr_select_found(range, false, cx);
                                         advanced = true;

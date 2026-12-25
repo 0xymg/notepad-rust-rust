@@ -124,6 +124,18 @@ mod nrr_tests {
     }
 
     #[test]
+    fn a_large_change_is_replayed_as_one() {
+        let mut m = UndoManager::new();
+        m.record_transaction(insert(0, "a"), EditIntent::Atomic);
+        m.nrr_mark_bulk();
+        m.record_transaction(insert(1, "b"), EditIntent::Atomic);
+        assert!(!m.undo().unwrap().nrr_bulk);
+        assert!(m.undo().unwrap().nrr_bulk);
+        assert!(m.redo().unwrap().nrr_bulk);
+        assert!(!m.redo().unwrap().nrr_bulk);
+    }
+
+    #[test]
     fn unrecorded_and_open_edits_are_never_the_saved_contents() {
         let mut m = UndoManager::new();
         let saved = m.nrr_content_state();

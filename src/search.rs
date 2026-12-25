@@ -273,6 +273,9 @@ pub enum Mode {
     Regex,
 }
 
+/// The text to put in place of a byte range.
+pub type Edit = (Range<usize>, String);
+
 pub struct Query {
     case: bool,
     regex: Engine,
@@ -526,36 +529,93 @@ impl Query {
         replacement: &str,
         cancelled: impl Fn() -> bool,
     ) -> std::result::Result<(String, usize), String> {
+        let mut out = String::new();
+        let mut previous = 0;
+        let count = self.expand(
+            text,
+            0..text.len(),
+            replacement,
+            cancelled,
+            |range, _, new| {
+                out.push_str(&text[previous..range.start]);
+                out.push_str(new);
+                previous = range.end;
+            },
+        )?;
+        out.push_str(&text[previous..]);
+        Ok((out, count))
+    }
+
+    /// The edits that replace every match in `scope`, and how many matches
+    /// there are. A match that equals its replacement needs no edit.
+    pub fn replacements<T: Text + ?Sized>(
+        &self,
+        text: &T,
+        scope: Range<usize>,
+        replacement: &str,
+        cancelled: impl Fn() -> bool,
+    ) -> std::result::Result<(Vec<Edit>, usize), String> {
+        let mut edits = Vec::new();
+        let count = self.expand(text, scope, replacement, cancelled, |range, old, new| {
+            if old != new {
+                edits.push((range, new.to_owned()));
+            }
+        })?;
+        Ok((edits, count))
+    }
+
+    /// Visit every match in `scope` with its text and its replacement.
+    fn expand<T: Text + ?Sized>(
+        &self,
+        text: &T,
+        scope: Range<usize>,
+        replacement: &str,
+        cancelled: impl Fn() -> bool,
+        mut visit: impl FnMut(Range<usize>, &str, &str),
+    ) -> std::result::Result<usize, String> {
         if replacement.len() > 65536 {
             return Err("Replacement too long".into());
         }
-        let mut out = String::new();
-        let mut previous = 0;
+        if !text.covers(&scope) {
+            return Err("Invalid selection".into());
+        }
         let mut count = 0;
         let template = self.template(replacement)?;
         // Bound expansion independently of untouched input. A late match in
         // a large file should cost the same budget as one at the beginning.
         let mut expanded = String::new();
         let mut expansion = 0;
-        for cap in checked(self.regex.captures_iter(text), cancelled) {
-            let cap = cap?;
-            let m = cap.range();
-            count += 1;
-            if count > 50000 {
-                return Err("Over 50,000 matches. Narrow your search.".into());
-            }
-            out.push_str(&text[previous..m.start]);
-            expanded.clear();
-            template.expand(&cap, &mut expanded)?;
-            expansion += expanded.len();
-            if expansion > syntax::MAX_OUTPUT {
-                return Err("Replacement expansion exceeds 16 MiB".into());
-            }
-            out.push_str(&expanded);
-            previous = m.end;
-        }
-        out.push_str(&text[previous..]);
-        Ok((out, count))
+        self.blocks(
+            text,
+            &scope,
+            scope.clone(),
+            &cancelled,
+            |block, start, limit| {
+                for cap in self.regex.captures_iter(block) {
+                    if cancelled() {
+                        return Err("Cancelled".into());
+                    }
+                    let cap = cap?;
+                    let m = cap.range();
+                    if start + m.start >= limit {
+                        break;
+                    }
+                    count += 1;
+                    if count > 50000 {
+                        return Err("Over 50,000 matches. Narrow your search.".into());
+                    }
+                    expanded.clear();
+                    template.expand(&cap, &mut expanded)?;
+                    expansion += expanded.len();
+                    if expansion > syntax::MAX_OUTPUT {
+                        return Err("Replacement expansion exceeds 16 MiB".into());
+                    }
+                    visit(start + m.start..start + m.end, &block[m], &expanded);
+                }
+                Ok(false)
+            },
+        )?;
+        Ok(count)
     }
 }
 

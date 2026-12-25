@@ -600,14 +600,21 @@ impl Pad {
         cx: &mut Context<Self>,
     ) {
         // A full replacement stretches every intersecting range to the entire new buffer.
-        if event.edits().iter().any(|(edit, after)| {
-            edit.start_byte == 0 && edit.old_end_byte != 0 && edit.new_end_byte == after.len()
-        }) && let Some(tab) = self.tabs.iter().find(|tab| tab.editor.entity_id() == id)
+        if !event.nrr_bulk()
+            && event.edits().iter().any(|(edit, after)| {
+                edit.start_byte == 0 && edit.old_end_byte != 0 && edit.new_end_byte == after.len()
+            })
+            && let Some(tab) = self.tabs.iter().find(|tab| tab.editor.entity_id() == id)
         {
             tab.highlights.clear_for_buffer_replacement(cx);
         }
-        if let Some(mirror) = self.panes.mirror_for(id) {
-            mirror.update(cx, |mirror, cx| mirror.nrr_mirror(event, w, cx));
+        if let Some(view) = self.panes.clones.iter().find(|view| view.source == id) {
+            view.mirror
+                .update(cx, |mirror, cx| mirror.nrr_mirror(event, w, cx));
+            if event.nrr_bulk() {
+                // The other view saw one edit, so its ranges have to come from the first.
+                view.highlights.outdate();
+            }
         }
     }
 

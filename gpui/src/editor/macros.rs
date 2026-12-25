@@ -616,7 +616,8 @@ impl Pad {
             let a = edit.start_byte;
             let b = edit.old_end_byte;
             let c = edit.new_end_byte;
-            if a > b
+            if event.nrr_bulk()
+                || a > b
                 || a > c
                 || b > source.before.len()
                 || c > after.len()
