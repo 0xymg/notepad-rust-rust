@@ -5763,6 +5763,7 @@ dependencies = [
  "md-5 0.10.6",
  "raw-window-handle",
  "regex",
+ "ropey",
  "roxmltree",
  "rspad",
  "semver",

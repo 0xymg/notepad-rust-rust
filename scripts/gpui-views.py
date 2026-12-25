@@ -58,6 +58,24 @@ if not marker.exists() or marker.read_bytes() != signature:
         self.undo_manager.nrr_savepoint()
     }
 
+    // set_value for a document already held in a rope. The string route keeps
+    // up to three whole copies of the text alive while it builds the rope.
+    pub fn nrr_set_text(&mut self, text: Rope, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_value("", window, cx);
+        let empty = std::mem::replace(&mut self.text, text);
+        self.document_revision = self.document_revision.wrapping_add(1);
+        self.undo_manager.nrr_unrecorded_edit();
+        self.adopt_gutter_wrap_width(&empty, window);
+        let edit = [(0..0, self.text.len())];
+        self.display_map.on_text_changed_batch(&empty, &self.text, &edit, cx);
+        if let Some(diagnostics) = self.mode.diagnostics_mut() {
+            diagnostics.reset(&self.text)
+        }
+        self.reset_highlighter(cx);
+        self.reset_lsp_state();
+        self.update_search(cx);
+    }
+
     pub fn nrr_line_base(&mut self, base: usize, cx:&mut Context<Self>) {
         if self.nrr_line_base!=base { self.nrr_line_base=base; cx.notify(); }
     }
@@ -364,6 +382,44 @@ if not marker.exists() or marker.read_bytes() != signature:
     # Keep manually hidden ranges independent of syntax candidates. Both
     # sets follow the input engine's existing single and batch edit rules.
     display = dest / "src/input/editor/display_map"
+    # Replacing a whole document goes through this branch. Feed rows straight
+    # into the tree: a staging Vec of every row stays resident after it is freed.
+    wrapper = display / "text_wrapper.rs"
+    text = wrapper.read_text()
+    old = """                let mut new_lines =
+                    Vec::with_capacity(new_end_row.saturating_sub(new_start_row) + 1);
+                let mut lines = LinesFrom::new(changed_text, new_start_row);
+                for _ in new_start_row..=new_end_row {
+                    let (line_start, line_str) = lines
+                        .next()
+                        .unwrap_or((changed_text.len(), Cow::Borrowed("")));
+                    new_lines.push(Self::wrap_line_item(
+                        wrap_width,
+                        wrapping_indent,
+                        &line_str,
+                        line_start,
+                        wrap_line,
+                    ));
+                }
+                new_tree.extend(new_lines, &());
+"""
+    new = """                let mut lines = LinesFrom::new(changed_text, new_start_row);
+                let new_lines = (new_start_row..=new_end_row).map(|_| {
+                    let (line_start, line_str) = lines
+                        .next()
+                        .unwrap_or((changed_text.len(), Cow::Borrowed("")));
+                    Self::wrap_line_item(
+                        wrap_width,
+                        wrapping_indent,
+                        &line_str,
+                        line_start,
+                        wrap_line,
+                    )
+                });
+                new_tree.extend(new_lines, &());
+"""
+    assert text.count(old) == 1, "unexpected GPUI row splice"
+    wrapper.write_text(text.replace(old, new))
     for file, anchor, method in [
         ("fold_map.rs", "    /// Set a fold at the given start_line", """
     pub(super) fn nrr_hide_lines(&mut self, range: FoldRange) {

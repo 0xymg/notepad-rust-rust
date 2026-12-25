@@ -64,6 +64,58 @@ fn decode_owned(bytes: Vec<u8>, name: &str) -> Result<String> {
     Ok(text)
 }
 
+/// Decode a whole UTF-8 or UTF-16 body in pieces, so the text is never held in
+/// one allocation. Accepts and rejects the same bytes as [`decode_body`].
+fn decode_into(
+    file: &fs::File,
+    (mut at, end): (u64, u64),
+    name: &str,
+    sink: &mut dyn FnMut(&str),
+) -> Result<()> {
+    const CHUNK: u64 = 1024 * 1024;
+    let codec = Utf16::for_encoding(name);
+    if codec.is_some() && !(end - at).is_multiple_of(2) {
+        return Err("Odd UTF-16 length".into());
+    }
+    let mut buf = vec![0; (end - at).min(CHUNK) as usize];
+    let mut wide = String::new();
+    // Bytes of an unfinished character, kept at the front of the buffer.
+    let mut kept = 0;
+    while at < end {
+        let n = (end - at).min((buf.len() - kept) as u64) as usize;
+        file.read_exact_at(&mut buf[kept..kept + n], at)?;
+        at += n as u64;
+        let filled = kept + n;
+        let mut used = filled;
+        let text = if let Some(codec) = codec {
+            if at < end && (0xd800..=0xdbff).contains(&codec.unit(&buf[filled - 2..])) {
+                used -= 2;
+            }
+            wide.clear();
+            for ch in char::decode_utf16(buf[..used].chunks_exact(2).map(|p| codec.unit(p))) {
+                wide.push(ch?);
+            }
+            wide.as_str()
+        } else {
+            match std::str::from_utf8(&buf[..filled]) {
+                Ok(text) => text,
+                Err(e) if e.error_len().is_none() && at < end => {
+                    used = e.valid_up_to();
+                    std::str::from_utf8(&buf[..used])?
+                }
+                Err(_) => return Err("Unknown encoding".into()),
+            }
+        };
+        if memchr::memchr(0, text.as_bytes()).is_some() {
+            return Err("Binary data or embedded NUL".into());
+        }
+        sink(text);
+        buf.copy_within(used..filled, 0);
+        kept = filled - used;
+    }
+    Ok(())
+}
+
 pub(crate) fn decode_body(bytes: &[u8], name: &str) -> Result<String> {
     let text = if let Some(codec) = Utf16::for_encoding(name) {
         if !bytes.len().is_multiple_of(2) {
@@ -307,10 +359,12 @@ fn save_with(
 pub(crate) const EDITABLE_BYTES: u64 = 128 * 1024 * 1024;
 pub(crate) const EDITABLE_TEXT: usize = EDITABLE_BYTES as usize / 2 * 3;
 
-pub(crate) enum OpenMode {
+pub(crate) enum OpenMode<'a> {
     Auto(u64),
     Page(u64),
     EditLarge,
+    // Pass the text on in pieces and leave Loaded::text empty.
+    EditLargeInto(&'a mut dyn FnMut(&str)),
 }
 
 pub(crate) struct Loaded {
@@ -480,7 +534,7 @@ pub(crate) fn load_text(
     let text = match mode {
         OpenMode::Page(at) => read_page(at)?,
         OpenMode::Auto(threshold) if size >= threshold => read_page(0)?,
-        OpenMode::EditLarge => {
+        mode @ (OpenMode::EditLarge | OpenMode::EditLargeInto(_)) => {
             if size > EDITABLE_BYTES {
                 return Err("Editable mode is limited to 128 MiB on disk".into());
             }
@@ -490,9 +544,14 @@ pub(crate) fn load_text(
             if Utf16::for_encoding(name).is_none() && !matches!(name, "UTF-8" | "UTF-8 BOM") {
                 return Err("Large-file editing requires UTF-8 or UTF-16".into());
             }
-            let mut data = vec![0; size as usize - bom];
-            file.read_exact_at(&mut data, bom as u64)?;
-            decode_owned(data, name)?
+            if let OpenMode::EditLargeInto(sink) = mode {
+                decode_into(&file, (bom as u64, size), name, sink)?;
+                String::new()
+            } else {
+                let mut data = vec![0; size as usize - bom];
+                file.read_exact_at(&mut data, bom as u64)?;
+                decode_owned(data, name)?
+            }
         }
         OpenMode::Auto(_) => {
             // The mark counts toward the first line but never enters the text buffer.
@@ -574,6 +633,52 @@ pub fn load(path: &Path, hint: &str, offset: Option<u64>) -> Result<Value> {
         info["next"] = json!(range.end);
     }
     Ok(info)
+}
+
+#[test]
+fn streamed_decoding_matches_whole_decoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.txt");
+    // Shift multi-byte characters and surrogate pairs across the 1 MiB pieces.
+    let mut cases = vec![];
+    for shift in 0..5 {
+        let text = format!("{}{}", "a".repeat(shift), "é東🤗\r\n".repeat(200_000));
+        for name in ["UTF-8", "UTF-8 BOM", "UTF-16 LE", "UTF-16 BE"] {
+            cases.push((name, encode(&text, name).unwrap()));
+        }
+    }
+    cases.push(("UTF-8", vec![]));
+    // Truncated or invalid at the end, at a piece boundary, and an embedded NUL.
+    let filler = vec![b'a'; 1024 * 1024 - 1];
+    for tail in [
+        &b"\xe2\x82"[..],
+        b"\xffabc",
+        b"\xe2\x82a",
+        b"\0",
+        b"a\xe2\x82\xac",
+    ] {
+        cases.push(("UTF-8", [&filler[..], tail].concat()));
+    }
+    for tail in [&b"\x3d\xd8"[..], b"\x3d\xd8a\0", b"\x17\xdd", b"\0\0"] {
+        let body: Vec<u8> = [&b"a\0".repeat(512 * 1024 - 1)[..], tail].concat();
+        cases.push(("UTF-16 LE", [&b"\xff\xfe"[..], &body].concat()));
+    }
+    for (i, (name, bytes)) in cases.into_iter().enumerate() {
+        fs::write(&path, &bytes).unwrap();
+        let bom = detect(&bytes, name).1;
+        let mut streamed = String::new();
+        let file = open_regular(&path).unwrap();
+        let result = decode_into(&file, (bom as u64, bytes.len() as u64), name, &mut |s| {
+            streamed.push_str(s)
+        });
+        match decode_body(&bytes[bom..], name) {
+            Ok(whole) => {
+                result.unwrap();
+                assert!(streamed == whole, "case {i}");
+            }
+            Err(_) => assert!(result.is_err(), "case {i}"),
+        }
+    }
 }
 
 #[test]

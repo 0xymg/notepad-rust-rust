@@ -10,6 +10,44 @@ pub(super) fn for_editor(value: String, paged: bool) -> (String, bool) {
     }
 }
 
+/// Collects a document in pieces, with the same rule as [`for_editor`].
+pub(super) struct Builder {
+    text: ropey::RopeBuilder,
+    cr: bool,
+    lf: bool,
+}
+
+impl Default for Builder {
+    fn default() -> Self {
+        Self {
+            text: ropey::RopeBuilder::new(),
+            cr: false,
+            lf: false,
+        }
+    }
+}
+
+impl Builder {
+    pub(super) fn push(&mut self, piece: &str) {
+        self.cr = self.cr || piece.contains('\r');
+        self.lf = self.lf || piece.contains('\n');
+        self.text.append(piece);
+    }
+
+    pub(super) fn finish(self) -> (input::Rope, bool) {
+        let text = self.text.finish();
+        if !self.cr || self.lf {
+            return (text, false);
+        }
+        // Rare enough to pay for a second pass over the finished rope.
+        let mut lines = ropey::RopeBuilder::new();
+        for piece in text.chunks() {
+            lines.append(&piece.replace('\r', "\n"));
+        }
+        (lines.finish(), true)
+    }
+}
+
 pub(super) fn for_disk(value: String, classic: bool) -> String {
     if classic {
         value.replace("\r\n", "\n").replace('\n', "\r")
@@ -82,11 +120,20 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
-    use super::{for_disk, for_editor};
+    use super::{Builder, for_disk, for_editor};
     #[test]
     fn classic_mac_round_trips_without_changing_mixed_documents() {
         for value in ["a\rb\r", "🤗\r\rλ", "a\r\nb\n", "a\rb\nc", "\n", ""] {
             let (doc, classic) = for_editor(value.into(), false);
+            for size in [1, 2, 100] {
+                let mut parts = Builder::default();
+                let chars: Vec<char> = value.chars().collect();
+                chars
+                    .chunks(size)
+                    .for_each(|part| parts.push(&part.iter().collect::<String>()));
+                let (rope, flag) = parts.finish();
+                assert_eq!((rope.to_string(), flag), (doc.clone(), classic));
+            }
             assert_eq!(classic, value.contains('\r') && !value.contains('\n'));
             assert_eq!(for_disk(doc, classic), value);
             assert_eq!(for_editor(value.into(), true), (value.into(), false));

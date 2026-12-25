@@ -171,6 +171,59 @@ impl Source {
         Ok((source, text, offset))
     }
 
+    /// Like [`Self::edit_large_file`], but hands the text over in pieces so the
+    /// caller can build its buffer without a second copy of the document.
+    /// Discard the pieces when this fails.
+    pub fn edit_large_file_into(
+        &self,
+        sink: &mut dyn FnMut(&str),
+    ) -> Result<(Self, usize), String> {
+        if let Some(current) = self.metadata_only_change() {
+            return current.edit_large_file_into(sink);
+        }
+        let page = self.page.ok_or("The file is already editable")?;
+        if page.size > LARGE_EDIT_LIMIT || self.editing_window() {
+            let (source, text, offset) = self.edit_window(page)?;
+            sink(&text);
+            return Ok((source, offset));
+        }
+        let target = page
+            .start
+            .checked_sub(self.content_start() as u64)
+            .ok_or("Offset is inside the byte order mark")?;
+        let wide = Utf16::for_encoding(self.encoding()).is_some();
+        // Disk bytes and text bytes before the current piece.
+        let (mut disk, mut seen) = (0, 0);
+        let mut offset = (target == 0).then_some(0);
+        let mut place = |text: &str| {
+            if offset.is_none() && !wide {
+                let index = (target - seen as u64) as usize;
+                if index <= text.len() && text.is_char_boundary(index) {
+                    offset = Some(seen + index);
+                }
+            } else if offset.is_none() {
+                for (index, ch) in text.char_indices() {
+                    if disk >= target {
+                        break;
+                    }
+                    disk += (ch.len_utf16() * 2) as u64;
+                    if disk == target {
+                        offset = Some(seen + index + ch.len_utf8());
+                    }
+                }
+            }
+            seen += text.len();
+            sink(text);
+        };
+        let (source, _) = Self::load(
+            &self.path,
+            OpenMode::EditLargeInto(&mut place),
+            self.legacy_hint(),
+            Some(&self.stamp),
+        )?;
+        Ok((source, offset.ok_or("Choose a character boundary")?))
+    }
+
     pub fn reload(&self, hint: &str) -> Result<(Self, String), String> {
         let mode = if self.large_edit {
             OpenMode::EditLarge
@@ -537,7 +590,7 @@ impl Source {
         expected: Option<&str>,
     ) -> Result<(Self, String), String> {
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
-        let large_edit = matches!(mode, OpenMode::EditLarge);
+        let large_edit = matches!(mode, OpenMode::EditLarge | OpenMode::EditLargeInto(_));
         let index = match mode {
             OpenMode::Page(offset) => offset / files::PAGE as u64,
             _ => 0,
@@ -667,6 +720,30 @@ pub fn write_new_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+// Both routes to a full buffer have to agree, including on refusals.
+#[cfg(test)]
+fn promote(source: &Source) -> Result<(Source, String, usize), String> {
+    let whole = source.edit_large_file();
+    let mut text = String::new();
+    let pieces = source.edit_large_file_into(&mut |piece| text.push_str(piece));
+    match (&whole, &pieces) {
+        (Ok((a, expected, start)), Ok((b, offset))) => {
+            assert!(text == *expected);
+            assert_eq!(
+                (offset, &b.stamp, b.large_edit),
+                (start, &a.stamp, a.large_edit)
+            );
+            assert_eq!(
+                (b.encoding(), b.page().is_some()),
+                (a.encoding(), a.page().is_some())
+            );
+        }
+        (Err(_), Err(_)) => {}
+        _ => panic!("The routes disagree"),
+    }
+    whole
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -762,7 +839,7 @@ mod tests {
             // A pending warning must not block paging, promotion or saving.
             let (mut editable, text) = if opened.page().is_some() {
                 assert!(opened.read_page(1).is_ok());
-                let (source, text, _) = opened.edit_large_file().unwrap();
+                let (source, text, _) = promote(&opened).unwrap();
                 (source, text)
             } else {
                 Source::open_editor(&path).unwrap()
@@ -821,7 +898,7 @@ mod tests {
                 assert!(opened.changed().unwrap(), "{name}");
                 assert!(opened.metadata_only_change().is_none(), "{name}");
                 if opened.page().is_some() {
-                    assert!(opened.edit_large_file().is_err(), "{name}");
+                    assert!(promote(&opened).is_err(), "{name}");
                 } else {
                     let external = fs::read(&path).unwrap();
                     assert!(opened.clone().save(&text).is_err(), "{name}");
@@ -936,7 +1013,7 @@ mod tests {
             .set_len(129 << 20)
             .unwrap();
         let (file, _) = Source::open_editor(&path).unwrap();
-        let (edit, _, _) = file.read_page(1).unwrap().0.edit_large_file().unwrap();
+        let (edit, _, _) = promote(&file.read_page(1).unwrap().0).unwrap();
         let restored: Source = serde_json::from_slice(&serde_json::to_vec(&edit).unwrap()).unwrap();
         assert_eq!(restored.page().unwrap().extra_pages, 2);
     }
@@ -959,7 +1036,7 @@ mod tests {
             drop(writer);
             let (source, _) = Source::open_editor(&path).unwrap();
             let (middle, _) = source.read_page(1024).unwrap();
-            let (mut editable, mut text, offset) = middle.edit_large_file().unwrap();
+            let (mut editable, mut text, offset) = promote(&middle).unwrap();
             assert!(editable.editing_window());
             assert!(text.len() <= files::PAGE * 3);
             let at = 1024 * files::PAGE - unit;
@@ -1119,14 +1196,14 @@ mod page_tests {
         assert_eq!(source.page().unwrap().start, 0);
         assert!(!source.editable_large_file());
         let (source, chunk) = source.read_page(2).unwrap();
-        let (mut editable, full, start) = source.edit_large_file().unwrap();
+        let (mut editable, full, start) = promote(&source).unwrap();
         assert_eq!(full, text);
         assert!(full[start..].starts_with(&chunk));
         assert!(editable.editable_large_file());
         assert!(editable.page().is_none());
         editable.save(&text).unwrap();
         assert_eq!(fs::read(&path).unwrap(), &bytes[2..]);
-        assert!(source.edit_large_file().is_err());
+        assert!(promote(&source).is_err());
         assert!(editable.reload("UTF-16 BE").unwrap().0.page().is_none());
         let stale_copy = editable.clone();
         fs::write(&path, "external edit").unwrap();
@@ -1138,7 +1215,7 @@ mod page_tests {
         too_big.write_all(&vec![b'a'; files::PAGE]).unwrap();
         too_big.set_len(LARGE_EDIT_LIMIT + 1).unwrap();
         let (source, _) = Source::open_editor(&path).unwrap();
-        assert!(source.edit_large_file().unwrap_err().contains("NUL"));
+        assert!(promote(&source).unwrap_err().contains("NUL"));
     }
 
     #[test]
@@ -1148,7 +1225,7 @@ mod page_tests {
         let len = 33 * 1024 * 1024;
         fs::write(&path, vec![b'x'; len]).unwrap();
         let (source, _) = Source::open_editor(&path).unwrap();
-        let (mut editable, mut text, _) = source.edit_large_file().unwrap();
+        let (mut editable, mut text, _) = promote(&source).unwrap();
         assert_eq!(text.len(), len);
         text.push('🦀');
         editable.save(&text).unwrap();

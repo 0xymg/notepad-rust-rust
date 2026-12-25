@@ -35,7 +35,13 @@ impl Pad {
         self.close_search(cx);
         self.status = "Opening editable buffer…".into();
         cx.notify();
-        let task = cx.background_spawn(async move { source.edit_large_file() });
+        let task = cx.background_spawn(async move {
+            // Build the rope here, from pieces, so the document exists once.
+            let mut text = endings::Builder::default();
+            let (source, base) = source.edit_large_file_into(&mut |piece| text.push(piece))?;
+            let (text, classic) = text.finish();
+            Ok::<_, String>((source, text, classic, base))
+        });
         cx.spawn_in(w, async move |view, cx| {
             let result = task.await;
             let _ = view.update_in(cx, |pad, w, cx| {
@@ -56,18 +62,17 @@ impl Pad {
                     return;
                 }
                 match result {
-                    Ok((source, text, base)) => {
+                    Ok((source, text, classic, base)) => {
                         let selection = editor.read(cx).selected_range();
                         *tab.history.borrow_mut() = Default::default();
                         tab.highlights.clear_for_buffer_replacement(cx);
                         let windowed = source.editing_window();
                         tab.file = Some(source);
-                        let (text, classic) = endings::for_editor(text, false);
                         tab.classic_mac = classic;
                         tab.external = None;
                         editor.update(cx, |state, cx| {
                             state.nrr_set_classic_mac(classic, cx);
-                            state.set_value(text, w, cx);
+                            state.nrr_set_text(text, w, cx);
                             state.set_readonly(false, cx);
                             let range = base + selection.start..base + selection.end;
                             let position = state.text().offset_to_position(range.start);
