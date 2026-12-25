@@ -148,7 +148,9 @@ def main():
                     if home != base:
                         shutil.rmtree(home, ignore_errors=True)
                         home.mkdir()
-                    command = [watch, str(args.settle), home, apps[name][0]]
+                    # The first run only fills the caches.
+                    settle = args.settle if run else 0
+                    command = [watch, str(settle), home, apps[name][0]]
                     if mib:
                         document = base / 'document.log'
                         document.unlink(missing_ok=True)
@@ -159,7 +161,7 @@ def main():
                                             env=os.environ | {'NRR_WATCH_PICTURE': str(picture)})
                     forget(apps[name][1])
                     if run == 0:
-                        continue  # Fills the caches.
+                        continue
                     row = {'app': name, 'version': apps[name][2], 'mib': mib, 'run': run,
                            'load': os.getloadavg()[0]}
                     if result.returncode:
@@ -176,7 +178,8 @@ def main():
                                                 names, measured(rows))) for mib in args.mib]
         (dest / 'summary.md').write_text(report['document'](
             'Application comparison', environment, sections, failures))
-        print('\nfailures:', len(failures))
+    if failures:
+        raise SystemExit(f'{len(failures)} runs failed')
 
 
 if __name__ == '__main__':
