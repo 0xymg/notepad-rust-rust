@@ -1,4 +1,5 @@
-//! Home is the empty editor window, never a document in the session.
+//! Home is the empty editor window, never a document in the session. A window
+//! that comes up at launch gets a blank document instead.
 use super::*;
 use chrome::Colors;
 use gpui_kit::assets::IconName;
@@ -23,6 +24,23 @@ impl Pad {
         w.set_window_title(PRODUCT.trim());
         self.welcome_focus.focus(w, cx);
         cx.notify();
+    }
+
+    // The window is open before its session is read. Leave it plain rather than
+    // show buttons that disappear at once, and explain only a noticeable wait.
+    pub(super) fn restoring(&self, colors: Colors) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .flex_1()
+            .justify_center()
+            .items_center()
+            .text_color(rgb(colors.muted))
+            .text_size(px(13.))
+            .when(self.recovery.slow(), |s| {
+                s.child(i18n::labels(self.settings.prefs.turkish)(
+                    "Restoring session…",
+                ))
+            })
     }
 
     pub(super) fn welcome(
@@ -197,14 +215,10 @@ impl Pad {
                     ));
             content = content.child(recent);
         }
-        for message in [
-            self.loading().then_some("Restoring session…"),
-            self.recovery.warning.as_deref(),
-            Some(self.status.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
+        for message in [self.recovery.warning.as_deref(), Some(self.status.as_str())]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
         {
             content = content.child(
                 div()

@@ -2,6 +2,10 @@
 
 [Download NotepadRR](https://github.com/0xymg/notepadrr/releases) · [Roadmap](ROADMAP.md)
 
+## Unreleased
+
+- NotepadRR starts with a blank text document when there are no tabs to restore. The welcome screen still appears in a new window and after you close the last tab.
+
 ## 1.0.0-rc.2
 
 - Run `nrr` to open NotepadRR or bring it forward. Run `nrr .` to open the current folder in the workspace without adding a blank tab.

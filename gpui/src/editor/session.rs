@@ -14,6 +14,9 @@ use std::{
 
 mod npp_xml;
 
+/// Most sessions are read sooner than this.
+const PATIENCE: Duration = Duration::from_millis(500);
+
 fn checkpoint_delay(seconds: u8, elapsed: Duration) -> Duration {
     Duration::from_millis(750).min(Duration::from_secs(seconds.into()).saturating_sub(elapsed))
 }
@@ -108,7 +111,7 @@ struct Prepared {
 #[derive(Default)]
 pub(super) struct Recovery {
     pub(super) store: Option<Arc<Store>>,
-    loading: bool,
+    loading: Option<Instant>,
     clock: Rc<Clock>,
     first_edit: Option<Instant>,
     timer: Option<Task<()>>,
@@ -129,8 +132,14 @@ impl Recovery {
         generation
     }
 
+    // Whether reading the session takes long enough to say so.
+    pub(super) fn slow(&self) -> bool {
+        self.loading
+            .is_some_and(|start| start.elapsed() >= PATIENCE)
+    }
+
     pub(super) fn label(&self) -> &str {
-        if self.loading || self.clock.restoring.get() {
+        if self.loading.is_some() || self.clock.restoring.get() {
             "Restoring session…"
         } else if !self.clock.enabled.get() {
             "Recovery off"
@@ -276,15 +285,26 @@ impl Startup {
 
 impl Pad {
     pub(super) fn restore(&mut self, startup: Startup, w: &Window, cx: &mut Context<Self>) {
-        self.recovery.loading = true;
+        self.recovery.loading = Some(Instant::now());
+        let wait = cx.background_executor().timer(PATIENCE);
+        cx.spawn(async move |view, cx| {
+            wait.await;
+            let _ = view.update(cx, |pad, cx| {
+                if pad.loading() {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         cx.spawn_in(w, async move |view, cx| {
             let result = startup.0.await;
             let _ = view.update_in(cx, |pad, w, cx| {
-                pad.recovery.loading = false;
+                pad.recovery.loading = None;
                 let data = match result {
                     Ok(data) => data,
                     Err(e) => {
                         pad.recovery.warning = Some(format!("Recovery unavailable · {e}"));
+                        pad.start_blank(w, cx);
                         pad.start_update_check(cx);
                         cx.notify();
                         return;
@@ -430,7 +450,10 @@ impl Pad {
                 self.workspace.recent.push(entry);
             }
         }
-        let untouched = self.tabs.is_empty() && self.open_request == 0;
+        let untouched = self.open_request == 0 && (self.tabs.is_empty() || self.blank());
+        if untouched {
+            self.tabs.clear();
+        }
         let drafts = self.install_records(
             records,
             RestoreState {
@@ -443,6 +466,7 @@ impl Pad {
             w,
             cx,
         );
+        self.start_blank(w, cx);
         if fallback {
             self.status = "Recovered an earlier checkpoint".into();
         } else if skipped > 0 {
@@ -455,6 +479,16 @@ impl Pad {
         }
 
         cx.notify();
+    }
+
+    // Launching leads straight to typing. The welcome screen is for new windows
+    // and for a window whose last tab was closed.
+    fn start_blank(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() && self.open_request == 0 {
+            let status = std::mem::take(&mut self.status);
+            self.insert(None, String::new(), w, cx);
+            self.status = status;
+        }
     }
 
     fn install_records(
@@ -729,7 +763,7 @@ impl Pad {
     }
 
     pub(super) fn loading(&self) -> bool {
-        self.recovery.loading || self.recovery.clock.restoring.get()
+        self.recovery.loading.is_some() || self.recovery.clock.restoring.get()
     }
 
     pub(super) fn toggle_recovery(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -1081,6 +1115,10 @@ impl Pad {
                                 .map(|t| (t.editor.entity_id(), t.revision));
                     if unchanged {
                         pad.panes = Default::default();
+                        if pad.blank() {
+                            pad.stop_recording();
+                            pad.tabs.clear();
+                        }
                     }
                     pad.install_records(
                         loaded.records,

@@ -41,12 +41,11 @@ fn settle(w: &Window, frames: usize, next: impl FnOnce(&mut Window, &mut App) + 
 
 pub(super) fn start(view: Entity<Pad>, w: &Window) {
     settle(w, 30, move |w, cx| {
-        if !view.read(cx).tabs.is_empty() || !w.is_window_active() {
-            eprintln!("Expected an active empty window");
+        if !view.read(cx).blank() || !w.is_window_active() {
+            eprintln!("Expected an active window with a blank document");
             return cx.quit();
         }
         let idle = resident_bytes();
-        view.update(cx, |pad, cx| pad.insert(None, String::new(), w, cx));
         let run = Run {
             view,
             rss: vec![idle],

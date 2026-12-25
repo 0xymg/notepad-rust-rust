@@ -50,8 +50,8 @@ fn await_session(view: Entity<Pad>, window: &mut Window, cx: &mut App, started: 
         window.on_next_frame(move |w, cx| await_session(view, w, cx, started));
         return;
     }
-    if !view.read(cx).tabs.is_empty() || view.read(cx).recovery.store.is_none() {
-        eprintln!("First-input probe requires a fresh, writable diagnostic profile");
+    if !view.read(cx).blank() || view.read(cx).recovery.store.is_none() {
+        eprintln!("The probe requires a blank document in a fresh, writable profile");
         cx.quit();
         return;
     }
@@ -67,7 +67,6 @@ fn await_session(view: Entity<Pad>, window: &mut Window, cx: &mut App, started: 
         workload::start(view, window);
         return;
     }
-    view.update(cx, |pad, cx| pad.insert(None, String::new(), window, cx));
     window.on_next_frame(move |w, cx| await_focus(view, w, cx, started, 0));
 }
 

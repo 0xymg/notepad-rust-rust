@@ -977,6 +977,14 @@ impl Pad {
         }
     }
 
+    // A single new document that was never edited. The next file takes its place.
+    fn blank(&self) -> bool {
+        matches!(self.tabs.as_slice(), [tab] if tab.file.is_none()
+            && !tab.pinned
+            && !tab.saving
+            && tab.revision == 0)
+    }
+
     fn apply_blank_defaults(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let t = &mut self.tabs[self.active];
         let prefs = self.settings.prefs;
@@ -1364,13 +1372,7 @@ impl Pad {
                             }
                             return;
                         }
-                        let blank = unchanged
-                            && p.tabs.len() == 1
-                            && p.tabs[0].file.is_none()
-                            && !p.tabs[0].pinned
-                            && !p.tabs[0].saving
-                            && p.tabs[0].revision == 0;
-                        if blank {
+                        if unchanged && p.blank() {
                             p.stop_recording();
                             p.panes = Default::default();
                             p.tabs.clear()
@@ -1810,7 +1812,13 @@ impl Render for Pad {
             return root
                 .track_focus(&self.welcome_focus)
                 .capture_action(cx.listener(|p, _: &input::Escape, w, cx| p.close_tools(w, cx)))
-                .child(self.welcome(colors, w, cx))
+                .map(|s| {
+                    if self.loading() {
+                        s.child(self.restoring(colors))
+                    } else {
+                        s.child(self.welcome(colors, w, cx))
+                    }
+                })
                 .children(self.workspace_panel(soft, line, ink, cx))
                 .children(self.settings_panel(colors, w, cx))
                 .children(self.tools_panel(colors, cx))

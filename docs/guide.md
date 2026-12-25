@@ -69,7 +69,9 @@ To keep a command, give it a unique name and click **Save**. It appears in the *
 
 ## Welcome and tabs
 
-Close the last tab with **⌘W** or its close button to return to the welcome screen. You can open a file or folder, pick one of the five most recent files, or reopen a closed file with **⇧⌘T**. The welcome screen also appears at launch when there are no documents to restore.
+NotepadRR starts with your previous tabs or, if there are none, with a blank text document ready for typing. A file you open next takes the place of that document unless you have edited it.
+
+Close the last tab with **⌘W** or its close button to go to the welcome screen. You can open a file or folder, pick one of the five most recent files, or reopen a closed file with **⇧⌘T**. A new window also starts with the welcome screen.
 
 Double-click the empty part of the tab bar, including on the welcome screen, to create a plain text tab. **New File**, **⌘N** and **+** do the same thing. The suggested name is `Untitled 1.txt`, then `Untitled 2.txt` and so on. Choose a location and name when you save. The double-click preference for closing a document applies only to the tab itself.
 
