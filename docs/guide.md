@@ -351,6 +351,14 @@ NRR_ARCH=x86_64 scripts/package-linux.sh
 
 `scripts/package-linux.sh --diagnostics` builds a separate copy for tests, which keeps its data beside the program.
 
+`scripts/linux-repository.sh` turns the packages into repositories for `apt`, `dnf` and `zypper`, signed with your GPG key. It needs `apt-utils`, `createrepo-c`, `gpg` and `rpm`. Give it the name of the key, the address where people will find the folder, a new folder and the packages:
+
+```sh
+scripts/linux-repository.sh KEY https://example.com/linux target/linux-repository dist/NotepadRR-*-linux-*.{deb,rpm}
+```
+
+A web server can offer the folder as it is. It has one file for each kind of system: `notepadrr.sources` belongs in `/etc/apt/sources.list.d` and `notepadrr.repo` in `/etc/yum.repos.d`, or give its address to `zypper addrepo`.
+
 ### Monitoring and large files
 
 NotepadRR checks open files in the background about every two seconds. An exclamation mark on a tab indicates an external change or an inaccessible file. Choose **Preferences → MISC. → File Status Auto-Detection → Update unmodified files silently** to reload clean tabs automatically. You can also scroll to the end after each refresh. With that option off, the editor tries to retain your cursor and scroll position. A missing file, modified buffer or cloned document keeps its contents and displays a warning. Monitoring has its own refresh cycle.
