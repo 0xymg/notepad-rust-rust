@@ -60,3 +60,8 @@ path = "src/main.rs"
 # inventory's registration macro checks this target on all platforms.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'] }
+
+# rustc strips proc macros with an objcopy that can misalign their string table,
+# and dyld on macOS 27 refuses to load the result. This only affects build tools.
+[profile.release.build-override]
+strip = "none"
