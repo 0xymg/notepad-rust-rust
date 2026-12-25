@@ -182,10 +182,10 @@ int main(int argc, char **argv) {
     struct rusage_info_v4 end = usage(pid);
     if (waitpid(pid, NULL, WNOHANG)) return fail(pid, "The application quit");
     printf("{\"window_ms\": %.1f, \"content_ms\": %.1f, \"busy_ms\": %.1f, \"cpu_ms\": %.1f, "
-           "\"instructions\": %llu, \"footprint\": %llu, \"peak_footprint\": %llu, "
-           "\"idle_cpu_ms_per_s\": %.2f",
+           "\"instructions\": %llu, \"footprint\": %llu, \"peak_footprint\": %llu",
            shown, times[first], busy, milliseconds(quiet.ri_user_time + quiet.ri_system_time),
-           quiet.ri_instructions, end.ri_phys_footprint, end.ri_lifetime_max_phys_footprint, idle);
+           quiet.ri_instructions, end.ri_phys_footprint, end.ri_lifetime_max_phys_footprint);
+    if (settled > idle_from) printf(", \"idle_cpu_ms_per_s\": %.2f", idle);
     const int seconds[] = {1, 5, 30};
     for (int i = 0; i < 3; i++) {
         double time = times[first] + seconds[i] * 1000;

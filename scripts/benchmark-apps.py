@@ -14,6 +14,8 @@ at the end. Taking a picture needs the screen recording permission and about 20
 milliseconds, which limits the precision. The last picture of every window is
 saved. Look at them: a dialog over the document makes the numbers meaningless.
 The results folder gets every sample as JSON and a summary in Markdown.
+NotepadRR opens large files as read-only pages. With --full-edit it switches files
+from 10 MiB on to full editing by itself, so that every editor holds the whole text.
 Applications started this way may take the keyboard. With --idle the script
 waits until nobody has used the keyboard or pointer for that many seconds.
 """
@@ -101,6 +103,8 @@ def main():
     parser.add_argument('--settle', type=float, default=5,
                         help='seconds from the contents to the memory reading')
     parser.add_argument('--idle', type=float, default=0)
+    parser.add_argument('--full-edit', action='store_true',
+                        help='NotepadRR loads the whole file, as the others always do')
     args = parser.parse_args()
     target = ROOT / 'target'
     target.mkdir(exist_ok=True)
@@ -130,6 +134,10 @@ def main():
         names = list(apps)
         for run in range(args.runs + 1):
             for mib in args.mib:
+                switch = base / 'full-edit'
+                switch.unlink(missing_ok=True)
+                if args.full_edit and mib >= 10:
+                    switch.touch()
                 shift = run % len(names)
                 for name in names[shift:] + names[:shift]:
                     while idle_seconds() < args.idle:

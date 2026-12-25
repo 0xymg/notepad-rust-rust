@@ -187,6 +187,10 @@ fn main() {
                             .unwrap();
                         writeln!(file, "{row}").unwrap();
                     }
+                    #[cfg(feature = "editor")]
+                    if dir.join("full-edit").is_file() {
+                        editor::probe::full_edit(probe_view.clone(), w, cx);
+                    }
                     if std::env::args_os().any(|arg| arg == "--probe-quit") {
                         #[cfg(feature = "editor")]
                         if std::env::args_os().any(|arg| arg == "--probe-input") {

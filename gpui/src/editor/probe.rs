@@ -38,6 +38,20 @@ pub(crate) fn first_input(view: Entity<Pad>, window: &mut Window, cx: &mut App, 
     await_session(view, window, cx, started);
 }
 
+/// Switch a document that opens as pages to full editing as soon as it is there.
+/// Other editors always load the whole file, so this makes them comparable from outside.
+pub(crate) fn full_edit(view: Entity<Pad>, w: &mut Window, cx: &mut App) {
+    let pad = view.read(cx);
+    let tab = pad.tabs.get(pad.active).filter(|tab| !tab.reading);
+    match tab.and_then(|tab| tab.file.as_ref()) {
+        Some(file) if file.read_only_page() => {
+            view.update(cx, |pad, cx| pad.edit_large_file(w, cx));
+        }
+        Some(_) => {}
+        None => w.on_next_frame(move |w, cx| full_edit(view, w, cx)),
+    }
+}
+
 // A fixed name keeps the path out of the argument list, where any other
 // argument would be treated as a document to open.
 fn document_path() -> PathBuf {
