@@ -262,6 +262,10 @@ if not marker.exists() or marker.read_bytes() != signature:
             if let Some(v) = colors[4] { style.muted_foreground = gpui::rgb(v).into(); }
             if let Some(v) = colors[5] { style.editor_gutter_background = Some(gpui::rgb(v).into()); }
         }""")
+    # A wrapped line hands out its rows by value.
+    old = "line.wrapped_lines.get(wrap_point.local_row)"
+    assert text.count(old) == 2, old
+    text = text.replace(old, "line.row(wrap_point.local_row)")
     # Edits outside history rename every retained state. Replaying an entry
     # restores known contents, so it keeps the names.
     for old, new in [
@@ -332,6 +336,19 @@ if not marker.exists() or marker.read_bytes() != signature:
                     ));
                 }
                 let x = line_number_x(&prepaint.last_layout, folding, line_no.width);"""),
+        # A wrapped line hands out its rows by value.
+        ("in line_item.wrapped_lines.iter().enumerate() {", "in line_item.rows().enumerate() {"),
+        ("row + 1 == line_item.wrapped_lines.len()", "row + 1 == line_item.lines_len()"),
+        ("InputLine::from(shape(range, window))", "InputLine::from(shape(&range, window))"),
+        ("line_item.indent > 0", "line_item.indent() > 0"),
+        ("line_item.indent as usize", "line_item.indent() as usize"),
+        ("line_item.wrapped_lines.len() != 1", "line_item.lines_len() != 1"),
+        ("""                        .wrapped_lines
+                        .clone()
+""", """                        .rows()
+                        .collect::<SmallVec<[Range<usize>; 1]>>()
+"""),
+        ("map_or(0, |line| line.indent)", "map_or(0, |line| line.indent())"),
         ("size(CURSOR_WIDTH, cursor_height)", "size(px(state.nrr_caret_width as f32), cursor_height)"),
         ("bounds.right() - CURSOR_WIDTH", "bounds.right() - px(state.nrr_caret_width as f32)"),
         ("            // Paint indent guides\n", """
@@ -419,7 +436,159 @@ if not marker.exists() or marker.read_bytes() != signature:
                 new_tree.extend(new_lines, &());
 """
     assert text.count(old) == 1, "unexpected GPUI row splice"
-    wrapper.write_text(text.replace(old, new))
+    text = text.replace(old, new)
+    # A record and its summary are kept for every line of the document. Store
+    # rows only for lines that have several, and leave out the unused byte sum.
+    for old, new in [
+        ("""    len: usize,
+    /// Number of leading characters of the line reserved as indentation for continuation wrapped
+    /// lines, when [`WrappingIndent::Same`] is used.
+    ///
+    /// Zero when [`WrappingIndent::None`] is used or the line is not wrapped.
+    pub(crate) indent: u32,
+    /// The soft wrapped lines relative byte range (0..len) of this line (Include first line).
+    ///
+    /// Not contains the line end `\\n`.
+    pub(crate) wrapped_lines: SmallVec<[Range<usize>; 1]>,
+    /// Width-only reuse is valid only while every measured fit decision stays unchanged.
+    valid_widths: WidthRange,
+}
+""", """    len: usize,
+    /// Width-only reuse is valid only while every measured fit decision stays unchanged.
+    valid_widths: WidthRange,
+    /// Only for a line that takes several rows.
+    wraps: Option<Box<LineWraps>>,
+}
+
+#[derive(Debug, Clone)]
+struct LineWraps {
+    /// Byte offsets in the line where the second and later rows start.
+    starts: Vec<usize>,
+    /// Number of leading characters of the line reserved as indentation for continuation wrapped
+    /// lines, when [`WrappingIndent::Same`] is used. Zero when [`WrappingIndent::None`] is used.
+    indent: u32,
+}
+"""),
+        ("""    pub(crate) fn lines_len(&self) -> usize {
+        self.wrapped_lines.len()
+    }
+""", """    pub(crate) fn lines_len(&self) -> usize {
+        self.starts().len() + 1
+    }
+
+    fn starts(&self) -> &[usize] {
+        self.wraps.as_ref().map_or(&[], |wraps| &wraps.starts)
+    }
+
+    /// Byte range of a soft wrapped row in the line, without the line end `\\n`.
+    pub(crate) fn row(&self, ix: usize) -> Option<Range<usize>> {
+        let starts = self.starts();
+        let start = match ix.checked_sub(1) {
+            Some(previous) => *starts.get(previous)?,
+            None => 0,
+        };
+        Some(start..starts.get(ix).copied().unwrap_or(self.len))
+    }
+
+    /// Byte ranges of every row, including the first.
+    pub(crate) fn rows(&self) -> impl Iterator<Item = Range<usize>> {
+        (0..self.lines_len()).map(|ix| self.row(ix).expect("row within the line"))
+    }
+
+    /// Characters of indentation repeated on continuation rows.
+    pub(crate) fn indent(&self) -> u32 {
+        self.wraps.as_ref().map_or(0, |wraps| wraps.indent)
+    }
+"""),
+        ("""    /// Number of buffer lines.
+    buffer_rows: usize,
+    /// Number of wrap rows (sum of each line's `lines_len()`).
+    wrap_rows: usize,
+    /// Sum of byte lengths of the buffer lines (without the trailing `\\n`).
+    bytes: usize,
+    /// Byte length of the longest line in this subtree.
+    max_line_len: usize,
+    /// Buffer row (relative to this subtree) of the first line achieving `max_line_len`.
+    longest_row: usize,
+""", """    /// Number of buffer lines. Memory runs out long before these counts reach their limit.
+    buffer_rows: u32,
+    /// Number of wrap rows (sum of each line's `lines_len()`).
+    wrap_rows: u32,
+    /// Byte length of the longest line in this subtree.
+    max_line_len: u32,
+    /// Buffer row (relative to this subtree) of the first line achieving `max_line_len`.
+    longest_row: u32,
+"""),
+        ("            wrap_rows: 0,\n            bytes: 0,\n", "            wrap_rows: 0,\n"),
+        ("        self.bytes += other.bytes;\n", ""),
+        ("""            wrap_rows: self.lines_len(),
+            bytes: self.len(),
+            max_line_len: self.len(),
+""", """            wrap_rows: self.lines_len() as u32,
+            max_line_len: u32::try_from(self.len()).unwrap_or(u32::MAX),
+"""),
+        ("        self.0 += summary.buffer_rows;", "        self.0 += summary.buffer_rows as usize;"),
+        ("        self.0 += summary.wrap_rows;", "        self.0 += summary.wrap_rows as usize;"),
+        ("        self.lines.summary().wrap_rows\n", "        self.lines.summary().wrap_rows as usize\n"),
+        ("        self.lines.summary().buffer_rows\n", "        self.lines.summary().buffer_rows as usize\n"),
+        ("        self.lines.summary().longest_row\n", "        self.lines.summary().longest_row as usize\n"),
+        ("        let mut wrapped_lines = SmallVec::<[Range<usize>; 1]>::new();\n"
+         "        let mut prev_boundary_ix = 0;\n", "        let mut starts = Vec::new();\n"),
+        ("""                        wrapped_lines.push(prev_boundary_ix..boundary.ix);
+                        prev_boundary_ix = boundary.ix;
+                        indent_chars""", """                        starts.push(boundary.ix);
+                        indent_chars"""),
+        ("""                        wrapped_lines.push(prev_boundary_ix..first_ix);
+                        prev_boundary_ix = first_ix;
+""", """                        starts.push(first_ix);
+"""),
+        ("""                            let ix = first_ix + boundary.ix;
+                            wrapped_lines.push(prev_boundary_ix..ix);
+                            prev_boundary_ix = ix;
+""", """                            starts.push(first_ix + boundary.ix);
+"""),
+        ("""        // Rest of the line
+        if prev_boundary_ix < line_str.len() || prev_boundary_ix == 0 {
+            wrapped_lines.push(prev_boundary_ix..line_str.len());
+        }
+
+        LineItem {
+            len: line_str.len(),
+            indent: indent_chars,
+            wrapped_lines,
+            valid_widths,
+        }
+""", """        // A break at the end of the line does not open another row.
+        if !line_str.is_empty() && starts.last() == Some(&line_str.len()) {
+            starts.pop();
+        }
+
+        LineItem {
+            len: line_str.len(),
+            valid_widths,
+            wraps: (!starts.is_empty()).then(|| {
+                starts.shrink_to_fit();
+                Box::new(LineWraps {
+                    starts,
+                    indent: indent_chars,
+                })
+            }),
+        }
+"""),
+        ("        for (ix, range) in line.wrapped_lines.iter().enumerate() {\n"
+         "            // With affinity", "        for (ix, range) in line.rows().enumerate() {\n            // With affinity"),
+        ("""        let last_range = line.wrapped_lines.last().unwrap_or(&(0..0));
+        let ix = line.lines_len().saturating_sub(1);
+        return WrapDisplayPoint::new(wrapped_row + ix, ix, last_range.len());
+""", """        let ix = line.lines_len() - 1;
+        let last_len = line.row(ix).map_or(0, |range| range.len());
+        return WrapDisplayPoint::new(wrapped_row + ix, ix, last_len);
+"""),
+        ("        if let Some(range) = line.wrapped_lines.get(local_row) {", "        if let Some(range) = line.row(local_row) {"),
+    ]:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    wrapper.write_text(text)
     for file, anchor, method in [
         ("fold_map.rs", "    /// Set a fold at the given start_line", """
     pub(super) fn nrr_hide_lines(&mut self, range: FoldRange) {
