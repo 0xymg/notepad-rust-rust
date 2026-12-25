@@ -260,6 +260,10 @@ pub fn register(cx: &mut App) {
     gpui_kit::component::tooltip::TooltipDefaults::new()
         .with_show_delay(std::time::Duration::ZERO)
         .install(cx);
+    // Every blink draws the window, and the graphics driver keeps 90 MiB for a
+    // process that draws. The caret stays on after ten seconds without input.
+    gpui_kit::component::Theme::global_mut(cx).cursor_blink =
+        input::CursorBlink::default().with_idle_timeout(std::time::Duration::from_secs(10));
     cx.bind_keys([
         KeyBinding::new("cmd-shift-l", ShowWindows, None),
         KeyBinding::new("cmd-,", ShowSettings, None),
