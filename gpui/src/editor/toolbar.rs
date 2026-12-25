@@ -35,6 +35,8 @@ assets::icon_assets!(
         FolderTree,
         LocateFixed,
         Package,
+        Type,
+        TextAlignStart,
     ]
 );
 

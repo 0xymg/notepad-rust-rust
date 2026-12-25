@@ -5,6 +5,7 @@
 ## Unreleased
 
 - NotepadRR starts with a blank text document when there are no tabs to restore. The welcome screen still appears in a new window and after you close the last tab.
+- The status bar has the line and column on the left and the document details on the right. Length and line count have icons instead of labels, and messages appear only when there is something to say.
 - Buttons, tabs and the status bar show their tooltips without a delay.
 
 ## 1.0.0-rc.2

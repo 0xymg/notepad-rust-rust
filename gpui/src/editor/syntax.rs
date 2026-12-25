@@ -153,7 +153,7 @@ pub(super) fn language_button(
 ) -> AnyElement {
     let title = language_title(&language, compact, tab.manual_language.is_some());
     if !cfg!(feature = "syntax") || tab.file.as_ref().and_then(Source::page).is_some() {
-        return div().px_3().child(title).into_any_element();
+        return div().flex_shrink_0().px_2().child(title).into_any_element();
     }
     let focus = tab.editor.focus_handle(cx);
     let secondary = focus.clone();
@@ -171,8 +171,10 @@ pub(super) fn language_button(
                 .ghost()
                 .xsmall()
                 .compact()
-                .label(title)
-                .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, w, cx| {
+                .text_color(rgb(chrome::Colors::current(cx).muted))
+                .accessibility_label(title.clone())
+                .child(div().text_size(px(11.)).child(title))
+                .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, w, cx| {
                     list(menu, selected.clone(), &owner, focus.clone(), w, cx)
                 }),
         )

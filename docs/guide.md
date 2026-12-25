@@ -77,7 +77,7 @@ Double-click the empty part of the tab bar, including on the welcome screen, to 
 
 With the Document Switcher enabled, hold **Control** and press **Tab** to preview a different document. Release Control to switch or press **Esc** to cancel. Switching the list to tab order and canceling a preview preserves the order of your recent documents.
 
-As you narrow the window, the status bar hides secondary fields to keep the cursor position visible. Use the **Language** menu if the language button is hidden. In Find and Replace, tabs wrap onto another row and you can scroll sideways to reach the action buttons.
+The status bar shows the line, column and selection on the left, followed by messages. On the right are the font size, the length and line count behind their icons, indentation, word wrap, line ending, encoding, **INS** or **Read only**, and the language. As you narrow the window, it hides these from left to right and keeps the cursor position. Use the **Language** menu if the language button is hidden. In Find and Replace, tabs wrap onto another row and you can scroll sideways to reach the action buttons.
 
 Buttons, tabs and the status bar show their tooltip at once. Rows in side panels and result lists wait until the pointer rests, so that a tooltip does not cover the next row.
 
@@ -378,7 +378,7 @@ In **Indentation**, choose **Default settings** to set the fallback. Select a bu
 
 **Tab Bar → Multi-line** shows up to three rows before scrolling. **Vertical** puts a strip to the left of each editor group. Disable the Control-Tab popup to switch immediately in tab order. Disable previews to show just the path on hover.
 
-The tab bar scrolls to the selected tab. Hover over a filename for its path and up to nine lines around the caret from the loaded text. Hold Control and press Tab or Shift-Tab to cycle through recently used documents. Release Control to switch or press Escape to cancel. A dot replaces the document icon for unsaved changes. Click the position in the status bar to go to a line, the language to choose a highlighting mode, or the wrap indicator to toggle wrapping for the active tab. The indentation and size indicators open Indentation and Style Configurator. The line ending indicator reports the first break in the loaded text. For a blank tab, CR or CRLF indicates the selected format. A dash means no break was found and Enter uses LF. Narrow windows hide secondary controls. The menu commands stay available.
+The tab bar scrolls to the selected tab. Hover over a filename for its path and up to nine lines around the caret from the loaded text. Hold Control and press Tab or Shift-Tab to cycle through recently used documents. Release Control to switch or press Escape to cancel. A dot replaces the document icon for unsaved changes. Click the position in the status bar to go to a line, the language to choose a highlighting mode, or the wrap indicator to toggle wrapping for the active tab. The indentation and size indicators open Indentation and Style Configurator. The line ending indicator reports the first break in the loaded text. In a document without breaks it names the one that Enter inserts. A dash means that a page of a large file has none.
 
 ### Language tools in 0.9.4
 
@@ -426,7 +426,7 @@ Declaration support varies by language. The panel extracts syntax-tree declarati
 
 ### Syntax highlighting
 
-The Language menu and the lower-left dropdown offer 171 languages and formats in 17 alphabetical groups. Click or right-click the language in the status bar to open the dropdown. Language → Search Languages… (⌥⌘L) opens a floating search field. Search by language, extension or filename, then press Return for the first match or click a language. Escape closes the picker. Choose Plain Text to turn highlighting off for the tab, or Automatic to resume detection. A dot after the language marks a manual choice. The choice follows the tab through Save As and local session recovery.
+The Language menu and the lower-right dropdown offer 171 languages and formats in 17 alphabetical groups. Click or right-click the language in the status bar to open the dropdown. Language → Search Languages… (⌥⌘L) opens a floating search field. Search by language, extension or filename, then press Return for the first match or click a language. Escape closes the picker. Choose Plain Text to turn highlighting off for the tab, or Automatic to resume detection. A dot after the language marks a manual choice. The choice follows the tab through Save As and local session recovery.
 
 Automatic detection checks filenames such as `Cargo.lock`, `Gemfile`, `.bashrc`, `.env.local`, `Dockerfile.dev` and `CMakeLists.txt`, then extensions. If neither matches, it checks the beginning of the file for XML, SVG, PHP, Git diffs and interpreter lines such as `#!/usr/bin/env python3`. Detection runs on open, save and reload. Unknown formats and read-only paged files use plain text.
 

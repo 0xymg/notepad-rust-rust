@@ -138,6 +138,11 @@ impl Recovery {
             .is_some_and(|start| start.elapsed() >= PATIENCE)
     }
 
+    // Nothing worth mentioning while drafts are kept as usual.
+    pub(super) fn ready(&self) -> bool {
+        self.loading.is_none() && !self.clock.restoring.get() && self.clock.enabled.get()
+    }
+
     pub(super) fn label(&self) -> &str {
         if self.loading.is_some() || self.clock.restoring.get() {
             "Restoring session…"
