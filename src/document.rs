@@ -197,10 +197,10 @@ impl Source {
         let mut offset = (target == 0).then_some(0);
         let mut place = |text: &str| {
             if offset.is_none() && !wide {
-                let index = (target - seen as u64) as usize;
-                if index <= text.len() && text.is_char_boundary(index) {
-                    offset = Some(seen + index);
-                }
+                let index = target.checked_sub(seen as u64).map(|left| left as usize);
+                offset = index
+                    .filter(|&index| text.is_char_boundary(index))
+                    .map(|index| seen + index);
             } else if offset.is_none() {
                 for (index, ch) in text.char_indices() {
                     if disk >= target {
