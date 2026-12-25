@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=NotepadRR
+GenericName=Text Editor
+GenericName[tr]=Metin Düzenleyici
+Comment=Edit text files and source code
+Comment[tr]=Metin dosyalarını ve kaynak kodunu düzenleyin
+Exec=notepadrr %F
+Icon=me.ymg.notepadrr
+Terminal=false
+StartupNotify=true
+StartupWMClass=me.ymg.notepadrr
+Categories=Utility;TextEditor;Development;
+Keywords=text;editor;notepad;code;metin;not defteri;
+MimeType=text/plain;application/x-zerosize;application/geo+json;application/javascript;application/json;application/sql;application/toml;application/vnd.coffeescript;application/x-asp;application/x-awk;application/x-gnuplot;application/x-perl;application/x-php;application/x-ruby;application/x-shellscript;application/x-yaml;application/xml;application/xslt+xml;application/yaml;text/css;text/csv;text/javascript;text/markdown;text/rust;text/tab-separated-values;text/tcl;text/vbscript;text/vnd.graphviz;text/x-adasrc;text/x-bibtex;text/x-c++hdr;text/x-c++src;text/x-chdr;text/x-cmake;text/x-cobol;text/x-common-lisp;text/x-csharp;text/x-csrc;text/x-dsrc;text/x-emacs-lisp;text/x-erlang;text/x-fortran;text/x-go;text/x-gradle;text/x-groovy;text/x-haskell;text/x-java;text/x-kotlin;text/x-log;text/x-lua;text/x-makefile;text/x-matlab;text/x-ms-regedit;text/x-nfo;text/x-objcsrc;text/x-ocaml;text/x-opencl-src;text/x-pascal;text/x-patch;text/x-python;text/x-python3;text/x-qml;text/x-rst;text/x-sass;text/x-scala;text/x-scheme;text/x-scss;text/x-svhdr;text/x-svsrc;text/x-tex;text/x-twig;text/x-txt2tags;text/x-verilog;text/x-vhdl;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Name[tr]=Yeni Pencere
+Exec=notepadrr --new-window
