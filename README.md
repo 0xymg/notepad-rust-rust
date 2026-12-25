@@ -74,17 +74,20 @@ See the [command line guide](docs/guide.md#terminal-command) for more examples.
 
 ## Benchmarks
 
-We tested the development build on an Apple silicon MacBook Pro running macOS 27.3. These medians cover 12 warm launches and four editing runs with fresh profiles.
+We tested the development build on an Apple silicon MacBook Pro running macOS 27.3. The first two rows are medians of 20 warm launches.
 
 | Measurement | Result |
 | --- | ---: |
-| Launch to first frame callback | 176 ms |
-| Launch to first verified edit | 252 ms |
-| Typing / scrolling to next frame callback (p95) | 8.35 / 8.70 ms |
-| Memory with an empty window | 95 MiB |
-| Memory with 20 tabs and a 64 MiB file open in the paged viewer | 112 MiB |
+| Launch to first frame callback | 198 ms |
+| Launch to first verified edit | 272 ms |
+| Key handled in a 100 MiB document (p95) | 0.4 ms |
+| Typing / scrolling to next frame callback with 20 tabs (p95) | 8.4 / 8.4 ms |
+| Switching a 100 MiB file to full editing | 59 ms |
+| Memory of an empty window at rest | 31 MiB |
+| Peak memory while editing a 100 MiB file | 253 MiB |
+| Memory with 20 tabs and a 64 MiB file open in the paged viewer | 108 MiB |
 
-Startup timing begins inside the app. Memory figures show resident set size (RSS). [See the methodology, comparisons and raw data](PERFORMANCE.md).
+Startup timing begins inside the app. Memory at rest is the physical footprint. The other memory figures show resident set size (RSS). See the [results, the comparison with other editors and the raw data](docs/performance/OPTIMIZATION_RESULTS.md) and the [earlier launch measurements](PERFORMANCE.md).
 
 ## Build on macOS
 

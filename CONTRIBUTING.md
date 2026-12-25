@@ -65,6 +65,7 @@ python3 scripts/benchmark-open.py $app --mib 1 100 130 --pairs 1 --restore
 python3 scripts/benchmark-open.py $app --mib 1 50 --pairs 1 --reopen
 python3 scripts/benchmark-open.py $app --mib 1 --pairs 1 --accessibility
 python3 scripts/benchmark-open.py $app --mib 1 --pairs 1 --extension scss
+python3 scripts/benchmark-open.py $app --mib 0.02 0.2 --pairs 1 --quick --extension rs
 ```
 
 Compare instructions and memory with the [recorded results](docs/performance/OPTIMIZATION_RESULTS.md), or pass a build of the previous commit first to measure both in turns. The [method](docs/performance/BENCHMARK_METHODOLOGY.md) explains the options and how to read the numbers.

@@ -466,7 +466,7 @@ In HTML and XML, move the caret into a tag to see the matching tag. Enable **Hig
 | Editor font | Menlo, Monaco, Courier | Menlo |
 | Font size | 10–32 px | 13 px |
 | Indentation | Spaces or tabs, width 1–16, language overrides, smart indentation | 4 spaces with smart indentation |
-| Editing 1 | Caret width 1–4 px, steady or 250–1000 ms blink, wrap alignment, scroll beyond last line, virtual space | 1 px, 500 ms, alignment and scrolling on, virtual space off |
+| Editing 1 | Caret width 1–4 px, steady or 250–1000 ms blink that rests after ten seconds without input, wrap alignment, scroll beyond last line, virtual space | 1 px, 500 ms, alignment and scrolling on, virtual space off |
 | Margins/Border/Edge | Indent guides, line numbers and a vertical guide at columns 1–512 | Indent guides and line numbers on, vertical guide off |
 | Whitespace marks | Show or hide | Hide |
 
