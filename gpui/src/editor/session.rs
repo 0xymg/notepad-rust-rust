@@ -103,8 +103,8 @@ struct Clock {
 }
 
 struct Prepared {
-    session: Session<String>,
-    records: Vec<(usize, Record<String>, String)>,
+    session: Session<endings::Builder>,
+    records: Vec<(usize, Record<endings::Builder>, endings::Builder)>,
     skipped: usize,
 }
 
@@ -157,7 +157,7 @@ impl Recovery {
 }
 
 impl Prepared {
-    fn new(mut session: Session<String>) -> Self {
+    fn new(mut session: Session<endings::Builder>) -> Self {
         for (i, paths) in std::mem::take(&mut session.projects)
             .into_iter()
             .enumerate()
@@ -169,7 +169,7 @@ impl Prepared {
         let mut records = vec![];
         let mut skipped = 0;
         for (index, mut tab) in std::mem::take(&mut session.tabs).into_iter().enumerate() {
-            let mut text = String::new();
+            let mut text = endings::Builder::default();
             if tab.draft.is_none()
                 && let Some(source) = &tab.file
             {
@@ -185,7 +185,7 @@ impl Prepared {
                 }) {
                     Ok((source, content)) => {
                         tab.file = Some(source);
-                        text = content;
+                        text = content.into();
                     }
                     Err(_) => {
                         skipped += 1;
@@ -220,7 +220,7 @@ impl Prepared {
 }
 
 struct StartupData {
-    restored: rspad::recovery::Restored,
+    restored: rspad::recovery::Restored<endings::Builder>,
     primary: Prepared,
     windows: Vec<Prepared>,
     prefs: std::io::Result<rspad::recovery::preferences::Preferences>,
@@ -245,7 +245,7 @@ impl Startup {
             #[cfg(not(feature = "diagnostics"))]
             let home = std::env::var_os("HOME").ok_or("Home directory unavailable")?;
             let dir = PathBuf::from(home).join("Library/Application Support/me.ymg.notepadrr");
-            let mut restored = Store::open(dir).map_err(|e| e.to_string())?;
+            let mut restored = Store::restore(dir).map_err(|e| e.to_string())?;
             let windows = std::mem::take(&mut restored.session.windows)
                 .into_iter()
                 .map(Prepared::new)
@@ -496,9 +496,9 @@ impl Pad {
         }
     }
 
-    fn install_records(
+    fn install_records<T: Into<endings::Builder>>(
         &mut self,
-        records: Vec<(usize, Record<String>, String)>,
+        records: Vec<(usize, Record<T>, T)>,
         restore: RestoreState,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -534,7 +534,7 @@ impl Pad {
             let previous_counter = self.counter;
             self.insert_with_mode(
                 tab.file,
-                tab.draft.unwrap_or(text),
+                tab.draft.unwrap_or(text).into(),
                 tab.manual_language.as_deref(),
                 w,
                 cx,
@@ -1154,7 +1154,7 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
-    use super::{Prepared, Recovery, Session};
+    use super::{Prepared, Record, Recovery, Session, endings};
 
     #[test]
     fn checkpoint_deadline_preserves_the_idle_delay() {
@@ -1188,15 +1188,19 @@ mod tests {
 
     #[test]
     fn independent_windows_preserve_empty_and_unicode_drafts() {
-        let mut state: Session<String> = serde_json::from_str(r#"{
+        let mut state: Session<endings::Builder> = serde_json::from_str(r#"{
             "active":0,"tabs":[{"title":"Untitled 1.txt","file":null,"wrap":false,"cursor":[0,0],"draft":""}],
             "windows":[{"active":0,"tabs":[{"title":"Untitled 2.txt","file":null,"wrap":true,"cursor":[1,0],"draft":"🦀\nİ","bookmarks":[1]}]}]
         }"#).unwrap();
-        let other = Prepared::new(state.windows.pop().unwrap());
-        let first = Prepared::new(state);
-        assert_eq!(first.records[0].1.draft.as_deref(), Some(""));
-        let secondary = &other.records[0].1;
-        assert_eq!(secondary.draft.as_deref(), Some("🦀\nİ"));
+        let mut other = Prepared::new(state.windows.pop().unwrap());
+        let mut first = Prepared::new(state);
+        let draft = |tab: &mut Record<endings::Builder>| {
+            let text = tab.draft.take().map(|text| text.finish(false).0);
+            text.map(|text| text.to_string())
+        };
+        assert_eq!(draft(&mut first.records[0].1).as_deref(), Some(""));
+        let secondary = &mut other.records[0].1;
+        assert_eq!(draft(secondary).as_deref(), Some("🦀\nİ"));
         assert_eq!(secondary.bookmarks, [1]);
         assert!(secondary.wrap);
         assert_eq!(secondary.cursor, (1, 0));

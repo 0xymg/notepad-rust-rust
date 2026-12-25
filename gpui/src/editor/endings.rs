@@ -13,6 +13,7 @@ pub(super) fn for_editor(value: String, paged: bool) -> (String, bool) {
 /// Collects a document in pieces, with the same rule as [`for_editor`].
 pub(super) struct Builder {
     text: ropey::RopeBuilder,
+    len: usize,
     cr: bool,
     lf: bool,
 }
@@ -21,6 +22,7 @@ impl Default for Builder {
     fn default() -> Self {
         Self {
             text: ropey::RopeBuilder::new(),
+            len: 0,
             cr: false,
             lf: false,
         }
@@ -28,15 +30,20 @@ impl Default for Builder {
 }
 
 impl Builder {
+    pub(super) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
     pub(super) fn push(&mut self, piece: &str) {
+        self.len += piece.len();
         self.cr = self.cr || piece.contains('\r');
         self.lf = self.lf || piece.contains('\n');
         self.text.append(piece);
     }
 
-    pub(super) fn finish(self) -> (input::Rope, bool) {
+    pub(super) fn finish(self, paged: bool) -> (input::Rope, bool) {
         let text = self.text.finish();
-        if !self.cr || self.lf {
+        if paged || !self.cr || self.lf {
             return (text, false);
         }
         // Rare enough to pay for a second pass over the finished rope.
@@ -45,6 +52,23 @@ impl Builder {
             lines.append(&piece.replace('\r', "\n"));
         }
         (lines.finish(), true)
+    }
+}
+
+impl From<String> for Builder {
+    fn from(text: String) -> Self {
+        let mut builder = Self::default();
+        builder.push(&text);
+        builder
+    }
+}
+
+/// An unsaved document in a recovery file.
+impl<'de> serde::Deserialize<'de> for Builder {
+    fn deserialize<D: serde::Deserializer<'de>>(draft: D) -> Result<Self, D::Error> {
+        let mut builder = Self::default();
+        rspad::recovery::draft::read(draft, |piece| builder.push(piece))?;
+        Ok(builder)
     }
 }
 
@@ -131,9 +155,11 @@ mod tests {
                 chars
                     .chunks(size)
                     .for_each(|part| parts.push(&part.iter().collect::<String>()));
-                let (rope, flag) = parts.finish();
+                let (rope, flag) = parts.finish(false);
                 assert_eq!((rope.to_string(), flag), (doc.clone(), classic));
             }
+            let (page, flag) = Builder::from(value.to_owned()).finish(true);
+            assert_eq!((page.to_string().as_str(), flag), (value, false));
             assert_eq!(classic, value.contains('\r') && !value.contains('\n'));
             assert_eq!(for_disk(doc, classic), value);
             assert_eq!(for_editor(value.into(), true), (value.into(), false));

@@ -964,10 +964,11 @@ impl Pad {
     fn insert(
         &mut self,
         file: Option<Source>,
-        value: String,
+        value: impl Into<endings::Builder>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let value = value.into();
         let blank = file.is_none();
         let new_doc = blank && value.is_empty();
         let mode = new_doc.then(|| self.settings.prefs.new_language.id());
@@ -1010,7 +1011,7 @@ impl Pad {
     fn insert_with_mode(
         &mut self,
         file: Option<Source>,
-        value: String,
+        value: endings::Builder,
         manual: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1032,7 +1033,7 @@ impl Pad {
             format!("Untitled {}.txt", self.counter)
         };
         let paged = file.as_ref().and_then(Source::page).is_some();
-        let (value, classic_mac) = endings::for_editor(value, paged);
+        let (text, classic_mac) = value.finish(paged);
         let manual_language = manual
             .filter(|id| {
                 *id != languages::AUTO
@@ -1042,10 +1043,9 @@ impl Pad {
         let lang = udl::resolve(
             &self.definitions,
             file.as_ref().map(Source::path),
-            &value,
+            &languages::header(&text),
             manual_language.as_deref(),
-            paged
-                || (self.settings.prefs.limit_syntax && self.settings.prefs.restrict(value.len())),
+            paged || (self.settings.prefs.limit_syntax && self.settings.prefs.restrict(text.len())),
         );
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
@@ -1059,7 +1059,7 @@ impl Pad {
                 .indent_guides(self.settings.prefs.indent_guides)
                 .active_line_only_when_focused(self.settings.prefs.focused_line)
                 .soft_wrap(false)
-                .default_value(value);
+                .nrr_default_text(text);
             state.nrr_set_palette(settings::styles::widget_colors);
             state.nrr_set_display(
                 self.settings.prefs.caret_width,
@@ -1343,6 +1343,8 @@ impl Pad {
                     rspad::document::monitor::Tail::open(&path).map(|t| (t.source, t.text))
                 }
             }
+            // The window has less to do once the text is in the editor's form.
+            .map(|(source, text)| (source, endings::Builder::from(text)))
         });
         cx.spawn_in(w, async move |view, cx| {
             let result = load.await;

@@ -99,6 +99,11 @@ pub fn choices(query: &str) -> Vec<&'static Mode> {
     ranked.into_iter().map(|(_, m)| m).collect()
 }
 
+/// As much of a text as [`detect`] looks at.
+pub fn header(text: &super::input::Rope) -> String {
+    text.chars().take(HEADER_LIMIT + 1).collect()
+}
+
 fn script(header: &str) -> Option<&'static str> {
     // Ignore long headers instead of guessing an interpreter from a partial name.
     let prefix = &header[..header.floor_char_boundary(HEADER_LIMIT + 1)];

@@ -39,7 +39,7 @@ impl Pad {
             // Build the rope here, from pieces, so the document exists once.
             let mut text = endings::Builder::default();
             let (source, base) = source.edit_large_file_into(&mut |piece| text.push(piece))?;
-            let (text, classic) = text.finish();
+            let (text, classic) = text.finish(false);
             Ok::<_, String>((source, text, classic, base))
         });
         cx.spawn_in(w, async move |view, cx| {

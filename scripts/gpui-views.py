@@ -80,6 +80,16 @@ if not marker.exists() or marker.read_bytes() != signature:
         self.update_search(cx);
     }
 
+    // default_value for a document already held in a rope.
+    pub fn nrr_default_text(mut self, text: Rope) -> Self {
+        self.text = text;
+        if let Some(diagnostics) = self.mode.diagnostics_mut() {
+            diagnostics.reset(&self.text)
+        }
+        self._pending_update = true;
+        self
+    }
+
     pub fn nrr_line_base(&mut self, base: usize, cx:&mut Context<Self>) {
         if self.nrr_line_base!=base { self.nrr_line_base=base; cx.notify(); }
     }

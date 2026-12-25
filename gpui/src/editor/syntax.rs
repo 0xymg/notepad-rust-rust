@@ -205,11 +205,7 @@ impl Tab {
         cx: &mut App,
     ) {
         let state = self.editor.read(cx);
-        let header = state
-            .text()
-            .chars()
-            .take(languages::HEADER_LIMIT + 1)
-            .collect::<String>();
+        let header = languages::header(state.text());
         let paged = self.file.as_ref().and_then(Source::page).is_some();
         let id = udl::resolve(
             defs,

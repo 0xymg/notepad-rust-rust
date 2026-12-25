@@ -1,12 +1,15 @@
 //! Private, atomic checkpoints shared by native Rust editor views.
 mod backup;
+pub mod draft;
 pub mod macros;
 pub mod portable;
 pub mod preferences;
 pub mod projects;
 pub mod styles;
 use crate::document::Source;
-use serde::{Deserialize, Serialize, Serializer};
+use draft::Streamed;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -115,16 +118,6 @@ impl From<&Source> for Recent {
     }
 }
 
-/// A draft on its way to disk. Its text goes through piece by piece, so a large
-/// document needs no second copy for every checkpoint.
-struct Streamed<T>(T);
-
-impl<T: Display> Serialize for Streamed<T> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(&self.0)
-    }
-}
-
 pub struct Store {
     dir: PathBuf,
     lock: File,
@@ -141,15 +134,15 @@ impl Drop for Store {
     }
 }
 
-pub struct Restored {
+pub struct Restored<T = String> {
     pub store: Store,
-    pub session: Session<String>,
+    pub session: Session<T>,
     pub fallback: bool,
     pub enabled: bool,
 }
 
-fn read(path: &Path) -> io::Result<Session<String>> {
-    let session: Session<String> = serde_json::from_slice(&fs::read(path)?)?;
+fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Session<T>> {
+    let session = serde_json::from_slice(&fs::read(path)?)?;
     validate_session(&session)?;
     Ok(session)
 }
@@ -184,6 +177,11 @@ fn remove(path: &Path) -> io::Result<()> {
 
 impl Store {
     pub fn open(dir: PathBuf) -> io::Result<Restored> {
+        Self::restore(dir)
+    }
+
+    /// Open the store with the drafts in a type of the caller, see [`draft::read`].
+    pub fn restore<T: DeserializeOwned + Default>(dir: PathBuf) -> io::Result<Restored<T>> {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -340,6 +338,10 @@ mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
     use std::process::Command;
+
+    fn read(path: &Path) -> io::Result<Session<String>> {
+        super::read(path)
+    }
 
     fn sample<T: Default>(text: T) -> Session<T> {
         Session {
