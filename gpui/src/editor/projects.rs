@@ -143,6 +143,7 @@ impl Pad {
         cx.notify();
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(super) fn relink_renamed_file(
         &mut self,
         old: &std::path::Path,

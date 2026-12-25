@@ -34,7 +34,9 @@ pub(super) fn read(path: &Path) -> Result<(Palette, Vec<String>), &'static str> 
         }
         let le = bytes[0] == 255;
         let words = bytes[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|p| {
                 if le {
                     u16::from_le_bytes([p[0], p[1]])

@@ -11,22 +11,6 @@ pub(super) fn disk_position(text: &input::Rope, cursor: usize, encoding: &str, s
         }
 }
 
-#[cfg(test)]
-mod position_tests {
-    use super::{disk_position, input};
-    #[test]
-    fn go_to_and_status_use_physical_bytes_after_a_bom_and_surrogates() {
-        let s = "İ🦀\r\n";
-        let text = input::Rope::from(s);
-        for enc in ["UTF-16 LE", "UTF-16 BE"] {
-            assert_eq!(disk_position(&text, 0, enc, 2), 2);
-            assert_eq!(disk_position(&text, s.len(), enc, 2), 12);
-        }
-        assert_eq!(disk_position(&text, s.len(), "UTF-8 BOM", 3), 11);
-        let text = input::Rope::from("Şğ");
-        assert_eq!(disk_position(&text, 4, "Windows-1254", 65536), 65538);
-    }
-}
 use rspad::page_lines::PageLines;
 use std::sync::{
     Arc,
@@ -124,5 +108,22 @@ impl Pad {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod position_tests {
+    use super::{disk_position, input};
+    #[test]
+    fn go_to_and_status_use_physical_bytes_after_a_bom_and_surrogates() {
+        let s = "İ🦀\r\n";
+        let text = input::Rope::from(s);
+        for enc in ["UTF-16 LE", "UTF-16 BE"] {
+            assert_eq!(disk_position(&text, 0, enc, 2), 2);
+            assert_eq!(disk_position(&text, s.len(), enc, 2), 12);
+        }
+        assert_eq!(disk_position(&text, s.len(), "UTF-8 BOM", 3), 11);
+        let text = input::Rope::from("Şğ");
+        assert_eq!(disk_position(&text, 4, "Windows-1254", 65536), 65538);
     }
 }

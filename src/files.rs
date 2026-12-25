@@ -57,7 +57,7 @@ pub(crate) fn decode_body(bytes: &[u8], name: &str) -> Result<String> {
             return Err("Odd UTF-16 length".into());
         }
         let mut text = String::with_capacity(bytes.len() / 2 * 3);
-        for ch in char::decode_utf16(bytes.chunks_exact(2).map(|p| codec.unit(p))) {
+        for ch in char::decode_utf16(bytes.as_chunks::<2>().0.iter().map(|p| codec.unit(p))) {
             text.push(ch?);
         }
         text
@@ -431,7 +431,7 @@ pub(crate) fn load_text(
                 file.read_exact_at(&mut buf[..n], size - left)?;
                 left -= n as u64;
                 let reached = if let Some(codec) = utf16 {
-                    buf[..n].chunks_exact(2).any(|p| {
+                    buf[..n].as_chunks::<2>().0.iter().any(|p| {
                         run = if matches!(codec.unit(p), 10 | 13) {
                             0
                         } else {

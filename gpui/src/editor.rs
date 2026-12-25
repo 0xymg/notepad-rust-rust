@@ -5,6 +5,8 @@ mod endings;
 mod external;
 use endings::Ending;
 mod inspection;
+#[cfg(not(target_os = "macos"))]
+mod portable;
 use edit_extras::{Binary, Format, Paths, Stamp};
 mod desktop;
 mod file_actions;
@@ -63,6 +65,9 @@ mod projects;
 use paging::Direction;
 mod session;
 
+// Built once per window and consumed immediately, so the size gap between
+// variants costs nothing worth an extra allocation.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum WindowSource {
     Startup(session::Startup),
     Parent(Entity<Pad>),

@@ -83,6 +83,7 @@ impl Tab {
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[repr(C)]
 #[derive(Debug, PartialEq, Eq)]
 struct PrintRun {
@@ -91,6 +92,7 @@ struct PrintRun {
     rgb: u32,
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[cfg(any(feature = "syntax", test))]
 fn print_runs(
     text: &input::Rope,
@@ -523,6 +525,28 @@ impl Pad {
             });
         })
         .detach();
+    }
+}
+
+// Renaming in place, the system trash and printing go through AppKit.
+// Other platforms report the gap instead of silently ignoring the command.
+#[cfg(not(target_os = "macos"))]
+impl Pad {
+    fn macos_only(&mut self, action: &str, cx: &mut Context<Self>) {
+        self.status = format!("{action} is only available on macOS");
+        cx.notify();
+    }
+
+    pub(super) fn rename_file(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.macos_only("Rename", cx);
+    }
+
+    pub(super) fn trash_file(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.macos_only("Move to Trash", cx);
+    }
+
+    pub(super) fn output_document(&mut self, _: Output, _: &mut Window, cx: &mut Context<Self>) {
+        self.macos_only("Printing and PDF export", cx);
     }
 }
 

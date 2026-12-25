@@ -6,6 +6,9 @@ use serde_json::Value;
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const RELEASES: &str = "https://github.com/0xymg/notepadrr/releases";
 
+// Release lookups go through NSURLSession. Other platforms only compile
+// the parsing below for its tests.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ResultKind {
     Available(String),
@@ -16,12 +19,14 @@ pub(super) enum ResultKind {
     Failed,
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn is_candidate(version: &Version) -> bool {
     version.pre.as_str().strip_prefix("rc.").is_some_and(|n| {
         !n.starts_with('0') && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
     })
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn published_version(item: &Value) -> Option<(Version, &str)> {
     if item["draft"] != false {
         return None;
@@ -35,6 +40,7 @@ fn published_version(item: &Value) -> Option<(Version, &str)> {
 // Only advertise release artifacts that follow the notarization script's
 // naming convention. The banner opens the fixed GitHub release page. Asset
 // names and upload states indicate availability, not signature validity.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn has_installer(item: &Value, version: &Version) -> bool {
     let Some(assets) = item["assets"].as_array() else {
         return false;
@@ -61,6 +67,7 @@ fn has_installer(item: &Value, version: &Version) -> bool {
     })
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn interpret(status: isize, body: &[u8], installed: &str) -> ResultKind {
     if status == 404 {
         return ResultKind::Unpublished;
@@ -164,7 +171,7 @@ async fn latest(proxy: Option<(std::ffi::CString, u16)>) -> ResultKind {
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn latest(proxy: Option<(std::ffi::CString, u16)>) -> ResultKind {
+async fn latest(_: Option<(std::ffi::CString, u16)>) -> ResultKind {
     ResultKind::Failed
 }
 

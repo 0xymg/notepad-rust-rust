@@ -9,11 +9,11 @@ pub(super) fn parse_bytes(bytes: &[u8]) -> Result<UserLanguage, String> {
             return parse(std::str::from_utf8(body).map_err(|e| e.to_string())?);
         }
     };
-    let units = body.chunks_exact(2);
-    if !units.remainder().is_empty() {
+    let (units, rest) = body.as_chunks::<2>();
+    if !rest.is_empty() {
         return Err("The XML file contains incomplete UTF-16 text.".into());
     }
-    let text: Result<String, _> = char::decode_utf16(units.map(|unit| {
+    let text: Result<String, _> = char::decode_utf16(units.iter().map(|unit| {
         let pair = [unit[0], unit[1]];
         if little_endian {
             u16::from_le_bytes(pair)

@@ -15,7 +15,10 @@ pub(super) struct Frame {
 
 impl Frame {
     pub fn new(window: &Window, cx: &mut App) -> Self {
+        #[cfg(target_os = "macos")]
         window.set_native_titlebar_visibility(false);
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
         Self {
             menus: AppMenuBar::new(cx),
             menu_widths: Vec::new(),
