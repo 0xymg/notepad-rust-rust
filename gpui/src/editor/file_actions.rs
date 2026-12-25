@@ -729,6 +729,7 @@ impl Pad {
                         p.status = "Moved to Trash".into();
                     } else {
                         tab.file = None;
+                        tab.savepoint.unsaved(&mut tab.revision);
                         p.status = "Moved to Trash · new edits kept in this tab".into();
                     }
                     p.workspace.recent.retain(|entry| entry.path != path);

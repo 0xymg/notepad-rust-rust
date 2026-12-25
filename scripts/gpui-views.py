@@ -46,6 +46,18 @@ if not marker.exists() or marker.read_bytes() != signature:
         }
     }
 
+    // Names the current contents within this buffer's undo history. Returning
+    // to the same entry yields the same value. None while an edit is open.
+    pub fn nrr_content_state(&self) -> Option<(u64, u64)> {
+        self.undo_manager.nrr_content_state()
+    }
+
+    // Name the contents being saved and start a new undo step after them, so
+    // later typing cannot merge into an entry that spans the saved version.
+    pub fn nrr_savepoint(&mut self) -> Option<(u64, u64)> {
+        self.undo_manager.nrr_savepoint()
+    }
+
     pub fn nrr_line_base(&mut self, base: usize, cx:&mut Context<Self>) {
         if self.nrr_line_base!=base { self.nrr_line_base=base; cx.notify(); }
     }
@@ -232,7 +244,56 @@ if not marker.exists() or marker.read_bytes() != signature:
             if let Some(v) = colors[4] { style.muted_foreground = gpui::rgb(v).into(); }
             if let Some(v) = colors[5] { style.editor_gutter_background = Some(gpui::rgb(v).into()); }
         }""")
+    # Edits outside history rename every retained state. Replaying an entry
+    # restores known contents, so it keeps the names.
+    for old, new in [
+        ("        if self.undo_manager.is_ignoring() {\n            return false;",
+         "        if self.undo_manager.is_ignoring() {\n            self.undo_manager.nrr_unrecorded_edit();\n            return false;"),
+    ]:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
     path.write_text(text.replace('text_align: TextAlign::Left,', 'nrr_symbols: 0,\n            nrr_classic_mac: false,\n            nrr_rtl: None,\n            text_align: TextAlign::Left,'))
+    undo = dest / "src/input/base/undo_manager.rs"
+    text = undo.read_text()
+    for old, new in [
+        ("struct UndoTransaction {\n", "struct UndoTransaction {\n    /// The contents after this entry. Coalescing assigns a new name.\n    nrr_state: u64,\n"),
+        ("pub(crate) struct UndoManager {\n", "pub(crate) struct UndoManager {\n    nrr_next: u64,\n    nrr_base: u64,\n    nrr_epoch: u64,\n"),
+        ("            undo_transactions: Vec::new(),\n", "            nrr_next: 0,\n            nrr_base: 0,\n            nrr_epoch: 0,\n            undo_transactions: Vec::new(),\n"),
+        ("        self.redo_transactions.clear();\n        let group_interval_elapsed", "        self.redo_transactions.clear();\n        self.nrr_next += 1;\n        let group_interval_elapsed"),
+        ("            previous.last_batch_len = changes.len();\n", "            previous.nrr_state = self.nrr_next;\n            previous.last_batch_len = changes.len();\n"),
+        ("            self.undo_transactions.remove(0);\n", "            self.nrr_base = self.undo_transactions.remove(0).nrr_state;\n"),
+        ("        self.undo_transactions.push(UndoTransaction {\n", "        self.undo_transactions.push(UndoTransaction {\n            nrr_state: self.nrr_next,\n"),
+        # Discarding history leaves the text alone, so keep its name.
+        ("    pub(super) fn clear(&mut self) {\n", """    pub(super) fn clear(&mut self) {
+        match self.nrr_content_state() {
+            Some((_, state)) => self.nrr_base = state,
+            None => self.nrr_unrecorded_edit(),
+        }
+"""),
+        ("    #[cfg(test)]\n    pub(super) fn has_undos", """    pub(super) fn nrr_content_state(&self) -> Option<(u64, u64)> {
+        if self.pending.as_ref().is_some_and(|p| !p.changes.is_empty()) {
+            return None;
+        }
+        let state = self.undo_transactions.last().map_or(self.nrr_base, |t| t.nrr_state);
+        Some((self.nrr_epoch, state))
+    }
+
+    pub(super) fn nrr_savepoint(&mut self) -> Option<(u64, u64)> {
+        let state = self.nrr_content_state()?;
+        self.coalescing_boundary = true;
+        Some(state)
+    }
+
+    pub(super) fn nrr_unrecorded_edit(&mut self) {
+        self.nrr_epoch += 1;
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_undos"""),
+    ]:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    undo.write_text(text)
     element = dest / "src/input/base/element.rs"
     text = element.read_text()
     start = text.index('    fn layout_lines(')

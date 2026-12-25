@@ -291,7 +291,8 @@ impl Pad {
         match item {
             Item::Text(text) => {
                 self.insert(None, text, w, cx);
-                self.tabs[self.active].revision += 1;
+                let tab = &mut self.tabs[self.active];
+                tab.savepoint.unsaved(&mut tab.revision);
                 self.schedule(cx);
                 cx.notify();
             }

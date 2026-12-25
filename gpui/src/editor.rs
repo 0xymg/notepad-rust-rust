@@ -18,6 +18,7 @@ pub(crate) use desktop::route_files;
 use file_actions::{Output, SaveMode, SaveResult};
 #[cfg(feature = "diagnostics")]
 pub(crate) mod probe;
+mod savepoint;
 mod shortcuts;
 mod smart;
 mod switcher;
@@ -775,7 +776,7 @@ struct Tab {
     highlights: find::Highlights,
     smart: smart::Layers,
     revision: u64,
-    saved: u64,
+    savepoint: savepoint::Savepoint,
     output_encoding: Option<String>,
     classic_mac: bool,
     rtl: Option<bool>,
@@ -790,8 +791,14 @@ struct Tab {
     _cursor: Subscription,
 }
 impl Tab {
+    /// Call after replacing the buffer with contents from disk.
+    fn mark_replaced(&mut self, cx: &App) {
+        let contents = self.editor.read(cx).nrr_content_state();
+        self.savepoint.replaced(&mut self.revision, contents);
+    }
+
     fn dirty(&self) -> bool {
-        self.saved != self.revision
+        self.savepoint.dirty(self.revision)
     }
 }
 pub struct Pad {
@@ -1066,6 +1073,8 @@ impl Pad {
         let highlights = editor.update(cx, find::Highlights::new);
         let smart = editor.update(cx, smart::Layers::new);
         let (edits, changes, cursor) = Self::subscriptions(&editor, window, cx);
+        let mut savepoint = savepoint::Savepoint::default();
+        savepoint.opened(0, editor.read(cx).nrr_content_state());
         self.tabs.push(Tab {
             monitor: None,
             _cursor: cursor,
@@ -1083,7 +1092,7 @@ impl Pad {
             highlights,
             smart,
             revision: 0,
-            saved: 0,
+            savepoint,
             output_encoding: None,
             classic_mac,
             rtl: None,
@@ -1149,7 +1158,13 @@ impl Pad {
                         t.refresh_language(&this.definitions, prefs, true, cx);
                     }
                     prior_size = size;
-                    t.revision += 1;
+                    let contents = buffer.read(cx).nrr_content_state();
+                    if t.savepoint.edited(&mut t.revision, contents) {
+                        // Every line matches the saved file again.
+                        let mut history = t.history.borrow_mut();
+                        let generation = history.generation();
+                        history.saved_through(generation);
+                    }
                     if t.selection_anchor.take().is_some() {
                         this.frame.dirty = true;
                     }
@@ -1423,6 +1438,8 @@ impl Pad {
         let classic_mac = t.classic_mac;
         let buffer = t.editor.clone();
         let revision = t.revision;
+        let contents = buffer.update(cx, |state, _| state.nrr_savepoint());
+        let savepoint = t.savepoint.snapshot(revision, contents);
         let snapshot = buffer.read(cx).text().clone();
         let existing = t.file.clone().filter(|_| mode == SaveMode::Save);
         let simple_backup = self.settings.prefs.simple_backup;
@@ -1495,7 +1512,8 @@ impl Pad {
                         p.status = format!("Copy saved to {}", path.display());
                     }
                     Some(Ok(SaveResult::Document(source))) => {
-                        tab.saved = revision;
+                        let contents = buffer.read(cx).nrr_content_state();
+                        tab.savepoint.saved(savepoint, tab.revision, contents);
                         tab.history.borrow_mut().saved_through(history_snapshot);
                         w.refresh();
                         tab.external = None;

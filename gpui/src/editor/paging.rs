@@ -65,8 +65,6 @@ impl Pad {
                         let (text, classic) = endings::for_editor(text, false);
                         tab.classic_mac = classic;
                         tab.external = None;
-                        tab.revision += 1;
-                        tab.saved = tab.revision;
                         editor.update(cx, |state, cx| {
                             state.nrr_set_classic_mac(classic, cx);
                             state.set_value(text, w, cx);
@@ -76,6 +74,8 @@ impl Pad {
                             state.set_cursor_position(position, w, cx);
                             state.set_selected_range(range, cx);
                         });
+                        // The new buffer names its own contents.
+                        tab.mark_replaced(cx);
                         tab.refresh_language(&pad.definitions, pad.settings.prefs, true, cx);
                         pad.frame.dirty = true;
                         pad.status = if windowed {
@@ -147,7 +147,7 @@ impl Pad {
                         return;
                     }
                 };
-                let dirty = window.source.pending_ranges() != 0 || window.edited.is_some();
+                let pending = window.source.pending_ranges() != 0;
                 let (original, mut classic) = endings::for_editor(window.original, false);
                 let edited = window.edited.map(|text| {
                     let (value, use_cr) = endings::for_editor(text.to_string(), false);
@@ -156,16 +156,22 @@ impl Pad {
                 });
                 tab.file = Some(window.source);
                 tab.classic_mac = classic;
-                tab.revision += 1;
-                if !dirty {
-                    tab.saved = tab.revision;
-                }
                 tab.history.borrow_mut().clear();
                 tab.highlights.clear_for_buffer_replacement(cx);
                 editor.update(cx, |state, cx| {
                     state.nrr_line_base(0, cx);
                     state.nrr_set_classic_mac(classic, cx);
                     state.set_value(original, w, cx);
+                });
+                // The buffer now matches the disk. Edits staged in other ranges
+                // still need a save, whatever happens in this one.
+                if pending {
+                    tab.savepoint.unsaved(&mut tab.revision);
+                } else {
+                    tab.mark_replaced(cx);
+                }
+                let changed = edited.is_some();
+                editor.update(cx, |state, cx| {
                     if let Some(text) = edited {
                         // One Undo restores the original bytes of this window.
                         state.replace_all(text, w, cx);
@@ -173,6 +179,10 @@ impl Pad {
                     let position = state.text().offset_to_position(window.cursor);
                     state.set_cursor_position(position, w, cx);
                 });
+                if changed {
+                    let contents = editor.read(cx).nrr_content_state();
+                    tab.savepoint.edited(&mut tab.revision, contents);
+                }
                 pad.status.clear();
                 pad.frame.dirty = true;
                 pad.schedule(cx);
@@ -289,8 +299,6 @@ impl Pad {
                     Ok((source, text, selection)) => {
                         if let Some(monitor) = tab.monitor.as_mut() {
                             monitor.navigated();
-                            tab.revision += 1;
-                            tab.saved = tab.revision;
                         }
                         tab.highlights.clear_for_buffer_replacement(cx);
                         tab.file = Some(source);
@@ -312,6 +320,13 @@ impl Pad {
                                 }
                             }
                         });
+                        let tab = &mut pad.tabs[i];
+                        if tab.monitor.is_some() {
+                            tab.mark_replaced(cx);
+                        } else {
+                            let contents = editor.read(cx).nrr_content_state();
+                            tab.savepoint.opened(tab.revision, contents);
+                        }
                         if i == pad.active {
                             pad.status = selection
                                 .map(|(_, description)| description)

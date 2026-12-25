@@ -530,7 +530,7 @@ impl Pad {
                     .update(cx, |state, cx| state.nrr_set_direction(tab.rtl, cx));
             }
             if dirty {
-                last.revision = 1;
+                last.savepoint.unsaved(&mut last.revision);
                 drafts += 1;
             }
             last.wrap = tab.wrap && last.file.as_ref().and_then(Source::page).is_none();

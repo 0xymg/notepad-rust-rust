@@ -57,7 +57,7 @@ impl Pad {
             if let Some(mirror) = self.panes.mirror_for(t.editor.entity_id()) {
                 mirror.update(cx, |state, cx| state.nrr_set_classic_mac(classic, cx));
             }
-            t.revision += 1;
+            t.savepoint.altered(&mut t.revision);
             self.frame.dirty = true;
             self.schedule(cx);
             self.status = if classic {
