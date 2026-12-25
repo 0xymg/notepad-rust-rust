@@ -1,6 +1,7 @@
 mod engine;
 mod paged;
 mod syntax;
+mod text;
 use super::*;
 use engine::Engine;
 use globset::Glob;
@@ -8,6 +9,7 @@ use std::io::Read;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use syntax::Template;
+pub use text::Text;
 static CURRENT: AtomicU64 = AtomicU64::new(0);
 
 #[test]
@@ -275,6 +277,8 @@ pub struct Query {
     case: bool,
     regex: Engine,
     mode: Mode,
+    /// Every line can be searched on its own, with the same matches.
+    by_line: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -287,6 +291,20 @@ pub struct Hit {
     pub encoding_hint: Option<crate::encoding::Encoding>,
 }
 
+/// The line around the match at `at`, cut to fit into a list of results.
+fn preview<T: Text + ?Sized>(text: &T, at: usize) -> String {
+    let mut buffer = String::new();
+    // A character takes up to four bytes.
+    let before = text.read(at.saturating_sub(45 * 4)..at, &mut buffer);
+    let before = before.chars().rev().take(45).take_while(|&c| c != '\n');
+    let before = before.collect::<Vec<_>>();
+    let mut preview = before.iter().rev().collect::<String>();
+    let room = 140 - before.len();
+    let after = text.read(at..(at + room * 4).min(text.size()), &mut buffer);
+    preview.extend(after.chars().take(room).take_while(|&c| c != '\n'));
+    preview.trim().to_owned()
+}
+
 impl Query {
     pub fn new(
         needle: &str,
@@ -295,7 +313,14 @@ impl Query {
         word: bool,
     ) -> std::result::Result<Self, String> {
         let regex = pattern(needle, mode, case, word)?;
-        Ok(Self { regex, mode, case })
+        let mut query = Self {
+            regex,
+            mode,
+            case,
+            by_line: false,
+        };
+        query.by_line = query.line_local();
+        Ok(query)
     }
 
     pub fn files(
@@ -324,9 +349,9 @@ impl Query {
             .unwrap_or_default()
     }
 
-    pub fn try_hits(
+    pub fn try_hits<T: Text + ?Sized>(
         &self,
-        text: &str,
+        text: &T,
         scope: Range<usize>,
         limit: usize,
         cancelled: impl Fn() -> bool,
@@ -336,141 +361,102 @@ impl Query {
 
     /// Keep matches starting on eligible one-based lines. Filter before
     /// counting results, retaining full document context for regex anchors.
-    pub fn try_hits_where(
+    pub fn try_hits_where<T: Text + ?Sized>(
         &self,
-        text: &str,
+        text: &T,
         scope: Range<usize>,
         limit: usize,
         include: impl Fn(usize) -> bool,
         cancelled: impl Fn() -> bool,
     ) -> std::result::Result<Vec<Hit>, String> {
-        let part = text.get(scope.clone()).ok_or("Invalid selection")?;
-        let mut line = 1;
-        let mut previous = 0;
-        checked(self.regex.find_iter(part), cancelled)
-            .map(|m| {
-                let m = m?;
-                let start = m.start + scope.start;
-                let end = m.end + scope.start;
-                line += memchr::memchr_iter(b'\n', &text.as_bytes()[previous..start]).count();
-                previous = start;
-                Ok((start, end, line))
-            })
-            .filter(|m: &std::result::Result<_, String>| match m {
-                Ok((_, _, n)) => include(*n),
-                Err(_) => true,
-            })
-            .take(limit)
-            .map(|m| {
-                let (start, end, line) = m?;
-                let left = text[..start]
-                    .chars()
-                    .rev()
-                    .take(45)
-                    .take_while(|&ch| ch != '\n')
-                    .map(char::len_utf8)
-                    .sum::<usize>();
-                let preview = text[start - left..]
-                    .chars()
-                    .take(140)
-                    .take_while(|&c| c != '\n')
-                    .collect::<String>();
-                Ok(Hit {
-                    range: start..end,
+        if !text.covers(&scope) {
+            return Err("Invalid selection".into());
+        }
+        let mut hits = Vec::new();
+        if limit == 0 {
+            return Ok(hits);
+        }
+        let (mut at, mut line) = (0, 1);
+        self.scan(text, &scope, scope.clone(), cancelled, |range| {
+            line += text.breaks(at..range.start);
+            at = range.start;
+            if include(line) {
+                hits.push(Hit {
+                    preview: preview(text, at),
+                    range,
                     line,
-                    preview: preview.trim().to_owned(),
                     stamp: None,
                     disk_offsets: false,
                     encoding_hint: None,
-                })
-            })
-            .collect()
+                });
+            }
+            Ok(hits.len() == limit)
+        })?;
+        Ok(hits)
     }
 
-    pub fn matching_ranges(
+    pub fn matching_ranges<T: Text + ?Sized>(
         &self,
-        text: &str,
+        text: &T,
         scope: Range<usize>,
         limit: usize,
         cancelled: impl Fn() -> bool,
     ) -> std::result::Result<Vec<Range<usize>>, String> {
-        let part = text.get(scope.clone()).ok_or("Invalid selection")?;
+        if !text.covers(&scope) {
+            return Err("Invalid selection".into());
+        }
         let mut ranges = Vec::new();
-        for m in checked(self.regex.find_iter(part), cancelled) {
-            let m = m?;
-            if m.is_empty() {
-                continue;
+        self.scan(text, &scope, scope.clone(), cancelled, |range| {
+            if range.is_empty() {
+                return Ok(false);
             }
             if ranges.len() >= limit {
                 return Err(format!("Over {limit} matches. Narrow your search."));
             }
-            ranges.push(scope.start + m.start..scope.start + m.end);
-        }
+            ranges.push(range);
+            Ok(false)
+        })?;
         Ok(ranges)
     }
 
-    pub fn count_matches(
+    pub fn count_matches<T: Text + ?Sized>(
         &self,
-        text: &str,
+        text: &T,
+        scope: Range<usize>,
         cancelled: impl Fn() -> bool,
     ) -> std::result::Result<usize, String> {
+        if !text.covers(&scope) {
+            return Err("Invalid selection".into());
+        }
         let mut count = 0;
-        for m in checked(self.regex.find_iter(text), cancelled) {
-            m?;
+        self.scan(text, &scope, scope.clone(), cancelled, |_| {
             count += 1;
-        }
+            Ok(false)
+        })?;
         Ok(count)
-    }
-
-    /// Search in the original document so anchors and word boundaries retain their context.
-    pub fn step(
-        &self,
-        text: &str,
-        selection: std::ops::Range<usize>,
-        backward: bool,
-        wrap: bool,
-        skip_empty: bool,
-        cancelled: impl Fn() -> bool,
-    ) -> std::result::Result<Option<std::ops::Range<usize>>, String> {
-        let mut candidate = None;
-        let mut fallback = None;
-        for m in checked(self.regex.find_iter(text), cancelled) {
-            let m = m?;
-            if skip_empty && m.is_empty() && m == selection {
-                continue;
-            }
-            if backward {
-                if m.end <= selection.start {
-                    candidate = Some(m.clone());
-                } else if candidate.is_some() || !wrap {
-                    break;
-                }
-                fallback = Some(m);
-            } else {
-                if m.start >= selection.end {
-                    return Ok(Some(m));
-                }
-                if fallback.is_none() {
-                    fallback = Some(m);
-                }
-            }
-        }
-        Ok(candidate.or(if wrap { fallback } else { None }))
     }
 
     /// Replace only an exact match. A substring that merely looks like a match
     /// outside of its surrounding text must not be changed.
-    pub fn replacement_at(
+    pub fn replacement_at<T: Text + ?Sized>(
         &self,
-        text: &str,
+        text: &T,
         range: std::ops::Range<usize>,
         replacement: &str,
     ) -> std::result::Result<Option<String>, String> {
-        if text.get(range.clone()).is_none() {
+        if !text.covers(&range) {
             return Err("Invalid selection".into());
         }
         let template = self.template(replacement)?;
-        let Some(cap) = self.regex.captures_at(text, range.start)? else {
+        let context = if self.by_line {
+            text.line_start(range.start)..text.next_line(range.end)
+        } else {
+            0..text.size()
+        };
+        let range = range.start - context.start..range.end - context.start;
+        let mut buffer = String::new();
+        let context = text.read(context, &mut buffer);
+        let Some(cap) = self.regex.captures_at(context, range.start)? else {
             return Ok(None);
         };
         if cap.range() != range {
@@ -486,29 +472,26 @@ impl Query {
 
     /// Zero-based physical lines touched by a match, without building result previews.
     /// A trailing LF does not create an extra line to copy or remove.
-    pub fn matching_rows(
+    pub fn matching_rows<T: Text + ?Sized>(
         &self,
-        text: &str,
+        text: &T,
         scope: std::ops::Range<usize>,
         limit: usize,
         cancelled: impl Fn() -> bool,
     ) -> std::result::Result<Vec<usize>, String> {
-        let part = text.get(scope.clone()).ok_or("Invalid selection")?;
+        if !text.covers(&scope) {
+            return Err("Invalid selection".into());
+        }
         let mut rows = Vec::new();
-        let mut line = 0;
-        let mut previous = 0;
-        for m in checked(self.regex.find_iter(part), cancelled) {
-            let m = m?;
-            let start = scope.start + m.start;
-            if m.is_empty() && m.start == part.len() && (part.is_empty() || part.ends_with('\n')) {
-                break;
+        let (mut at, mut line) = (0, 0);
+        self.scan(text, &scope, scope.clone(), cancelled, |range| {
+            if range.start == scope.end && (scope.is_empty() || text.ends_line(&scope)) {
+                return Ok(true);
             }
-            line += memchr::memchr_iter(b'\n', &text.as_bytes()[previous..start]).count();
-            let previous_end = m.end;
-            let body = &part[m];
-            let breaks = memchr::memchr_iter(b'\n', body.as_bytes()).count();
+            line += text.breaks(at..range.start);
+            at = range.start;
             // The newline belongs to the line it ends.
-            let end = line + breaks - usize::from(body.ends_with('\n'));
+            let end = line + text.breaks(range.clone()) - usize::from(text.ends_line(&range));
             let first = line + usize::from(rows.last() == Some(&line));
             if first <= end {
                 if rows.len() + end + 1 - first > limit {
@@ -516,9 +499,8 @@ impl Query {
                 }
                 rows.extend(first..=end);
             }
-            line += breaks;
-            previous = scope.start + previous_end;
-        }
+            Ok(false)
+        })?;
         Ok(rows)
     }
 
@@ -610,8 +592,10 @@ mod native_tests {
         assert_eq!(step(8..9, false, false), None);
         assert_eq!(step(8..9, false, true), Some(3..4));
         assert_eq!(step(3..4, true, true), Some(8..9));
-        assert_eq!(q.count_matches(text, || false).unwrap(), 2);
-        assert!(q.count_matches(text, || true).is_err());
+        let all = 0..text.len();
+        assert_eq!(q.count_matches(text, all.clone(), || false).unwrap(), 2);
+        assert_eq!(q.count_matches(text, 5..9, || false).unwrap(), 1);
+        assert!(q.count_matches(text, all, || true).is_err());
     }
 
     #[test]
@@ -657,7 +641,7 @@ mod native_tests {
         assert_eq!(
             Query::new(r"(?<!-)key(?==)", Mode::Regex, true, false)
                 .unwrap()
-                .count_matches("🦀 key= -key= key!", || false)
+                .count_matches("🦀 key= -key= key!", 0..20, || false)
                 .unwrap(),
             1
         );
@@ -705,7 +689,7 @@ mod native_tests {
     fn zero_width_captures_expansion_and_cancellation() {
         let q = Query::new(r"(?=(é))", Mode::Regex, true, false).unwrap();
         let text = "éé";
-        assert_eq!(q.count_matches(text, || false).unwrap(), 2);
+        assert_eq!(q.count_matches(text, 0..text.len(), || false).unwrap(), 2);
         assert_eq!(q.replace(text, "$1-").unwrap(), ("é-éé-é".into(), 2));
         assert_eq!(
             q.replacement_at(text, 2..2, "$1-").unwrap(),
@@ -734,10 +718,11 @@ mod native_tests {
     fn backtracking_limit_is_a_search_error() {
         let q = Query::new(r"^((a|aa)+)\1$", Mode::Regex, true, false).unwrap();
         let text = format!("{}x", "a".repeat(80));
+        let text = text.as_str();
         for error in [
-            q.try_hits(&text, 0..text.len(), 10, || false).unwrap_err(),
-            q.count_matches(&text, || false).unwrap_err(),
-            q.replace(&text, "$1").unwrap_err(),
+            q.try_hits(text, 0..text.len(), 10, || false).unwrap_err(),
+            q.count_matches(text, 0..text.len(), || false).unwrap_err(),
+            q.replace(text, "$1").unwrap_err(),
         ] {
             assert!(error.to_lowercase().contains("backtrack"), "{error}");
         }
@@ -779,18 +764,16 @@ mod native_tests {
     #[test]
     fn matching_rows_do_not_truncate_to_preview_limit() {
         let text = "a a\n".repeat(601);
+        let text = text.as_str();
         let q = Query::new("a", Mode::Literal, true, false).unwrap();
         assert_eq!(
-            q.matching_rows(&text, 0..text.len(), 601, || false)
+            q.matching_rows(text, 0..text.len(), 601, || false)
                 .unwrap()
                 .len(),
             601
         );
-        assert!(
-            q.matching_rows(&text, 0..text.len(), 600, || false)
-                .is_err()
-        );
-        assert!(q.matching_rows(&text, 0..text.len(), 601, || true).is_err());
+        assert!(q.matching_rows(text, 0..text.len(), 600, || false).is_err());
+        assert!(q.matching_rows(text, 0..text.len(), 601, || true).is_err());
     }
 
     #[test]

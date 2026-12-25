@@ -195,7 +195,7 @@ impl Query {
             text = normalized;
         }
         let mut hits = self
-            .try_hits_where(&text, 0..text.len(), limit, include, &cancelled)
+            .try_hits_where(text.as_str(), 0..text.len(), limit, include, &cancelled)
             .map_err(ScanError::Pattern)?;
         let mut previous = 0;
         let mut disk = source.content_start();
@@ -295,7 +295,7 @@ impl Query {
 
     // Unbounded repetitions are safe at complete line cuts only when no
     // branch can consume LF and no absolute anchor can see an artificial edge.
-    fn line_local(&self) -> bool {
+    pub(super) fn line_local(&self) -> bool {
         use regex_syntax::hir::{Class, Hir, HirKind, Look};
         fn local(h: &Hir) -> bool {
             match h.kind() {
@@ -339,7 +339,7 @@ impl Query {
         let factor = if utf16.is_some() { 2 } else { 1 };
         let block = PAGE.max(width.unwrap_or_default());
         let lines = width.is_none();
-        if lines && !self.line_local() {
+        if lines && !self.by_line {
             return Err(ScanError::NeedsStream);
         }
         let changed = "File changed during scan";
@@ -519,7 +519,9 @@ mod tests {
             "a".repeat(1_100_000)
         );
         let q = Query::new(r"^BEGIN (.+) END$", Mode::Regex, true, false).unwrap();
-        let buffered = q.try_hits(&text, 0..text.len(), 10, || false).unwrap();
+        let buffered = q
+            .try_hits(text.as_str(), 0..text.len(), 10, || false)
+            .unwrap();
         assert_eq!(buffered.len(), 2);
         for codec in ["UTF-8 BOM", "UTF-16 BE", "UTF-16 LE"] {
             let d = tempfile::tempdir().unwrap();
@@ -545,7 +547,7 @@ mod tests {
                 assert_eq!(line, hit.line);
                 assert!(
                     replacement
-                        == q.replacement_at(&text, hit.range.clone(), "<$1>")
+                        == q.replacement_at(text.as_str(), hit.range.clone(), "<$1>")
                             .unwrap()
                             .unwrap()
                 );
@@ -565,7 +567,7 @@ mod tests {
         let wanted = |n| n == 3;
         let paged = q.paged_where(&source, 2, wanted, || false).unwrap();
         let buffer = q
-            .try_hits_where(&text, 0..text.len(), 2, wanted, || false)
+            .try_hits_where(text.as_str(), 0..text.len(), 2, wanted, || false)
             .unwrap();
         assert_eq!(paged.len(), 2);
         assert_eq!(buffer.len(), 2);
@@ -582,7 +584,7 @@ mod tests {
             1
         );
         assert!(
-            q.try_hits_where(&text, 0..text.len(), 2, |_| false, || true)
+            q.try_hits_where(text.as_str(), 0..text.len(), 2, |_| false, || true)
                 .is_err()
         );
     }

@@ -1,7 +1,7 @@
 //! Commands shared by the native menu, window menu and Shortcut Mapper.
 use super::*;
 use rspad::encoding::markup;
-use rspad::search::{Mode, Query};
+use rspad::search::{Mode, Query, Text};
 use std::ops::Range;
 use std::path::Path;
 
@@ -105,12 +105,16 @@ fn path_list<'a>(
 }
 
 fn selection_match(
-    text: &str,
+    text: &(impl Text + ?Sized),
     selected: Range<usize>,
     backward: bool,
     (case, word, wrap): (bool, bool, bool),
 ) -> Result<Option<Range<usize>>, String> {
-    let needle = text.get(selected.clone()).ok_or("Selection changed")?;
+    if !text.covers(&selected) {
+        return Err("Selection changed".into());
+    }
+    let mut needle = String::new();
+    let needle = text.read(selected.clone(), &mut needle);
     let query = Query::new(needle, Mode::Literal, case, word)?;
     Ok(query
         .step(text, selected.clone(), backward, wrap, false, || false)?
@@ -257,7 +261,7 @@ impl Pad {
             (false, false, true)
         };
         let job = cx.background_spawn(async move {
-            selection_match(&text.to_string(), selected, backward, options)
+            selection_match(&find::Buffer(text), selected, backward, options)
         });
         cx.spawn_in(w, async move |view, cx| {
             let result = job.await;

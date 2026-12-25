@@ -295,8 +295,8 @@ impl Pad {
         cx.notify();
         let task = cx.background_spawn(async move {
             let query = Query::new(&term, Mode::Literal, case, word)?;
-            let text = text.to_string();
-            query.matching_ranges(&text, 0..text.len(), LIMIT, || false)
+            let text = Buffer(text);
+            query.matching_ranges(&text, 0..text.0.len(), LIMIT, || false)
         });
         cx.spawn_in(w, async move |view, cx| {
             let matches = task.await;

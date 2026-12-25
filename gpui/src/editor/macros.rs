@@ -513,18 +513,19 @@ impl<'a> Simulation<'a> {
             self.query = Some((search, search.query().ok()?));
         }
         let (_, query) = self.query.as_ref()?;
-        let text = self.work.slice(scope.clone()).to_string();
         let skip_empty = self
             .last_empty
             .take()
             .is_some_and(|last| search.same_query(last));
         if search.operation == SearchOperation::ReplaceAll {
+            let text = self.work.slice(scope.clone()).to_string();
             let (output, count) = query.replace(&text, &search.replacement).ok()?;
             if count > 0 {
                 self.replace(scope, &output, false)?;
             }
             return Some(());
         }
+        let text = find::Buffer(self.work.clone());
         if search.operation == SearchOperation::ReplaceOne
             && (!self.selection.is_empty() || skip_empty)
             && let Some(output) = query

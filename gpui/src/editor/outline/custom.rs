@@ -146,7 +146,7 @@ impl Parser {
             }
         }
         let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
-        let matches = |q: &Query, n| q.matching_ranges(&text, 0..text.len(), n, || false);
+        let matches = |q: &Query, n| q.matching_ranges(text.as_str(), 0..text.len(), n, || false);
         let mut pairs = Vec::new();
         if let Some((a, b)) = &self.braces {
             let opens = matches(a, 65536)?;

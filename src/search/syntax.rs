@@ -482,7 +482,12 @@ mod tests {
             "x-y"
         );
         assert_eq!(regex(r"\\R").replace(r"\R", r"\\1").unwrap().0, r"\1");
-        assert_eq!(regex(r"\H\v\V").count_matches("a\nb", || false).unwrap(), 1);
+        assert_eq!(
+            regex(r"\H\v\V")
+                .count_matches("a\nb", 0..3, || false)
+                .unwrap(),
+            1
+        );
     }
 
     #[test]

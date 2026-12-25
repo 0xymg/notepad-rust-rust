@@ -7,7 +7,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+mod buffer;
 mod controls;
+pub(super) use buffer::Buffer;
 use controls::Field;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 mod dialog;
@@ -175,7 +177,7 @@ enum Output {
 // An empty match immediately after its own insertion must not loop forever.
 fn after_replace(
     query: &Query,
-    mut text: String,
+    mut text: Buffer,
     selection: Range<usize>,
     output: &str,
     backward: bool,
@@ -184,7 +186,7 @@ fn after_replace(
 ) -> Result<Option<Range<usize>>, String> {
     let cursor = selection.start + if backward { 0 } else { output.len() };
     let empty = selection.is_empty();
-    text.replace_range(selection, output);
+    text.0.replace(selection, output);
     query.step(&text, cursor..cursor, backward, wrap, empty, cancelled)
 }
 
@@ -683,7 +685,7 @@ impl Pad {
                         file.path().to_path_buf(),
                         (
                             Target::Buffer(tab.editor.entity_id(), tab.revision, None),
-                            tab.editor.read(cx).text().clone(),
+                            Buffer(tab.editor.read(cx).text().clone()),
                         ),
                     );
                 }
@@ -730,7 +732,7 @@ impl Pad {
                     page,
                     stream,
                     t.title.clone(),
-                    state.text().clone(),
+                    Buffer(state.text().clone()),
                     range,
                 ));
             }
@@ -798,7 +800,7 @@ impl Pad {
                 }
                 let found =
                     query.search_in_with_buffers(&files, result_limit, cancelled, |path| {
-                        open_buffers.get(path).map(|(_, text)| text.to_string())
+                        open_buffers.get(path).map(|(_, text)| text)
                     })?;
                 limited = found.limited;
                 scan_summary = found.skipped.summary();
@@ -826,7 +828,7 @@ impl Pad {
                     });
                 }
             } else {
-                for (id, revision, page, stream, label, rope, range) in buffers {
+                for (id, revision, page, stream, label, text, range) in buffers {
                     if check.load(Ordering::Relaxed) || rows.len() >= result_limit {
                         break;
                     }
@@ -843,13 +845,12 @@ impl Pad {
                         }
                         continue;
                     }
-                    let text = rope.to_string();
                     if action == SearchAction::ReplaceTabs {
                         if let Some(edit) = replace::Edit::prepare(
                             id,
                             revision,
                             &query,
-                            &text,
+                            &text.0.to_string(),
                             &replacement,
                             &mut bytes,
                             || check.load(Ordering::Relaxed),
@@ -860,7 +861,7 @@ impl Pad {
                     }
                     if action == SearchAction::Count {
                         return Ok(Output::Count(
-                            query.count_matches(&text[range], || check.load(Ordering::Relaxed))?,
+                            query.count_matches(&text, range, || check.load(Ordering::Relaxed))?,
                         ));
                     }
                     if matches!(action, SearchAction::Step | SearchAction::ReplaceOne) {
@@ -915,8 +916,9 @@ impl Pad {
                         return Ok(Output::Marks(id, revision, range, found, lines));
                     }
                     if action == SearchAction::Replace {
+                        let text = text.0.slice(range.clone()).to_string();
                         let (output, count) =
-                            query.replace_cancelled(&text[range.clone()], &replacement, || {
+                            query.replace_cancelled(&text, &replacement, || {
                                 check.load(Ordering::Relaxed)
                             })?;
                         return Ok::<_, String>(Output::Edit(
@@ -1267,16 +1269,17 @@ mod tests {
     use super::{input::Rope, search_seed};
     #[test]
     fn replace_advance_respects_direction_wrap_and_zero_width_progress() {
-        use super::{Mode, Query, after_replace};
+        use super::{Buffer, Mode, Query, after_replace};
+        let text = |text: &str| Buffer(Rope::from(text));
         let q = Query::new("x", Mode::Literal, true, false).unwrap();
         let find =
-            |back, wrap| after_replace(&q, "x x".into(), 0..1, "🦀", back, wrap, || false).unwrap();
+            |back, wrap| after_replace(&q, text("x x"), 0..1, "🦀", back, wrap, || false).unwrap();
         assert_eq!(find(false, false), Some(5..6));
         assert_eq!(find(true, false), None);
         assert_eq!(find(true, true), Some(5..6));
         let q = Query::new(r"(?=x)", Mode::Regex, true, false).unwrap();
         assert_eq!(
-            after_replace(&q, "xx".into(), 0..0, "a", false, false, || false).unwrap(),
+            after_replace(&q, text("xx"), 0..0, "a", false, false, || false).unwrap(),
             Some(2..2)
         );
     }
