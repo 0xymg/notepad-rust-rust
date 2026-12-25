@@ -3,7 +3,7 @@
 use super::*;
 use chrome::Colors;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, tooltip::Tooltip};
+use gpui_kit::component::{Icon, WindowExt as _, tooltip::Tooltip};
 
 pub(super) const CRAB: &str = "NotepadRR-crab.svg";
 
@@ -23,6 +23,11 @@ impl Pad {
         w.set_document_path(None);
         w.set_window_title(PRODUCT.trim());
         self.welcome_focus.focus(w, cx);
+        // The window keeps the input that had the focus until it is asked for it, and with it
+        // the whole text of a closed document.
+        w.defer(cx, |w, cx| {
+            w.has_focused_input(cx);
+        });
         cx.notify();
     }
 
