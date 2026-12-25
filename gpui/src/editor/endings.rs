@@ -151,9 +151,9 @@ mod tests {
             .enumerate()
         {
             let path = dir.join(format!("{i}.txt"));
-            let value = for_disk("one\ntwo\n".into(), true);
+            let text = super::input::Rope::from("one\ntwo\n");
             SaveMode::Copy
-                .write(Source::new_utf8(&path).unwrap(), &value, enc)
+                .write(Source::new_utf8(&path).unwrap(), &text, true, enc)
                 .unwrap();
             let (_, raw) = Source::open_with_hint(&path, enc).unwrap();
             assert_eq!(raw, "one\rtwo\r");

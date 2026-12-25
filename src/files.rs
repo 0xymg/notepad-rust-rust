@@ -44,6 +44,13 @@ impl Utf16 {
             Self::Be => u16::from_be_bytes(pair),
         }
     }
+
+    fn bytes(self, unit: u16) -> [u8; 2] {
+        match self {
+            Self::Le => unit.to_le_bytes(),
+            Self::Be => unit.to_be_bytes(),
+        }
+    }
 }
 
 pub fn decode(bytes: &[u8], hint: &str) -> Result<(String, String)> {
@@ -143,36 +150,59 @@ pub(crate) fn decode_body(bytes: &[u8], name: &str) -> Result<String> {
     Ok(text)
 }
 
+pub(crate) fn is_unicode(name: &str) -> bool {
+    matches!(name, "UTF-8" | "UTF-8 BOM") || Utf16::for_encoding(name).is_some()
+}
+
 pub fn encode(s: &str, name: &str) -> Result<Vec<u8>> {
+    if is_unicode(name) {
+        let mut out = Vec::with_capacity(s.len() + 3);
+        write_unicode(&mut out, std::iter::once(s), name, name != "UTF-8")?;
+        return Ok(out);
+    }
     if s.contains('\0') {
         return Err("Embedded NUL".into());
     }
-    Ok(match name {
-        "UTF-8" => s.as_bytes().to_vec(),
-        "UTF-8 BOM" => [&[239, 187, 191], s.as_bytes()].concat(),
-        "UTF-16 LE" | "UTF-16 BE" => std::iter::once(0xfeff)
-            .chain(s.encode_utf16())
-            .flat_map(|u| {
-                if name.ends_with("LE") {
-                    u.to_le_bytes()
-                } else {
-                    u.to_be_bytes()
-                }
-            })
-            .collect(),
-        _ => {
-            let codec = Encoding::legacy_codec(name).ok_or("Unsupported encoding")?;
-            let unrepresentable = "Cannot represent text in this encoding. Convert to UTF-8.";
-            let out = codec.encode(s).ok_or(unrepresentable)?;
-            if encoding_rs::Encoding::for_bom(&out).is_some()
-                || codec.decode(&out).as_deref() != Some(s)
-            {
-                return Err(unrepresentable.into());
-            }
-            out.into_owned()
-        }
-    })
+    let codec = Encoding::legacy_codec(name).ok_or("Unsupported encoding")?;
+    let unrepresentable = "Cannot represent text in this encoding. Convert to UTF-8.";
+    let out = codec.encode(s).ok_or(unrepresentable)?;
+    if encoding_rs::Encoding::for_bom(&out).is_some() || codec.decode(&out).as_deref() != Some(s) {
+        return Err(unrepresentable.into());
+    }
+    Ok(out.into_owned())
 }
+
+/// Write one piece of text after the other in a Unicode encoding.
+fn write_unicode<'a>(
+    out: &mut impl Write,
+    pieces: impl Iterator<Item = &'a str>,
+    name: &str,
+    bom: bool,
+) -> Result<()> {
+    let utf16 = Utf16::for_encoding(name);
+    for piece in bom.then_some("\u{feff}").into_iter().chain(pieces) {
+        if memchr::memchr(0, piece.as_bytes()).is_some() {
+            return Err("Embedded NUL".into());
+        }
+        let Some(order) = utf16 else {
+            out.write_all(piece.as_bytes())?;
+            continue;
+        };
+        let mut block = [0; 4096];
+        let mut len = 0;
+        for unit in piece.encode_utf16() {
+            block[len..len + 2].copy_from_slice(&order.bytes(unit));
+            len += 2;
+            if len == block.len() {
+                out.write_all(&block)?;
+                len = 0;
+            }
+        }
+        out.write_all(&block[..len])?;
+    }
+    Ok(())
+}
+
 pub fn version(m: &fs::Metadata) -> String {
     format!(
         "{}:{}:{}:{}:{}:{}:{}",
@@ -257,6 +287,21 @@ pub fn save(p: &Path, expected: &str, bytes: &[u8]) -> Result<Value> {
     save_with(p, expected, |tmp| {
         tmp.write_all(bytes)?;
         Ok(())
+    })
+}
+
+/// Save text in a Unicode encoding without joining its pieces in memory.
+pub(crate) fn save_unicode<'a>(
+    p: &Path,
+    expected: &str,
+    pieces: impl Iterator<Item = &'a str>,
+    name: &str,
+    bom: bool,
+) -> Result<Value> {
+    save_with(p, expected, |tmp| {
+        let mut out = std::io::BufWriter::with_capacity(1024 * 1024, tmp);
+        write_unicode(&mut out, pieces, name, bom)?;
+        Ok(out.flush()?)
     })
 }
 

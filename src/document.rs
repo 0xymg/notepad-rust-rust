@@ -674,39 +674,50 @@ impl Source {
     }
 
     pub fn save_as_encoding(&mut self, text: &str, encoding: &str) -> Result<(), String> {
+        self.save_pieces(std::iter::once(text), encoding)
+    }
+
+    /// Save a text that comes in pieces. In a Unicode encoding a document is
+    /// written piece by piece and never exists as a whole in memory.
+    pub fn save_pieces<'a>(
+        &mut self,
+        pieces: impl Iterator<Item = &'a str> + Clone,
+        encoding: &str,
+    ) -> Result<(), String> {
         self.adopt_metadata_change();
         if self.page.is_some() {
-            return self.save_window(text, encoding);
+            return self.save_window(&pieces.collect::<String>(), encoding);
         }
-        let utf16 = Utf16::for_encoding(encoding).is_some();
         let bom = match encoding {
             "UTF-8 BOM" => 3,
             "UTF-16 LE" | "UTF-16 BE" if encoding != self.encoding || self.bom != Some(0) => 2,
             _ => 0,
         };
         if self.large_edit {
-            if text.len() > files::EDITABLE_TEXT {
+            let len = pieces.clone().map(str::len).sum::<usize>();
+            if len > files::EDITABLE_TEXT {
                 return Err("Large-file edits exceed the 192 MiB text limit".into());
             }
-            if !utf16 && !matches!(encoding, "UTF-8" | "UTF-8 BOM") {
+            if !files::is_unicode(encoding) {
                 return Err("Large-file editing requires UTF-8 or UTF-16".into());
             }
-            let size = if utf16 {
-                text.encode_utf16().count() * 2
+            let size = if Utf16::for_encoding(encoding).is_some() {
+                let units = pieces.clone().map(|piece| piece.encode_utf16().count());
+                units.sum::<usize>() * 2
             } else {
-                text.len()
+                len
             };
             if (size + bom as usize) as u64 > LARGE_EDIT_LIMIT {
                 return Err("Editable mode is limited to 128 MiB on disk".into());
             }
         }
-        let bytes = files::encode(text, encoding).map_err(|e| e.to_string())?;
-        let bytes = if bom == 0 && utf16 {
-            &bytes[2..]
+        let saved = if files::is_unicode(encoding) {
+            files::save_unicode(&self.path, &self.stamp, pieces, encoding, bom != 0)
         } else {
-            &bytes
+            files::encode(&pieces.collect::<String>(), encoding)
+                .and_then(|bytes| files::save(&self.path, &self.stamp, &bytes))
         };
-        let info = files::save(&self.path, &self.stamp, bytes).map_err(|e| e.to_string())?;
+        let info = saved.map_err(|e| e.to_string())?;
         self.bom = Some(bom);
         self.encoding = encoding.to_owned();
         self.adopt_saved(&info)
@@ -1311,6 +1322,46 @@ mod conversion_tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "other");
         fs::remove_file(path).unwrap();
         assert!(source.changed().is_err());
+    }
+
+    #[test]
+    fn pieces_are_saved_like_the_whole_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("text.txt");
+        // Longer than a block of the UTF-16 writer, with surrogate pairs across its end.
+        let text = format!("İ{}\r\n{}é\n", "a🦀".repeat(3000), "東京 ".repeat(900));
+        for encoding in ["UTF-8", "UTF-8 BOM", "UTF-16 LE", "UTF-16 BE"] {
+            for (size, bom) in [(1, true), (3, false), (1021, true), (text.len(), false)] {
+                let mut bytes = files::encode(&text, encoding).unwrap();
+                let mark = files::detect(&bytes, "").1;
+                fs::write(&path, &bytes[..mark]).unwrap();
+                let (mut source, _) = Source::open_editor(&path).unwrap();
+                // Without a BOM in the original, UTF-16 stays without one.
+                if !bom && encoding.starts_with("UTF-16") {
+                    source.bom = Some(0);
+                    bytes.drain(..mark);
+                }
+                let pieces = (0..text.len()).step_by(size).map(|at| {
+                    let [start, end] = [at, at + size].map(|i| text.floor_char_boundary(i));
+                    &text[start..end]
+                });
+                source.save_pieces(pieces, encoding).unwrap();
+                assert!(fs::read(&path).unwrap() == bytes, "{encoding} {size}");
+                assert!(!source.changed().unwrap());
+                let refused = source.save_pieces(["new", "\0"].into_iter(), encoding);
+                assert_eq!(refused.unwrap_err(), "Embedded NUL");
+                assert!(fs::read(&path).unwrap() == bytes, "{encoding} {size}");
+                assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+            }
+        }
+        // An encoding that cannot take a piece refuses the whole text.
+        let path = dir.path().join("legacy.txt");
+        let mut source = Source::new_utf8(&path).unwrap();
+        let mut save = |pieces: [&str; 2]| source.save_pieces(pieces.into_iter(), "Windows-1254");
+        assert!(save(["a", "東"]).is_err());
+        assert!(!path.exists());
+        save(["ğ", "ü"]).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), [0xf0, 0xfc]);
     }
 
     #[test]

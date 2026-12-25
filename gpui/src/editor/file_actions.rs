@@ -35,10 +35,16 @@ impl SaveMode {
     pub(super) fn write(
         self,
         mut target: Source,
-        text: &str,
+        text: &input::Rope,
+        classic_mac: bool,
         encoding: &str,
     ) -> Result<SaveResult, String> {
-        target.save_as_encoding(text, encoding)?;
+        if classic_mac {
+            let text = endings::for_disk(text.to_string(), true);
+            target.save_as_encoding(&text, encoding)?;
+        } else {
+            target.save_pieces(text.chunks(), encoding)?;
+        }
         Ok(if self == Self::Copy {
             SaveResult::Copy(target.path().to_owned())
         } else {
@@ -835,7 +841,10 @@ mod tests {
         let (source, _) = Source::open(&original).unwrap();
         let path = dir.join("copy.txt");
         let copy = Source::new_utf8(&path).unwrap();
-        let result = SaveMode::Copy.write(copy, "Çığ\r\n", "UTF-16 LE").unwrap();
+        let text = crate::editor::input::Rope::from("Çığ\r\n");
+        let result = SaveMode::Copy
+            .write(copy, &text, false, "UTF-16 LE")
+            .unwrap();
         assert!(matches!(result, SaveResult::Copy(p) if p == path));
         let (saved, text) = Source::open(&path).unwrap();
         assert_eq!(saved.encoding(), "UTF-16 LE");

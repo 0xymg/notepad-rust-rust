@@ -1481,13 +1481,8 @@ impl Pad {
                     };
                     target.map(|file| {
                         file.and_then(|source| {
-                            let write = |source| {
-                                mode.write(
-                                    source,
-                                    &endings::for_disk(snapshot.to_string(), classic_mac),
-                                    &encoding,
-                                )
-                            };
+                            let write =
+                                |source| mode.write(source, &snapshot, classic_mac, &encoding);
                             if backup {
                                 store
                                     .as_ref()
