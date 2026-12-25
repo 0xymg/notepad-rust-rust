@@ -5,6 +5,7 @@
 //! Each stage ends only once the focused editor holds the expected contents.
 //! Callbacks are not display presentation.
 use super::*;
+mod operate;
 use serde_json::{Value, json};
 use std::time::SystemTime;
 
@@ -124,7 +125,13 @@ impl Run {
                 self.mark(name, json!({"paged": paged, "bytes": len}));
                 // The caller changes the file on disk only from here on.
                 std::fs::write(crate::test_dir().join("opened"), "").expect("tell the caller");
-                if paged {
+                if requested("operations") {
+                    if paged {
+                        self.promote(w, cx)
+                    } else {
+                        operate::start(self, w, cx)
+                    }
+                } else if paged {
                     self.settle(w, cx)
                 } else if requested("wrap") {
                     self.wrap(w, cx)
@@ -134,6 +141,14 @@ impl Run {
             }
             _ => w.on_next_frame(move |w, cx| self.ready(w, cx)),
         }
+    }
+
+    fn promote(mut self, w: &mut Window, cx: &mut App) {
+        self.promoted = true;
+        self.stage = Instant::now();
+        self.cpu = usage().0;
+        self.view.update(cx, |pad, cx| pad.edit_large_file(w, cx));
+        self.ready(w, cx);
     }
 
     // Break long lines into rows, which every line record has to keep.
@@ -224,11 +239,7 @@ impl Run {
                 self.mark("settled", json!({ "warning": warning }));
                 self.save();
                 if paged && !self.promoted {
-                    self.promoted = true;
-                    self.stage = Instant::now();
-                    self.cpu = usage().0;
-                    self.view.update(cx, |pad, cx| pad.edit_large_file(w, cx));
-                    return self.ready(w, cx);
+                    return self.promote(w, cx);
                 }
                 if requested("syntax") {
                     return self.pauses(w, cx);

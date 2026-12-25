@@ -9,6 +9,9 @@ modification time, and every build has to report it.
 With --extension scss the document is colored by Syntect. The run then also
 types with pauses, waits for all background parsing, and requires the colors
 and folds to match a parse of the whole text.
+With --operations the run searches, replaces, pastes, deletes, types at many
+cursors, undoes each edit and saves the last one. The saved file has to equal
+the same replacement made here.
 Times are callbacks in the application, not display latency. The window stays
 above others without taking the keyboard. GPUI slows the frames of an inactive
 window, so use --active to compare callbacks.
@@ -30,8 +33,10 @@ ROOT = Path(__file__).resolve().parents[1]
 startup = runpy.run_path(str(ROOT / 'scripts/benchmark-startup.py'))
 MIB = 1024 * 1024
 TIMEOUT = 60
-# A run that waits for background parsing between its stages.
+# Runs that wait for background work between their stages.
 LONG_TIMEOUT = 300
+# The last edit of --operations, also made by gpui/src/editor/probe/open/operate.rs.
+REPLACED = b'00 0123456789abcdef', b'00 replaced'
 # The application checks open files every two seconds.
 POLL = 2.2
 RULE = '''// Section {0}
@@ -68,6 +73,10 @@ def write_fixture(path, mib):
 def digest(path):
     with path.open('rb') as f:
         return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def replaced_digest(path):
+    return hashlib.sha256(path.read_bytes().replace(*REPLACED)).hexdigest()
 
 
 def touch(path, count):
@@ -112,8 +121,8 @@ def run(bundle, fixture, checksum, control=False, still=False, markers=()):
         with (folder / 'stderr.txt').open('w+') as log:
             child = subprocess.Popen(command, env=dict(os.environ, HOME=d), stderr=log)
             try:
-                limit = LONG_TIMEOUT if 'syntax' in markers else TIMEOUT
-                deadline = time.monotonic() + limit
+                long = {'syntax', 'operations'}.intersection(markers)
+                deadline = time.monotonic() + (LONG_TIMEOUT if long else TIMEOUT)
                 while child.poll() is None and time.monotonic() < deadline:
                     time.sleep(1)
                     if still:
@@ -142,7 +151,7 @@ def run(bundle, fixture, checksum, control=False, still=False, markers=()):
         if not still and not covered(stages, writes, output.stat().st_mtime):
             raise RuntimeError('No disk event fell between opening and the watcher verdict')
         if not control and digest(document) != checksum:
-            raise RuntimeError('The document changed on disk without a save')
+            raise RuntimeError('The document on disk is not the expected one')
         return stages
 
 
@@ -166,7 +175,7 @@ def flatten(stages):
         if 'warning' in extra:
             row[f'{key}.warning'] = extra['warning'] is not None
         for field in ('clean', 'dispatch_us', 'renders', 'rows', 'typed', 'kept', 'colors',
-                      'folds'):
+                      'folds', 'dispatch_ms', 'stall_ms', 'extra_peak'):
             if field in extra:
                 row[f'{key}.{field}'] = extra[field]
     return row
@@ -188,6 +197,23 @@ def show(rows, names):
         print(f'  {field:32}', '  '.join(f'{c:>26}' for c in cells))
 
 
+def show_operations(rows, names):
+    """The time to the result, the longest pause of the interface, CPU time and
+    the memory needed on top of what was in use before."""
+    fields = ('ms', 'stall_ms', 'cpu_ms', 'extra_peak')
+    stages = [f[:-len('.stall_ms')] for f in dict.fromkeys(f for r in rows for f in r)
+              if f.endswith('.stall_ms')]
+    print('  ' + ' ' * 16, '  '.join(f'{name + " ms / pause / cpu / MiB":>38}' for name in names))
+    for stage in stages:
+        cells = []
+        for name in names:
+            taken = [r for r in rows if r['variant'] == name]
+            values = [statistics.median(r[f'{stage}.{f}'] for r in taken) for f in fields]
+            values[-1] /= MIB
+            cells.append(' / '.join(f'{v:8.1f}' for v in values))
+        print(f'  {stage.removeprefix("full_"):16}', '  '.join(f'{c:>41}' for c in cells))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bundles', nargs='+', type=Path,
@@ -200,6 +226,8 @@ def main():
     parser.add_argument('--still', action='store_true',
                         help='Leave the file alone, to compare a build that refuses to '
                              'promote a document whose attributes changed')
+    parser.add_argument('--operations', action='store_true',
+                        help='Search, replace, paste, delete and save instead of typing')
     parser.add_argument('--wrap', action='store_true',
                         help='Wrap lines in a narrow window before editing')
     parser.add_argument('--active', action='store_true',
@@ -207,11 +235,14 @@ def main():
     args = parser.parse_args()
     if len(args.bundles) > 2 or args.pairs < 1 or min(args.mib) <= 0:
         parser.error('Provide one or two builds, and positive sizes and counts')
+    if args.operations and (args.control or args.extension != 'log'):
+        parser.error('Use --operations with the default document')
     names = ['baseline', 'candidate'][-len(args.bundles):]
     apps = {name: path.resolve() for name, path in zip(names, args.bundles)}
     ids = {name: startup['check_bundle'](path) for name, path in apps.items()}
     markers = ['wrap', 'narrow-window'] * args.wrap + ['active-window'] * args.active
-    markers += ['syntax'] * (args.extension == 'scss')
+    markers += ['syntax'] * (args.extension == 'scss') + ['operations'] * args.operations
+    still = args.still or args.operations
     dest = Path(tempfile.mkdtemp(prefix='open-results-', dir=startup['target_dir']()))
     print('Saving measurements in', dest, flush=True)
     rows, failures = [], []
@@ -219,13 +250,13 @@ def main():
         for mib in args.mib:
             fixture = Path(d) / f'{mib:g}.{args.extension}'
             write_fixture(fixture, mib)
-            checksum = digest(fixture)
+            checksum = (replaced_digest if args.operations else digest)(fixture)
             for i in range(args.pairs):
                 for name in names if i % 2 == 0 else names[::-1]:
                     entry = dict(variant=name, bundle=ids[name], mib=mib, run=i + 1,
                                  load=os.getloadavg()[0])
                     try:
-                        stages = run(apps[name], fixture, checksum, args.control, args.still,
+                        stages = run(apps[name], fixture, checksum, args.control, still,
                                      markers)
                         if args.control and stages[-1]['extra']['warning'] is None:
                             raise RuntimeError('Missed a change to the open document')
@@ -240,7 +271,8 @@ def main():
                     (dest / 'samples.json').write_text(
                         json.dumps({'samples': rows, 'failures': failures}, indent=1) + '\n')
             print(f'{mib:g} MiB, {" / ".join(names)}', flush=True)
-            show([r for r in rows if r['mib'] == mib], names)
+            measured = [r for r in rows if r['mib'] == mib]
+            (show_operations if args.operations and measured else show)(measured, names)
             fixture.unlink()
     if failures:
         raise SystemExit(f'{len(failures)} runs failed')

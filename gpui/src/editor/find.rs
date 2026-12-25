@@ -12,6 +12,8 @@ use controls::Field;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 mod dialog;
 mod extras;
+#[cfg(feature = "diagnostics")]
+pub(super) mod probe;
 mod replace;
 mod results;
 mod styles;
