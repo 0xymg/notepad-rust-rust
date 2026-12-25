@@ -133,6 +133,65 @@ pub fn version(m: &fs::Metadata) -> String {
         m.ctime_nsec()
     )
 }
+/// The filesystem's data revision. Attribute, permission and timestamp changes
+/// leave it alone. None when the volume does not maintain one.
+#[cfg(target_os = "macos")]
+pub(crate) fn generation(file: &fs::File) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    let mut request = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: libc::ATTR_CMN_GEN_COUNT,
+        volattr: 0,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: 0,
+    };
+    // The reply is its own length followed by the counter.
+    let mut reply = [0u32; 2];
+    // SAFETY: both pointers are valid for the call and the size bounds the write.
+    let status = unsafe {
+        libc::fgetattrlist(
+            file.as_raw_fd(),
+            (&raw mut request).cast(),
+            reply.as_mut_ptr().cast(),
+            size_of_val(&reply),
+            libc::FSOPT_ATTR_CMN_EXTENDED,
+        )
+    };
+    (status == 0 && reply[0] as usize == size_of_val(&reply) && reply[1] != 0).then_some(reply[1])
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn generation(_: &fs::File) -> Option<u32> {
+    None
+}
+
+// Device, inode, length and both modification time fields. Only ctime may differ.
+pub(crate) fn same_content_fields(a: &str, b: &str) -> bool {
+    a.split(':').take(5).eq(b.split(':').take(5))
+}
+
+/// Accept attribute changes made while the bytes were read. Finder records the
+/// last use of a file as it opens it, which must not refuse the document.
+fn settle_read(
+    file: &fs::File,
+    path: &Path,
+    before: (&str, Option<u32>),
+) -> Result<(String, Option<u32>, fs::Metadata)> {
+    let meta = file.metadata()?;
+    let stamp = version(&meta);
+    // Read the counter before the final stamp check so both name these bytes.
+    let after = generation(file);
+    let untouched = stamp == before.0
+        || (same_content_fields(&stamp, before.0) && after.is_some() && after == before.1);
+    if !untouched {
+        return Err("Changed while reading".into());
+    }
+    verify_open(file, path, &stamp, "Changed while reading")?;
+    Ok((stamp, after, meta))
+}
+
 pub(crate) fn safe(m: &fs::Metadata) -> bool {
     m.is_file() && m.nlink() == 1 && !m.permissions().readonly() && m.mode() & 0o7000 == 0
 }
@@ -256,6 +315,7 @@ pub(crate) enum OpenMode {
 
 pub(crate) struct Loaded {
     pub stamp: String,
+    pub generation: Option<u32>,
     pub size: u64,
     pub identity: String,
     pub protected: bool,
@@ -405,6 +465,7 @@ pub(crate) fn load_text(
     if expected.is_some_and(|expected| expected != stamp) {
         return Err("File changed on disk. Reload before continuing.".into());
     }
+    let before = generation(&file);
     let protected = !safe(&meta) || fs::symlink_metadata(path)?.is_symlink();
     let mut prefix = [0; 3];
     let prefix = &mut prefix[..size.min(3) as usize];
@@ -475,12 +536,13 @@ pub(crate) fn load_text(
             }
         }
     };
-    verify_open(&file, path, &stamp, "Changed while reading")?;
+    let (stamp, generation, meta) = settle_read(&file, path, (&stamp, before))?;
     Ok(Loaded {
         stamp,
+        generation,
         size,
         identity: format!("{}:{}", meta.dev(), meta.ino()),
-        protected,
+        protected: protected || !safe(&meta),
         encoding: name.into(),
         bom,
         text,
@@ -512,6 +574,32 @@ pub fn load(path: &Path, hint: &str, offset: Option<u64>) -> Result<Value> {
         info["next"] = json!(range.end);
     }
     Ok(info)
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn reads_survive_attribute_changes_but_not_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.txt");
+    fs::write(&path, "one two").unwrap();
+    let file = open_regular(&path).unwrap();
+    let stamp = version(&file.metadata().unwrap());
+    let Some(before) = generation(&file) else {
+        return; // This volume keeps no data revision.
+    };
+    let settle = |stamp: &str, before| settle_read(&file, &path, (stamp, before));
+    // An older ctime stands in for one that moved during the read.
+    let older = format!("{}:0:0", stamp.rsplitn(3, ':').last().unwrap());
+    assert_eq!(settle(&older, Some(before)).unwrap().0, stamp);
+    assert!(settle(&older, None).is_err());
+    assert!(settle(&stamp, None).is_ok());
+
+    // Same size and modification time, but new bytes.
+    let modified = file.metadata().unwrap().modified().unwrap();
+    let writer = fs::File::options().write(true).open(&path).unwrap();
+    writer.write_all_at(b"six", 0).unwrap();
+    writer.set_modified(modified).unwrap();
+    assert!(settle(&older, Some(before)).is_err());
 }
 
 #[test]

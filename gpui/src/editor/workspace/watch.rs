@@ -10,6 +10,8 @@ struct Watch {
     file: Source,
     revision: u64,
     warning: Option<&'static str>,
+    // The same contents under a new metadata stamp.
+    refreshed: Option<Source>,
 }
 
 fn warning(file: &Source) -> Option<&'static str> {
@@ -113,6 +115,7 @@ impl Pad {
                                 file,
                                 revision: t.revision,
                                 warning: t.external,
+                                refreshed: None,
                             })
                         })
                         .collect::<Vec<_>>()
@@ -127,7 +130,16 @@ impl Pad {
                         files
                             .into_iter()
                             .filter_map(|mut entry| {
-                                let current = warning(&entry.file);
+                                let mut current = warning(&entry.file);
+                                if current == Some(CHANGED) {
+                                    entry.refreshed = entry.file.metadata_only_change();
+                                    if entry.refreshed.is_some() {
+                                        entry.warning = None;
+                                        return Some(entry);
+                                    }
+                                    // A write can finish between the two checks.
+                                    current = warning(&entry.file);
+                                }
                                 if current == entry.warning && current != Some(CHANGED) {
                                     return None;
                                 }
@@ -143,8 +155,13 @@ impl Pad {
                 let Ok(reloads) = view.update_in(cx, |pad, _, cx| {
                     changes
                         .into_iter()
-                        .filter_map(|entry| {
+                        .filter_map(|mut entry| {
                             let i = entry.index(pad)?;
+                            if let Some(source) = entry.refreshed.take() {
+                                pad.tabs[i].file = Some(source);
+                                entry.set_warning(pad, i, cx);
+                                return None;
+                            }
                             if entry.warning == Some(CHANGED) {
                                 let tab = &pad.tabs[i];
                                 if let Some(mode) = pad.automatic_reload(tab, cx) {

@@ -131,6 +131,9 @@ impl Source {
         current: &str,
         jump: EditJump,
     ) -> Result<Option<EditWindow>, String> {
+        if let Some(latest) = self.metadata_only_change() {
+            return latest.move_edit_window(current, jump);
+        }
         let (mut page, active) = self.edit_bounds()?;
         let first = self.content_start() as u64;
         let size = page.size;
@@ -261,7 +264,7 @@ impl Source {
         );
         let info =
             files::save_patches(self.path(), self.stamp(), &patches).map_err(|e| e.to_string())?;
-        self.stamp = info["stamp"].as_str().ok_or("Missing revision")?.into();
+        self.adopt_saved(&info)?;
         self.drafts.clear();
         page.size = size;
         page.count = size.div_ceil(files::PAGE as u64).max(1);
