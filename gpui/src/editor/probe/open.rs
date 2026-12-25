@@ -1,5 +1,7 @@
 //! Open one document, edit it, undo, then repeat after full-edit promotion.
 //! Finish with one unsaved key, so the recovery write is measured as well.
+//! A document Syntect colors is typed into with pauses too, and its colors and
+//! folds are compared with a parse of the whole text.
 //! Each stage ends only once the focused editor holds the expected contents.
 //! Callbacks are not display presentation.
 use super::*;
@@ -7,6 +9,7 @@ use serde_json::{Value, json};
 use std::time::SystemTime;
 
 const KEYS: usize = 60;
+const PAUSES: usize = 10;
 const LIMIT: Duration = Duration::from_secs(30);
 
 /// CPU time in milliseconds, then current and lifetime peak footprint and
@@ -27,6 +30,26 @@ fn usage() -> (f64, u64, u64, u64) {
             info.ri_lifetime_max_phys_footprint,
             r.ru_maxrss as u64,
         )
+    }
+}
+
+fn requested(name: &str) -> bool {
+    crate::test_dir().join(name).is_file()
+}
+
+fn press(key: &'static str, w: &mut Window, cx: &mut App) -> bool {
+    w.dispatch_keystroke(Keystroke::parse(key).expect("key"), cx)
+}
+
+// Wait until the process uses next to no CPU, so no parse is left running.
+async fn quiet(cx: &mut AsyncWindowContext) {
+    let started = Instant::now();
+    loop {
+        let (before, ..) = usage();
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        if usage().0 - before < 50.0 || started.elapsed() > LIMIT {
+            return;
+        }
     }
 }
 
@@ -103,7 +126,7 @@ impl Run {
                 std::fs::write(crate::test_dir().join("opened"), "").expect("tell the caller");
                 if paged {
                     self.settle(w, cx)
-                } else if crate::test_dir().join("wrap").is_file() {
+                } else if requested("wrap") {
                     self.wrap(w, cx)
                 } else {
                     self.edit(w, cx)
@@ -133,7 +156,7 @@ impl Run {
         // slow frame is not mistaken for slow input handling.
         let renders = RENDERS.get();
         let before = Instant::now();
-        let handled = w.dispatch_keystroke(Keystroke::parse("x").expect("key"), cx);
+        let handled = press("x", w, cx);
         let dispatch = before.elapsed().as_micros();
         let renders = RENDERS.get() - renders;
         let text = editor.read(cx).text();
@@ -158,7 +181,7 @@ impl Run {
             return self.undo(0, w, cx);
         }
         let before = Instant::now();
-        w.dispatch_keystroke(Keystroke::parse("y").expect("key"), cx);
+        press("y", w, cx);
         let dispatch = before.elapsed().as_micros();
         w.on_next_frame(move |w, cx| {
             keys.push((dispatch, before.elapsed().as_micros()));
@@ -178,7 +201,7 @@ impl Run {
         if self.stage.elapsed() > LIMIT {
             return self.fail("Undo did not restore the document length", cx);
         }
-        w.dispatch_keystroke(Keystroke::parse("cmd-z").expect("key"), cx);
+        press("cmd-z", w, cx);
         w.on_next_frame(move |w, cx| self.undo(count + 1, w, cx));
     }
 
@@ -188,6 +211,9 @@ impl Run {
         let task = cx.background_executor().timer(Duration::from_secs(5));
         w.spawn(cx, async move |cx| {
             task.await;
+            if requested("syntax") {
+                quiet(cx).await;
+            }
             let _ = cx.update(|w, cx| {
                 let pad = self.view.read(cx);
                 let Some(tab) = pad.tabs.get(pad.active) else {
@@ -204,6 +230,29 @@ impl Run {
                     self.view.update(cx, |pad, cx| pad.edit_large_file(w, cx));
                     return self.ready(w, cx);
                 }
+                if requested("syntax") {
+                    return self.pauses(w, cx);
+                }
+                self.draft(w, cx);
+            });
+        })
+        .detach();
+    }
+
+    // Stop after every key for long enough that a deferred parse starts.
+    fn pauses(mut self, w: &mut Window, cx: &mut App) {
+        self.stage = Instant::now();
+        self.cpu = usage().0;
+        w.spawn(cx, async move |cx| {
+            for _ in 0..PAUSES {
+                let _ = cx.update(|w, cx| press("p", w, cx));
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+            }
+            quiet(cx).await;
+            let _ = cx.update(|w, cx| {
+                self.mark("paused", json!({}));
                 self.draft(w, cx);
             });
         })
@@ -215,7 +264,7 @@ impl Run {
         let file =
             crate::test_dir().join("Library/Application Support/me.ymg.notepadrr/session-v1.json");
         let edited = SystemTime::now();
-        w.dispatch_keystroke(Keystroke::parse("z").expect("key"), cx);
+        press("z", w, cx);
         self.stage = Instant::now();
         self.cpu = usage().0;
         let written = move |len: usize| {
@@ -229,11 +278,65 @@ impl Run {
                     .timer(Duration::from_millis(20))
                     .await;
             }
-            let _ = cx.update(|_, cx| {
+            let _ = cx.update(|w, cx| {
                 if !written(self.len) {
                     return self.fail("Recovery did not save the draft", cx);
                 }
                 self.mark("draft", json!({}));
+                self.save();
+                #[cfg(feature = "syntax")]
+                if requested("syntax") {
+                    return self.verify(w, cx);
+                }
+                cx.quit();
+            });
+        })
+        .detach();
+    }
+
+    // Close a block, type a comment above it and compare the result with a
+    // parse of the whole text. The block is hidden while the comment is open.
+    #[cfg(feature = "syntax")]
+    fn verify(mut self, w: &mut Window, cx: &mut App) {
+        use gpui_kit::component::highlighter::{syntect_code, syntect_folds, syntect_styles};
+        let pad = self.view.read(cx);
+        let editor = pad.tabs[pad.active].editor.clone();
+        let id = self.path.extension().and_then(|e| e.to_str());
+        let id = id.expect("a language").to_owned();
+        self.stage = Instant::now();
+        w.spawn(cx, async move |cx| {
+            quiet(cx).await;
+            let row = cx.update(|_, cx| {
+                editor.update(cx, |state, cx| {
+                    let row = state.fold_candidates().first()?.start_line;
+                    state.set_folded(row, true, cx).then_some(row)
+                })
+            });
+            let row = row.ok().flatten();
+            let mut kept = row.is_some();
+            for keys in [["/", "*"], ["*", "/"]] {
+                let _ = cx.update(|w, cx| keys.map(|key| press(key, w, cx)));
+                quiet(cx).await;
+                kept &= cx
+                    .update(|_, cx| {
+                        let map = editor.read(cx).display_map();
+                        row.is_some_and(|row| map.is_folded_at(row))
+                    })
+                    .unwrap_or_default();
+            }
+            let _ = cx.update(|_, cx| {
+                let state = editor.read(cx);
+                let theme = &gpui_kit::component::Theme::global(cx).highlight_theme;
+                let text = state.text().to_string();
+                let colors = state.nrr_runs(0..text.len(), theme.as_ref())
+                    == syntect_styles(&id, &text, theme.as_ref());
+                let folds = syntect_code(&id, &text)
+                    .is_some_and(|code| state.fold_candidates() == syntect_folds(&code));
+                let typed = text.lines().next().is_some_and(|l| l.contains("/**/"));
+                self.mark(
+                    "verified",
+                    json!({"typed": typed, "kept": kept, "colors": colors, "folds": folds}),
+                );
                 self.save();
                 cx.quit();
             });

@@ -6,12 +6,16 @@ document. An extended attribute keeps changing while the document is open, as
 LaunchServices does, so a build that confuses metadata with contents reports a
 warning. With --control the contents change instead, keeping the size and
 modification time, and every build has to report it.
+With --extension scss the document is colored by Syntect. The run then also
+types with pauses, waits for all background parsing, and requires the colors
+and folds to match a parse of the whole text.
 Times are callbacks in the application, not display latency. The window stays
 above others without taking the keyboard. GPUI slows the frames of an inactive
 window, so use --active to compare callbacks.
 """
 import argparse
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -26,17 +30,36 @@ ROOT = Path(__file__).resolve().parents[1]
 startup = runpy.run_path(str(ROOT / 'scripts/benchmark-startup.py'))
 MIB = 1024 * 1024
 TIMEOUT = 60
+# A run that waits for background parsing between its stages.
+LONG_TIMEOUT = 300
 # The application checks open files every two seconds.
 POLL = 2.2
+RULE = '''// Section {0}
+$size-{0}: {1}px;
+.button-{0} {{
+  color: #{2:06x};
+  padding: $size-{0} {3}px;
+  &:hover, &.is-active {{ background: rgba({1}, {3}, 12, .2); }}
+  .card > .label {{ @include rounded($size: {3}); font-weight: bold; }}
+}}
+'''
 
 
 def write_fixture(path, mib):
+    if path.suffix == '.scss':
+        rules = (RULE.format(i, i % 90 + 10, i * 7919 % (1 << 24), i % 9 + 1)
+                 for i in itertools.count())
+        text = ''
+        while len(text) < mib * MIB:
+            text += next(rules)
+        path.write_text(text)
+        return
     line = b'%09d 0123456789abcdef 0123456789abcdef 0123456789abcdef 0123456789abcdef '
     size, row = 0, 0
     with path.open('xb') as f:
         while size < mib * MIB:
             block = b''.join((line % (row + i)).ljust(127, b'.') + b'\n' for i in range(8192))
-            block = block[:mib * MIB - size]
+            block = block[:int(mib * MIB) - size]
             f.write(block)
             size += len(block)
             row += 8192
@@ -89,7 +112,8 @@ def run(bundle, fixture, checksum, control=False, still=False, markers=()):
         with (folder / 'stderr.txt').open('w+') as log:
             child = subprocess.Popen(command, env=dict(os.environ, HOME=d), stderr=log)
             try:
-                deadline = time.monotonic() + TIMEOUT
+                limit = LONG_TIMEOUT if 'syntax' in markers else TIMEOUT
+                deadline = time.monotonic() + limit
                 while child.poll() is None and time.monotonic() < deadline:
                     time.sleep(1)
                     if still:
@@ -141,7 +165,8 @@ def flatten(stages):
                 row[f'{key}.{field}_p95_ms'] = values[math.ceil(.95 * len(values)) - 1]
         if 'warning' in extra:
             row[f'{key}.warning'] = extra['warning'] is not None
-        for field in ('clean', 'dispatch_us', 'renders', 'rows'):
+        for field in ('clean', 'dispatch_us', 'renders', 'rows', 'typed', 'kept', 'colors',
+                      'folds'):
             if field in extra:
                 row[f'{key}.{field}'] = extra[field]
     return row
@@ -167,7 +192,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bundles', nargs='+', type=Path,
                         help='One build, or a baseline followed by a candidate')
-    parser.add_argument('--mib', type=int, nargs='+', default=[1, 10, 50, 100])
+    parser.add_argument('--mib', type=float, nargs='+', default=[1, 10, 50, 100])
     parser.add_argument('--pairs', type=int, default=3)
     parser.add_argument('--extension', default='log')
     parser.add_argument('--control', action='store_true',
@@ -180,18 +205,19 @@ def main():
     parser.add_argument('--active', action='store_true',
                         help='Activate the window, which takes the keyboard')
     args = parser.parse_args()
-    if len(args.bundles) > 2 or args.pairs < 1 or min(args.mib) < 1:
+    if len(args.bundles) > 2 or args.pairs < 1 or min(args.mib) <= 0:
         parser.error('Provide one or two builds, and positive sizes and counts')
     names = ['baseline', 'candidate'][-len(args.bundles):]
     apps = {name: path.resolve() for name, path in zip(names, args.bundles)}
     ids = {name: startup['check_bundle'](path) for name, path in apps.items()}
     markers = ['wrap', 'narrow-window'] * args.wrap + ['active-window'] * args.active
+    markers += ['syntax'] * (args.extension == 'scss')
     dest = Path(tempfile.mkdtemp(prefix='open-results-', dir=startup['target_dir']()))
     print('Saving measurements in', dest, flush=True)
     rows, failures = [], []
     with tempfile.TemporaryDirectory(prefix='test-gpui-', dir=startup['target_dir']()) as d:
         for mib in args.mib:
-            fixture = Path(d) / f'{mib}.{args.extension}'
+            fixture = Path(d) / f'{mib:g}.{args.extension}'
             write_fixture(fixture, mib)
             checksum = digest(fixture)
             for i in range(args.pairs):
@@ -203,14 +229,17 @@ def main():
                                      markers)
                         if args.control and stages[-1]['extra']['warning'] is None:
                             raise RuntimeError('Missed a change to the open document')
+                        if stages[-1]['stage'] == 'verified' and name == 'candidate' and \
+                                not all(stages[-1]['extra'].values()):
+                            raise RuntimeError(f"Wrong syntax result: {stages[-1]['extra']}")
                     except (RuntimeError, subprocess.SubprocessError) as error:
                         failures.append(dict(entry, error=str(error)))
-                        print(f'{mib} MiB {name} {i + 1} failed: {error}', flush=True)
+                        print(f'{mib:g} MiB {name} {i + 1} failed: {error}', flush=True)
                     else:
                         rows.append(dict(entry, **flatten(stages), stages=stages))
                     (dest / 'samples.json').write_text(
                         json.dumps({'samples': rows, 'failures': failures}, indent=1) + '\n')
-            print(f'{mib} MiB, {" / ".join(names)}', flush=True)
+            print(f'{mib:g} MiB, {" / ".join(names)}', flush=True)
             show([r for r in rows if r['mib'] == mib], names)
             fixture.unlink()
     if failures:

@@ -98,7 +98,7 @@ if not marker.exists() or marker.read_bytes() != signature:
     pub fn nrr_runs(&self, range:std::ops::Range<usize>, theme:&dyn crate::input::HighlightStyleResolver) -> Vec<(std::ops::Range<usize>,gpui::HighlightStyle)> {
         let Some(cell)=self.mode.highlighter() else{return vec![]};
         let guard=cell.borrow();
-        guard.as_ref().map(|h|h.styles(&range,theme)).unwrap_or_default()
+        guard.as_ref().map(|h|{h.nrr_finish();h.styles(&range,theme)}).unwrap_or_default()
     }
 
     pub fn nrr_set_palette(&mut self, read: fn() -> [Option<u32>; 9]) {
@@ -396,6 +396,12 @@ if not marker.exists() or marker.read_bytes() != signature:
         if let Some(rtl) = self.nrr_rtl {
             return rtl && self.line_is_rtl_at(self.active_selection().cursor_offset());
         }"""))
+    # Printing reads the colors once, so they cannot follow in a later frame.
+    trait = dest / "src/input/editor/highlighting.rs"
+    text = trait.read_text()
+    old = "    fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange>;\n"
+    assert text.count(old) == 1, old
+    trait.write_text(text.replace(old, "    fn nrr_finish(&self) {}\n\n" + old))
     # Keep manually hidden ranges independent of syntax candidates. Both
     # sets follow the input engine's existing single and batch edit rules.
     display = dest / "src/input/editor/display_map"

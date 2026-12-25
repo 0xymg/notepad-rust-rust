@@ -150,6 +150,126 @@ fn script_comments_do_not_stop_the_editor() {
     }
 }
 
+// Edit a document at random while chunks of it are away, then compare it with
+// one parse of the final text.
+fn edit_at_random(id: &str, seed: u64) {
+    use super::super::input::{InputEdit, Point, Rope, RopeExt};
+    use gpui_kit::component::highlighter::{
+        SyntectDocument, syntect_code, syntect_folds, syntect_names,
+    };
+    use std::time::Duration;
+    // These open and close whatever a language carries across lines.
+    const PIECES: &[&str] = &[
+        "\n",
+        "\n\n",
+        "{",
+        "}",
+        " {\n",
+        "\n}\n",
+        "/*",
+        "*/",
+        "//",
+        "#",
+        "\"",
+        "'",
+        "`",
+        "'''",
+        "<!--",
+        "-->",
+        "<script>\n",
+        "</script>\n",
+        "x",
+        "é",
+        "👩‍💻",
+        "  ",
+        ";",
+        "=====\n",
+        "\r\n",
+    ];
+    let mut state = seed;
+    let mut below = |end: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % end as u64) as usize
+    };
+    let own = SAMPLES.iter().find(|sample| sample.0 == id).unwrap().1;
+    let mut text = Rope::new();
+    let mut document = SyntectDocument::new(id).unwrap();
+    let mut away = None;
+    for step in 0..48 {
+        let len = text.len();
+        let start = text.floor_char_boundary(below(len + 1));
+        let end = match below(4) {
+            0 => text.ceil_char_boundary((start + below(40)).min(len)),
+            _ => start,
+        };
+        let mut inserted = String::new();
+        for _ in 0..if step == 0 { 24 } else { below(3) } {
+            inserted.push_str(match below(4) {
+                0 => own,
+                1 => SAMPLES[below(SAMPLES.len())].1,
+                _ => PIECES[below(PIECES.len())],
+            });
+        }
+        text.replace(start..end, &inserted);
+        let edit = InputEdit {
+            start_byte: start,
+            old_end_byte: end,
+            new_end_byte: start + inserted.len(),
+            start_position: Point::new(0, 0),
+            old_end_position: Point::new(0, 0),
+            new_end_position: Point::new(0, 0),
+        };
+        document.edit(&edit, &text);
+        if below(2) == 0 {
+            // A chunk of one line, or of all that is left.
+            let budget = [Duration::ZERO, Duration::MAX][below(2)];
+            match away.take() {
+                Some(chunk) => drop(document.accept(chunk)),
+                None => away = document.next_chunk().map(|chunk| chunk.parse(budget)),
+            }
+        }
+        if step % 8 != 7 {
+            continue;
+        }
+        let mut late = away.take();
+        if below(2) == 0
+            && let Some(chunk) = late.take()
+        {
+            document.accept(chunk);
+        }
+        document.finish();
+        if let Some(chunk) = late {
+            assert!(document.accept(chunk).is_empty());
+        }
+        let text = text.to_string();
+        let names = syntect_names(id, &text).unwrap();
+        assert_eq!(
+            document.highlights(&(0..text.len())),
+            names,
+            "{id} {text:?}"
+        );
+        let folds = syntect_folds(&syntect_code(id, &text).unwrap());
+        assert_eq!(document.folds(), folds, "{id} {text:?}");
+    }
+}
+
+#[test]
+fn edits_match_a_full_parse() {
+    std::thread::scope(|scope| {
+        for part in SAMPLES.chunks(SAMPLES.len().div_ceil(4)) {
+            scope.spawn(move || {
+                for (id, _) in part {
+                    for seed in 1..=2 {
+                        edit_at_random(id, seed);
+                    }
+                }
+            });
+        }
+    });
+}
+
 #[test]
 #[ignore = "Run separately to include first use of the syntax collection"]
 fn benchmark_syntect() {

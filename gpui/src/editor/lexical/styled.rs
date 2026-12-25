@@ -114,6 +114,9 @@ impl InputHighlighter for StyledEngine {
             },
         )
     }
+    fn nrr_finish(&self) {
+        self.engine.nrr_finish()
+    }
     fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange> {
         self.engine.fold_ranges(text)
     }

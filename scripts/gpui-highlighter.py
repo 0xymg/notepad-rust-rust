@@ -11,7 +11,8 @@ if source is None:
 dest = stage / "gpui-component"
 marker = dest / ".ready"
 graphql = Path(__file__).with_name("graphql-highlights.scm")
-signature = Path(__file__).read_bytes() + graphql.read_bytes()
+syntect = Path(__file__).resolve().parents[1] / "gpui/src/editor/lexical/syntect.rs"
+signature = Path(__file__).read_bytes() + graphql.read_bytes() + syntect.read_bytes()
 
 
 def replace_once(path, before, after):
@@ -47,16 +48,18 @@ pub fn syntect_styles(language: &str, code: &str, resolver: &dyn gpui_base::inpu
     syntect_backend::highlight_code(language, code, resolver)
 }
 """)
-    # Reuse the parsed scopes for brace folding. Keep offsets and line breaks
-    # identical for declaration scanning and both synchronous and deferred folds.
+    # Parse again only what an edit changes. The original reads the whole text.
+    shutil.copyfile(syntect, base / "nrr_syntect.rs")
     syn = base / "syntect_backend.rs"
-    replace_once(syn, "                brace_fold_ranges(&text)\n            } else",
-                 "                brace_fold_ranges(&code_only(&text, &self.highlights.borrow()))\n            } else")
-    replace_once(syn, "                    let folded = if folding {\n                        brace_fold_ranges(&text)",
-                 "                    let parsed = parse(syntax, &text);\n                    let folded = if folding {\n                        brace_fold_ranges(&code_only(&text, &parsed))")
-    replace_once(syn, "(parse(syntax, &text), folded)", "(parsed, folded)")
+    replace_once(syn, "Box::new(SyntectInputHighlighter::new(language, syntax))",
+                 "Box::new(nrr_syntect::Highlighter::new(language, syntax))")
+    # Reuse the parsed scopes for brace folding and declaration scanning. Keep
+    # offsets and line breaks identical.
     with syn.open("a") as out:
         out.write(r"""
+#[path = "nrr_syntect.rs"]
+mod nrr_syntect;
+pub use nrr_syntect::SyntectDocument;
 fn code_only(text: &str, runs: &Highlights) -> String {
     let mut bytes = text.as_bytes().to_vec();
     for (range, name) in runs {
@@ -72,6 +75,9 @@ pub fn syntect_code(language: &str, text: &str) -> Option<String> {
     Some(code_only(text, &parse(find_syntax(language)?, text)))
 }
 pub fn syntect_folds(code: &str) -> Vec<FoldRange> { brace_fold_ranges(code) }
+pub fn syntect_names(language: &str, text: &str) -> Option<Vec<(Range<usize>, &'static str)>> {
+    Some(parse(find_syntax(language)?, text))
+}
 """)
     replace_once(base / "input_adapter.rs", "fn extract_fold_ranges(tree:",
                  "pub fn extract_fold_ranges(tree:")
@@ -80,7 +86,7 @@ pub fn syntect_folds(code: &str) -> Vec<FoldRange> { brace_fold_ranges(code) }
 #[cfg(feature = "tree-sitter")]
 pub use input_adapter::extract_fold_ranges;
 #[cfg(feature = "syntect")]
-pub use syntect_backend::{syntect_code, syntect_folds};
+pub use syntect_backend::{SyntectDocument, syntect_code, syntect_folds, syntect_names};
 """)
     # Let the enclosing markup.heading scope style reStructuredText underlines.
     replace_once(base / "syntect_backend.rs",
