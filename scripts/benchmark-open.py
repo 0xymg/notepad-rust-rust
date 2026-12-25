@@ -23,10 +23,10 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 startup = runpy.run_path(str(ROOT / 'scripts/benchmark-startup.py'))
 MIB = 1024 * 1024
-TIMEOUT = 180
+TIMEOUT = 60
 # The application checks open files every two seconds.
 POLL = 2.2
-CONTROL_DELAY = 4
+CONTROL_DELAY = 2
 
 
 def write_fixture(path, mib):
@@ -100,9 +100,13 @@ def run(bundle, fixture, checksum, control=False, still=False):
                         overwrite(document)
                         writes.append(time.time())
             finally:
+                stuck = child.poll() is None and not (control and output.is_file())
                 if child.poll() is None:
                     child.kill()
                     child.wait()
+            if stuck:
+                raise RuntimeError('Timed out. Frames stop while the window is hidden, '
+                                   'so keep it visible')
             log.seek(0)
             errors = log.read()[-600:]
         if (child.returncode and not control) or not output.is_file():

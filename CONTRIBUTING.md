@@ -16,6 +16,7 @@ Start with the [macOS build](README.md#build-on-macos). The Rust core and GPUI a
 cargo fmt --all --check
 cargo fmt --manifest-path gpui/Cargo.toml --all --check
 cargo test --locked
+python3 scripts/test-undo-state.py # after any scripts/gpui.sh command
 cargo clippy --locked --all-targets -- -D warnings
 scripts/gpui.sh test --locked
 scripts/gpui.sh clippy --locked --all-targets -- -D warnings
@@ -48,6 +49,15 @@ scripts/package-gpui.sh --diagnostics
 # Use the app path printed by the preceding command
 bash scripts/test-desktop.sh /path/to/NotepadRRCheck.app
 ```
+
+For changes to loading, file watching, undo or saved state, also run the document checks and compare memory with the [recorded results](docs/performance/OPTIMIZATION_RESULTS.md). Keep the test window visible.
+
+```sh
+python3 scripts/benchmark-open.py /path/to/NotepadRRCheck.app --mib 1 10 100 --pairs 1
+python3 scripts/benchmark-open.py /path/to/NotepadRRCheck.app --mib 1 10 100 --pairs 1 --control
+```
+
+The first must report no warnings and a clean state after undo. The second must report a warning for every file.
 
 For repeat launches, sustained typing, large-file scrolling and current memory use, follow the [P1 desktop measurements](PERFORMANCE.md#p1-desktop-measurements) with the same diagnostic app.
 
