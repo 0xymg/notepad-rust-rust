@@ -125,6 +125,32 @@ fn syntect_samples_color_both_themes() {
 }
 
 #[test]
+fn script_comments_do_not_stop_the_editor() {
+    use gpui_kit::component::highlighter::syntect_code;
+    use std::{sync::mpsc, thread, time::Duration};
+    // Syntect repeated two rules at one position forever on these statements.
+    let script = "x++ /* two */\na b /* two */\n";
+    let page = format!("<script>\n{script}</script>\n");
+    let mut results = Vec::new();
+    for id in [
+        "js", "vue", "jsp", "asp", "twig", "cfml", "qml", "slim", "textile",
+    ] {
+        let text = if id == "js" { script } else { &page }.to_owned();
+        let (done, result) = mpsc::channel();
+        thread::spawn(move || done.send(syntect_code(id, &text)));
+        results.push((id, result));
+    }
+    for (id, result) in results {
+        let code = result
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap_or_else(|_| panic!("{id} never finishes"))
+            .expect("a known language");
+        assert!(code.contains("x++"), "{id}: {code}");
+        assert!(!code.contains("two"), "{id} misses the comments: {code}");
+    }
+}
+
+#[test]
 #[ignore = "Run separately to include first use of the syntax collection"]
 fn benchmark_syntect() {
     use std::{hint::black_box, time::Instant};

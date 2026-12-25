@@ -27,7 +27,7 @@ stage.mkdir(parents=True, exist_ok=True)
 with (stage / ".prepare.lock").open("a") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     os.environ["NRR_PATCH_CONFIG"] = "config.toml.new"
-    for script in ("gpui-compat", "gpui-highlighter", "gpui-views"):
+    for script in ("gpui-compat", "gpui-highlighter", "gpui-syntect", "gpui-views"):
         runpy.run_path(f"scripts/{script}.py")
     (stage / "config.toml.new").replace(stage / "config.toml")
 PY
