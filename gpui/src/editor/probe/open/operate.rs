@@ -52,11 +52,9 @@ impl Work {
             return;
         }
         quiet(cx).await;
-        let (cpu, before, ..) = usage();
         // SAFETY: only resets a counter of this process.
         assert_eq!(unsafe { proc_reset_footprint_interval(libc::getpid()) }, 0);
-        self.run.cpu = cpu;
-        self.run.stage = Instant::now();
+        self.run.restart();
         let _ = cx.update(start);
         let dispatch = self.run.stage.elapsed();
         let (mut stall, mut result) = (dispatch, None);
@@ -82,7 +80,7 @@ impl Work {
             json!({
                 "dispatch_ms": ms(dispatch),
                 "stall_ms": ms(stall),
-                "extra_peak": peak().saturating_sub(before),
+                "extra_peak": peak().saturating_sub(self.run.before.footprint),
             }),
         );
         if result != Some(true) {

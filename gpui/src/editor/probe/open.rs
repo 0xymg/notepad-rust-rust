@@ -13,9 +13,19 @@ const KEYS: usize = 60;
 const PAUSES: usize = 10;
 const LIMIT: Duration = Duration::from_secs(30);
 
-/// CPU time in milliseconds, then current and lifetime peak footprint and
-/// peak resident size in bytes.
-fn usage() -> (f64, u64, u64, u64) {
+/// What this process has used so far. Unlike the time, the instructions hardly
+/// depend on what else the computer does.
+#[derive(Clone, Copy)]
+struct Usage {
+    cpu_ms: f64,
+    instructions: u64,
+    // Bytes, now and at most.
+    footprint: u64,
+    peak_footprint: u64,
+    peak_rss: u64,
+}
+
+fn usage() -> Usage {
     // SAFETY: both calls initialize the structure they are given on success.
     unsafe {
         let mut info: libc::rusage_info_v4 = std::mem::zeroed();
@@ -25,12 +35,13 @@ fn usage() -> (f64, u64, u64, u64) {
         let mut r: libc::rusage = std::mem::zeroed();
         assert_eq!(libc::getrusage(libc::RUSAGE_SELF, &mut r), 0);
         let ms = |t: libc::timeval| t.tv_sec as f64 * 1000.0 + t.tv_usec as f64 / 1000.0;
-        (
-            ms(r.ru_utime) + ms(r.ru_stime),
-            info.ri_phys_footprint,
-            info.ri_lifetime_max_phys_footprint,
-            r.ru_maxrss as u64,
-        )
+        Usage {
+            cpu_ms: ms(r.ru_utime) + ms(r.ru_stime),
+            instructions: info.ri_instructions,
+            footprint: info.ri_phys_footprint,
+            peak_footprint: info.ri_lifetime_max_phys_footprint,
+            peak_rss: r.ru_maxrss as u64,
+        }
     }
 }
 
@@ -46,9 +57,9 @@ fn press(key: &'static str, w: &mut Window, cx: &mut App) -> bool {
 async fn quiet(cx: &mut AsyncWindowContext) {
     let started = Instant::now();
     loop {
-        let (before, ..) = usage();
+        let before = usage().cpu_ms;
         cx.background_executor().timer(Duration::from_secs(1)).await;
-        if usage().0 - before < 50.0 || started.elapsed() > LIMIT {
+        if usage().cpu_ms - before < 50.0 || started.elapsed() > LIMIT {
             return;
         }
     }
@@ -59,7 +70,7 @@ struct Run {
     path: PathBuf,
     process: Instant,
     stage: Instant,
-    cpu: f64,
+    before: Usage,
     len: usize,
     promoted: bool,
     rows: Vec<Value>,
@@ -67,15 +78,14 @@ struct Run {
 
 pub(super) fn start(view: Entity<Pad>, path: PathBuf, process: Instant, w: &Window) {
     w.on_next_frame(move |w, cx| {
-        let (cpu, ..) = usage();
-        let stage = Instant::now();
+        let (before, stage) = (usage(), Instant::now());
         view.update(cx, |pad, cx| pad.open(path.clone(), w, cx));
         let run = Run {
             view,
             path,
             process,
             stage,
-            cpu,
+            before,
             len: 0,
             promoted: false,
             rows: vec![],
@@ -91,17 +101,22 @@ impl Run {
         cx.quit();
     }
 
+    fn restart(&mut self) {
+        (self.before, self.stage) = (usage(), Instant::now());
+    }
+
     fn mark(&mut self, name: &str, extra: Value) {
-        let (cpu, footprint, peak_footprint, peak_rss) = usage();
+        let now = usage();
         self.rows.push(json!({
             "stage": name,
             "ms": self.stage.elapsed().as_secs_f64() * 1000.0,
             "process_ms": self.process.elapsed().as_secs_f64() * 1000.0,
-            "cpu_ms": cpu - self.cpu,
-            "process_cpu_ms": cpu,
-            "footprint": footprint,
-            "peak_footprint": peak_footprint,
-            "peak_rss": peak_rss,
+            "cpu_ms": now.cpu_ms - self.before.cpu_ms,
+            "process_cpu_ms": now.cpu_ms,
+            "instructions": now.instructions - self.before.instructions,
+            "footprint": now.footprint,
+            "peak_footprint": now.peak_footprint,
+            "peak_rss": now.peak_rss,
             "extra": extra,
         }));
     }
@@ -145,8 +160,7 @@ impl Run {
 
     fn promote(mut self, w: &mut Window, cx: &mut App) {
         self.promoted = true;
-        self.stage = Instant::now();
-        self.cpu = usage().0;
+        self.restart();
         self.view.update(cx, |pad, cx| pad.edit_large_file(w, cx));
         self.ready(w, cx);
     }
@@ -170,9 +184,10 @@ impl Run {
         // A pending redraw is flushed before the key is resolved. Count it, so a
         // slow frame is not mistaken for slow input handling.
         let renders = RENDERS.get();
-        let before = Instant::now();
+        let (start, before) = (usage().instructions, Instant::now());
         let handled = press("x", w, cx);
         let dispatch = before.elapsed().as_micros();
+        let instructions = usage().instructions - start;
         let renders = RENDERS.get() - renders;
         let text = editor.read(cx).text();
         if !handled || text.len() != self.len + 1 || text.byte(0) != b'x' {
@@ -181,26 +196,40 @@ impl Run {
         w.on_next_frame(move |w, cx| {
             self.mark(
                 "edited",
-                json!({"dispatch_us": dispatch, "renders": renders}),
+                json!({
+                    "dispatch_us": dispatch,
+                    "dispatch_instructions": instructions,
+                    "renders": renders,
+                }),
             );
-            self.typing(Vec::with_capacity(KEYS), w, cx);
+            self.typing(Vec::with_capacity(KEYS), RENDERS.get(), w, cx);
         });
     }
 
-    fn typing(mut self, mut keys: Vec<(u128, u128)>, w: &mut Window, cx: &mut App) {
+    // Keep the time until a key is handled and until its callback, and the
+    // instructions it took to handle it. One key needs one redraw.
+    fn typing(
+        mut self,
+        mut keys: Vec<(u128, u128, u64)>,
+        renders: u32,
+        w: &mut Window,
+        cx: &mut App,
+    ) {
         let wanted = std::env::var("NRR_PROBE_KEYS")
             .ok()
             .and_then(|n| n.parse().ok());
         if keys.len() == wanted.unwrap_or(KEYS) {
-            self.mark("typed", json!({ "keys_us": keys }));
+            let renders = RENDERS.get() - renders;
+            self.mark("typed", json!({"keys_us": keys, "renders": renders}));
             return self.undo(0, w, cx);
         }
-        let before = Instant::now();
+        let (start, before) = (usage().instructions, Instant::now());
         press("y", w, cx);
         let dispatch = before.elapsed().as_micros();
+        let instructions = usage().instructions - start;
         w.on_next_frame(move |w, cx| {
-            keys.push((dispatch, before.elapsed().as_micros()));
-            self.typing(keys, w, cx);
+            keys.push((dispatch, before.elapsed().as_micros(), instructions));
+            self.typing(keys, renders, w, cx);
         });
     }
 
@@ -252,8 +281,7 @@ impl Run {
 
     // Stop after every key for long enough that a deferred parse starts.
     fn pauses(mut self, w: &mut Window, cx: &mut App) {
-        self.stage = Instant::now();
-        self.cpu = usage().0;
+        self.restart();
         w.spawn(cx, async move |cx| {
             for _ in 0..PAUSES {
                 let _ = cx.update(|w, cx| press("p", w, cx));
@@ -276,8 +304,7 @@ impl Run {
             crate::test_dir().join("Library/Application Support/me.ymg.notepadrr/session-v1.json");
         let edited = SystemTime::now();
         press("z", w, cx);
-        self.stage = Instant::now();
-        self.cpu = usage().0;
+        self.restart();
         let written = move |len: usize| {
             std::fs::metadata(&file).is_ok_and(|m| {
                 m.len() > len as u64 && m.modified().is_ok_and(|time| time >= edited)

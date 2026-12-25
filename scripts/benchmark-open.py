@@ -14,7 +14,9 @@ cursors, undoes each edit and saves the last one. The saved file has to equal
 the same replacement made here.
 Times are callbacks in the application, not display latency. The window stays
 above others without taking the keyboard. GPUI slows the frames of an inactive
-window, so use --active to compare callbacks.
+window, so use --active to compare callbacks. Memory is shown in MiB and
+instructions in millions. Unlike times, instructions hardly depend on what else
+the computer does.
 """
 import argparse
 import hashlib
@@ -165,17 +167,23 @@ def flatten(stages):
         if name == 'promoted':
             prefix = 'full_'
         key = prefix + name
-        for field in ('ms', 'process_ms', 'cpu_ms', 'footprint', 'peak_footprint', 'peak_rss'):
-            row[f'{key}.{field}'] = stage[field]
+        for field in ('ms', 'process_ms', 'cpu_ms', 'instructions', 'footprint',
+                      'peak_footprint', 'peak_rss'):
+            if field in stage:
+                row[f'{key}.{field}'] = stage[field]
         if 'keys_us' in extra:
-            for i, field in enumerate(('dispatch', 'callback')):
-                values = sorted(k[i] / 1000 for k in extra['keys_us'])
-                row[f'{key}.{field}_p50_ms'] = statistics.median(values)
-                row[f'{key}.{field}_p95_ms'] = values[math.ceil(.95 * len(values)) - 1]
+            for i, (field, unit) in enumerate((('dispatch', 'ms'), ('callback', 'ms'),
+                                               ('dispatch', 'instructions'))):
+                values = sorted(k[i] / (1000 if unit == 'ms' else 1)
+                                for k in extra['keys_us'] if len(k) > i)
+                if values:
+                    row[f'{key}.{field}_p50_{unit}'] = statistics.median(values)
+                    row[f'{key}.{field}_p95_{unit}'] = values[math.ceil(.95 * len(values)) - 1]
         if 'warning' in extra:
             row[f'{key}.warning'] = extra['warning'] is not None
-        for field in ('clean', 'dispatch_us', 'renders', 'rows', 'typed', 'kept', 'colors',
-                      'folds', 'dispatch_ms', 'stall_ms', 'extra_peak'):
+        for field in ('clean', 'dispatch_us', 'dispatch_instructions', 'renders', 'rows',
+                      'typed', 'kept', 'colors', 'folds', 'dispatch_ms', 'stall_ms',
+                      'extra_peak'):
             if field in extra:
                 row[f'{key}.{field}'] = extra[field]
     return row
@@ -192,7 +200,8 @@ def show(rows, names):
             elif isinstance(values[0], bool):
                 cells.append(f'{sum(values)}/{len(values)}')
             else:
-                scale = MIB if field.endswith(('footprint', 'rss')) else 1
+                scale = MIB if field.endswith(('footprint', 'rss')) else \
+                    1e6 if field.endswith('instructions') else 1
                 cells.append(f'{statistics.median(values)/scale:.2f} (max {max(values)/scale:.2f})')
         print(f'  {field:32}', '  '.join(f'{c:>26}' for c in cells))
 
