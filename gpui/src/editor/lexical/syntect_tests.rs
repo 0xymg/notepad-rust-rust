@@ -150,6 +150,72 @@ fn script_comments_do_not_stop_the_editor() {
     }
 }
 
+#[test]
+fn rules_find_what_the_plain_engine_finds() {
+    use syntect::parsing::{Regex, Region};
+    // An automaton looks for a place to start, but it cannot run all of these.
+    const RULES: &[&str] = &[
+        r"\b(?:if|let|aab)\b",
+        r"\Bb|\b(let|if)\s+(?=\w)",
+        r#"(?<!\\)""#,
+        r"(?<=[$@])\w+",
+        r"(?=\{)",
+        r"(?!\s)\b\w+",
+        r#"(['"`]).*?\1"#,
+        r"(\w)(?i:\1)?",
+        r"(?>a+)b",
+        r"(?:a|(?=b))*b",
+        r"(?:(?=a)a?|b){2,3}?$",
+        r"[^\x00-\x7F]+",
+        r"[çş]\w*",
+        r"[^\w\s]+",
+        r"(?i)straße|k|\bi",
+        r"^\s*(#+)(?!#)",
+        r"^(?!\s*$)",
+        r"$\n?",
+        r"\h+",
+        r"[[:alpha:]_]+",
+    ];
+    const PIECES: &[&str] = &[
+        "let ", "if", "x", "a", "aab", "b", "\\", "\"", "'", "`", "$", "@", "{", "}", "#", " ",
+        "\t", "\n", "ş", "ç", "İ", "ı", "ſ", "\u{212a}", "Straße", "STRASSE", "東京", "🦀",
+        "e\u{301}", "0fF",
+    ];
+    let mut state = 1u64;
+    let mut below = |end: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % end as u64) as usize
+    };
+    for rule in RULES {
+        let plain = fancy_regex::RegexBuilder::new(rule)
+            .oniguruma_mode(true)
+            .build()
+            .unwrap();
+        let (regex, mut region) = (Regex::new(rule.to_string()), Region::new());
+        let mut matches = 0;
+        for _ in 0..300 {
+            let text: String = (0..below(12))
+                .map(|_| PIECES[below(PIECES.len())])
+                .collect();
+            for begin in (0..=text.len()).filter(|&i| text.is_char_boundary(i)) {
+                let place = format!("{rule} from {begin} in {text:?}");
+                let expected = plain.captures_from_pos(&text, begin).unwrap();
+                let found = regex.search(&text, begin, text.len(), Some(&mut region));
+                assert_eq!(found, expected.is_some(), "{place}");
+                let Some(groups) = expected else { continue };
+                for i in 0..=groups.len() {
+                    let group = groups.get(i).map(|m| (m.start(), m.end()));
+                    assert_eq!(region.pos(i), group, "group {i} of {place}");
+                }
+                matches += 1;
+            }
+        }
+        assert!(matches > 0, "{rule} never matches");
+    }
+}
+
 // Edit a document at random while chunks of it are away, then compare it with
 // one parse of the final text.
 fn edit_at_random(id: &str, seed: u64) {
