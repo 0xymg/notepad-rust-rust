@@ -1,8 +1,13 @@
 # NotepadRR release plan
 
-**Release candidate** [1.0.0-rc.3](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.3) · macOS 14+ on Apple Silicon and Intel · Linux · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
+**Release candidate** [1.0.0-rc.4](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.4) · macOS 14+ on Apple Silicon and Intel · Linux · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
 
 [Early milestones](#early-milestones) · [Detailed checklist](#0937--search-and-replacement) · [Verification log](#verification-log) · [Changelog](CHANGELOG.md)
+
+## 1.0.0-rc.4 — Less memory for the code
+
+- [x] Link the functions that run at launch and while a document opens side by side in the Mac application. A 100 MiB file opened as pages then peaks below 100 MiB of resident memory at the median. See the [results](docs/performance/OPTIMIZATION_RESULTS.md).
+- [x] Pass the checks with Clippy of Rust 1.101 ([#25](https://github.com/0xymg/notepadrr/pull/25)).
 
 ## 1.0.0-rc.3 — Linux, Intel Macs and large files
 

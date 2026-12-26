@@ -173,7 +173,7 @@ The Finder extension includes the editor's built-in filename extensions. It chec
 
 If shortcuts disappear after an upgrade, run `python3 scripts/check-installation.py` from the project directory in Terminal. Optionally pass the installed app path. The check verifies the bundle and reports the preferred Finder and Quick Look registrations and any additional copies. It changes no settings. A connection error leaves registration unverified.
 
-To check a specific installation, run `python3 scripts/check-installation.py --expect 1.0.0-rc.3 83` with the release and build you copied. The check stops if a different build is installed. It also reports an outdated extension version when PlugInKit supplies one. A second registration alone is informational if the correct copy is preferred.
+To check a specific installation, run `python3 scripts/check-installation.py --expect 1.0.0-rc.4 84` with the release and build you copied. The check stops if a different build is installed. It also reports an outdated extension version when PlugInKit supplies one. A second registration alone is informational if the correct copy is preferred.
 
 If you open NotepadRR from its disk image, a read-only volume or a temporary macOS App Translocation folder, choose **Continue Editing** to use the editor. You can search file associations and see current defaults. To change them or configure Finder, copy the app to Applications, quit the temporary copy, eject the installer and open the installed copy.
 

@@ -85,7 +85,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>$id</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>83</string>
+<key>CFBundleVersion</key><string>84</string>
 <key>CFBundleShortVersionString</key><string>$marketing_version</string>
 <key>NRRReleaseVersion</key><string>$version</string>
 <key>NSHighResolutionCapable</key><true/>

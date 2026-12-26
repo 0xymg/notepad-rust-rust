@@ -7,7 +7,7 @@
 <p align="center"><strong>Notepad++ for Mac and Linux, rewritten in Rust.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.3"><img src="https://img.shields.io/badge/release-1.0.0--rc.3-e45522" alt="Release candidate 1.0.0-rc.3"></a>
+  <a href="https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.4"><img src="https://img.shields.io/badge/release-1.0.0--rc.4-e45522" alt="Release candidate 1.0.0-rc.4"></a>
   <a href="#install"><img src="https://img.shields.io/badge/macOS-14%2B-24292f?logo=apple" alt="macOS 14 or later"></a>
   <a href="#linux"><img src="https://img.shields.io/badge/Linux-Wayland%20%7C%20X11-24292f?logo=linux&amp;logoColor=white" alt="Linux with Wayland or X11"></a>
   <a href="#build-on-macos"><img src="https://img.shields.io/badge/Rust-1.95%2B-24292f?logo=rust" alt="Rust 1.95 or later"></a>
@@ -38,7 +38,7 @@ brew install 0xymg/tap/notepadrr
 
 Or use the disk image:
 
-1. Download the DMG for [Apple Silicon](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.3/NotepadRR-1.0.0-rc.3-83-arm64-notarized.dmg) or [Intel](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.3/NotepadRR-1.0.0-rc.3-83-x86_64-notarized.dmg).
+1. Download the DMG for [Apple Silicon](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.4/NotepadRR-1.0.0-rc.4-84-arm64-notarized.dmg) or [Intel](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.4/NotepadRR-1.0.0-rc.4-84-x86_64-notarized.dmg).
 2. Open it, drag **NotepadRR** to **Applications**, then eject the disk image.
 
 Launch NotepadRR from Applications. To enable Finder shortcuts or make it your default text editor, open **Settings → Preferences → File Association**. The release candidate is signed with Developer ID and notarized by Apple.
@@ -49,15 +49,15 @@ NotepadRR runs on Wayland and X11. Download the package for your distribution:
 
 | Distribution | x86_64 | arm64 |
 | --- | --- | --- |
-| Debian and Ubuntu | [deb](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.3/NotepadRR-1.0.0-rc.3-83-linux-x86_64.deb) | [deb](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.3/NotepadRR-1.0.0-rc.3-83-linux-arm64.deb) |
-| Fedora and openSUSE | [rpm](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.3/NotepadRR-1.0.0-rc.3-83-linux-x86_64.rpm) | [rpm](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.3/NotepadRR-1.0.0-rc.3-83-linux-arm64.rpm) |
-| Others | [AppImage](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.3/NotepadRR-1.0.0-rc.3-83-linux-x86_64.AppImage) | [AppImage](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.3/NotepadRR-1.0.0-rc.3-83-linux-arm64.AppImage) |
+| Debian and Ubuntu | [deb](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.4/NotepadRR-1.0.0-rc.4-84-linux-x86_64.deb) | [deb](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.4/NotepadRR-1.0.0-rc.4-84-linux-arm64.deb) |
+| Fedora and openSUSE | [rpm](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.4/NotepadRR-1.0.0-rc.4-84-linux-x86_64.rpm) | [rpm](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.4/NotepadRR-1.0.0-rc.4-84-linux-arm64.rpm) |
+| Others | [AppImage](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.4/NotepadRR-1.0.0-rc.4-84-linux-x86_64.AppImage) | [AppImage](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.4/NotepadRR-1.0.0-rc.4-84-linux-arm64.AppImage) |
 
 Install it with `sudo apt install ./NotepadRR-*.deb` or `sudo dnf install ./NotepadRR-*.rpm`, on openSUSE with `sudo zypper install --allow-unsigned-rpm ./NotepadRR-*.rpm`. Make the AppImage executable and run it, or use Homebrew as above.
 
 To get new versions together with the updates of your system, add the [package repository](https://github.com/0xymg/linux-packages#readme) for `apt`, `dnf` or `zypper` instead. The guide lists [the differences from the Mac](docs/guide.md#linux).
 
-Every download has a SHA-256 checksum next to it in the [release](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.3).
+Every download has a SHA-256 checksum next to it in the [release](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.4).
 
 ## Features
 
@@ -101,7 +101,7 @@ We tested the development build on an Apple silicon MacBook Pro running macOS 27
 | Typing / scrolling to next frame callback with 20 tabs (p95) | 8.4 / 8.4 ms |
 | Switching a 100 MiB file to full editing | 59 ms |
 | Memory of an empty window at rest | 31 MiB |
-| Peak memory while editing a 100 MiB file | 253 MiB |
+| Peak memory while editing a 100 MiB file | 245 MiB |
 | Memory with 20 tabs and a 64 MiB file open in the paged viewer | 108 MiB |
 
 Startup timing begins inside the app. Memory at rest is the physical footprint. The other memory figures show resident set size (RSS). See the [results, the comparison with other editors and the raw data](docs/performance/OPTIMIZATION_RESULTS.md) and the [earlier launch measurements](PERFORMANCE.md).
