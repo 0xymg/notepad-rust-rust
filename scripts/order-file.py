@@ -144,21 +144,27 @@ def record(bundle, binary, order):
         try:
             for _ in range(3):
                 tool(exe, '--probe-quit', env=environment('launch'), timeout=120)
+            for mib in ('100', '1'):
+                run = subprocess.run([sys.executable, ROOT / 'scripts/benchmark-open.py',
+                                      bundle, '--mib', mib, '--pairs', '1', '--quick'],
+                                     env=environment('use'), capture_output=True, text=True)
+                results = re.search(r'^Saving measurements in (.+)$', run.stdout, re.M)
+                if results and Path(results.group(1)).name.startswith('open-results-'):
+                    shutil.rmtree(results.group(1), ignore_errors=True)
+                if run.returncode:
+                    raise SystemExit(f'The {mib} MiB document failed:\n'
+                                     f'{run.stdout}{run.stderr}')
         finally:
-            # macOS remembers every application it has started, and its settings.
+            # macOS remembers every application it has started, and its settings. The
+            # copies that the benchmark makes write theirs under the same identifier.
             subprocess.run([REGISTER, '-u', bundle], capture_output=True)
-            identifier = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
-            subprocess.run(['defaults', 'delete', identifier['CFBundleIdentifier']],
-                           capture_output=True)
-        for mib in ('100', '1'):
-            run = subprocess.run([sys.executable, ROOT / 'scripts/benchmark-open.py', bundle,
-                                  '--mib', mib, '--pairs', '1', '--quick'],
-                                 env=environment('use'), capture_output=True, text=True)
-            results = re.search(r'^Saving measurements in (.+)$', run.stdout, re.M)
-            if results and Path(results.group(1)).name.startswith('open-results-'):
-                shutil.rmtree(results.group(1), ignore_errors=True)
-            if run.returncode:
-                raise SystemExit(f'The {mib} MiB document failed:\n{run.stdout}{run.stderr}')
+            info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
+            identifier = info['CFBundleIdentifier']
+            # Never the settings of an installed application.
+            if identifier.startswith('me.ymg.notepadrr.check.'):
+                subprocess.run(['defaults', 'delete', identifier], capture_output=True)
+                settings = Path.home() / 'Library/Preferences' / f'{identifier}.plist'
+                settings.unlink(missing_ok=True)
         launch, use = counts(folder, 'launch'), counts(folder, 'use')
     known = symbols(binary)
     lines = arrange([launch, use], known)
