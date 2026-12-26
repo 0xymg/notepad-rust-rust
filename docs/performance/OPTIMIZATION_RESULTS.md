@@ -10,6 +10,13 @@ Linux, Intel Macs and faster word wrap came after these runs. In five pairs the 
 `cd3a938`, which has all of them, took the same times, instructions and memory
 ([steps.json](../../benchmarks/open/steps.json)).
 
+Since `36b731c` a release built with `NRR_ORDER=1` has the functions of a launch side by
+side. With a 100 MiB file that lowers the peak RSS by 7 to 9 MiB at every stage, see
+[what was found and changed](#what-was-found-and-changed). The other numbers on this page
+were not measured again. `steps.json` names the change `4558348`: its two series were
+measured on a copy of it directly on `e79cfe3`, before `5b1b1e0`, which replaces
+`chunks_exact` with `as_chunks`, came between them. That copy is not in this repository.
+
 | Measurement | 1 MiB | 10 MiB | 50 MiB | 100 MiB |
 | --- | ---: | ---: | ---: | ---: |
 | Process start to document ready (ms) | 338 (368) → 332 (357) | 334 (359) → 326 (410) | 329 (347) → 313 (331) | 326 (370) → 319 (346) |
@@ -58,7 +65,7 @@ second ([active.json](../../benchmarks/open/active.json)).
 | 1 MiB file editable, p95 ≤ 500 ms from the request, ≤ 1 s from the process start | 33 and 357 ms | Met |
 | 10, 50 and 100 MiB ready for full editing, p95 ≤ 1, 1.5 and 2.5 s | 0.05, 0.07 and 0.08 s | Met |
 | Peak RSS in full editing, 50 MiB ≤ 220 MiB, 100 MiB ≤ 350 MiB, stretch 300 | 181 and 253 MiB | Met |
-| Peak RSS of 100 MiB opened as pages ≤ 100 MiB | 92 MiB, 100 to 101 MiB in the front window | At the limit |
+| Peak RSS of 100 MiB opened as pages ≤ 100 MiB | With the order of `36b731c`: 82 MiB when the document is ready and 87 MiB 0.3 s later. In the front window 92 and 97 MiB, and 103.5 MiB in one run of ten. Before: 90 and 95 MiB, in the front window 100 and 104 MiB | Met at the median |
 | Key handled, p95 ≤ 2 ms | 0.1 to 0.6 ms in plain text, 0.9 to 1.1 ms in source code with the keyboard | Met |
 | Callback after a key, p95 ≤ 8.33 ms | 8.34 to 8.38 ms | Missed by up to 0.05 ms. The display itself refreshes every 8.33 ms |
 | No byte of a document changes by itself | No difference in any run, see the [regression report](REGRESSION_REPORT.md) | Met |
@@ -85,10 +92,21 @@ second ([active.json](../../benchmarks/open/active.json)).
 | With an assistive tool, every frame described the whole document again | Describe and send only the lines that changed (`4f9ee6e`) | 1 MiB: 60 keys 16.1 → 1.4 billion instructions, first key 28 → 15 ms |
 | The window held the text of the last closed document | Release it when the focus moves (`a3fafa2`) | Live heap after closing 50 MiB: 81 → 13 MB |
 | Files above 128 MiB could not be edited at all. The view made their ranges read-only again with every drawing | Ask whether the page is read-only (`1c66f61`) | Typing did nothing → it works, and both ends of a 1 GiB file are saved correctly |
+| The 6,800 functions that run at launch and while a document opens lay on 1,009 of the 1,541 pages of the code, and every page one of them touches stays in memory | Count the calls in a second build and link the functions in that order (`36b731c`) | They share 290 pages. 100 MiB as pages, peak RSS in ten pairs: 99.8 → 92.4 MiB in the front window, 89.8 → 81.7 MiB without the keyboard, in full editing 253.0 → 244.7 and 244.1 → 235.2 MiB. The first key after the switch needs 5% fewer instructions. Footprint and the other instructions stay within their spread. So do the times, with two that lean one way, see below |
 
 These numbers come from the runs made for each step, mostly one or two pairs, against the
 build before it ([steps.json](../../benchmarks/open/steps.json)). The commit messages
 describe the evidence and the trade-offs.
+
+The order was measured with test copies on a Mac with Apple silicon. The release and the
+build for Intel Macs were made the same way and checked for their layout, not measured.
+Intel Macs have pages of 4 KiB, where functions that lie apart cost less, so the gain
+should be smaller there. Linux packages are not ordered.
+
+Two times lean one way in the front window. `full_draft.ms` is 952 instead of 936 ms and
+higher in all ten pairs, and `full_typed.callback_p95_ms` is 8.41 instead of 8.37 ms and
+higher in nine. Without the keyboard the first is 930 instead of 952 ms and lower in seven
+pairs of ten, and the second does not move.
 
 ## Work on a 100 MiB document
 

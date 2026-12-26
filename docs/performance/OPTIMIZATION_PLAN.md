@@ -16,6 +16,7 @@ committed alone. See [the method](BENCHMARK_METHODOLOGY.md) and
 | 8. Startup | Measured, the 100 ms target is below what AppKit alone needs |
 | 9. Accessibility | Done |
 | 10. Comparison with other editors | Done |
+| 11. Order of the code in the executable | Done, for releases built with `NRR_ORDER=1` |
 
 ## How the causes were found
 
@@ -48,6 +49,11 @@ committed alone. See [the method](BENCHMARK_METHODOLOGY.md) and
   waiting for it. Until the first parse has ended a key only shifts the tree.
 - **Draw only when something changed.** An answer without suggestions and a resting caret
   draw nothing, so the graphics driver can give its memory back.
+- **Link the code in the order it runs.** The packager builds a copy that counts the
+  calls of its functions and links the release in that order. The list is made anew for
+  every build, because the names of the symbols contain a hash of the build. For such a
+  build a test copy gets its diagnostics code through the build script instead of the
+  feature, which keeps its names equal to those of the release.
 - **Leave the limits alone.** Files from 10 MiB still open as pages, and 128 MiB is still
   the most that can be edited as a whole.
 
@@ -59,6 +65,8 @@ committed alone. See [the method](BENCHMARK_METHODOLOGY.md) and
 | `strip -x` | 7 MB less on disk, no difference in memory. Crash reports lose their names |
 | Warming up fonts, menus or Metal on other threads | First callback 2.4 and 3.1 ms later, or 1.2 ms earlier |
 | `BufRead::skip_until` to find line ends | No faster than `str::find`. The time went into merging records |
+| An order list of names without the hash of the build, which needs no counting build | Generic functions share such names. It selected 10.5 MiB of code instead of 4.6 and lowered the peak RSS by 4.8 MiB in eight pairs, about half as much. The samples were not kept |
+| Instance buffers of the renderer that start at 256 KiB instead of 2 MiB | 1.9 MiB less footprint in the front window in eight pairs, the same RSS. Not adopted yet, the samples were not kept |
 
 ## Open
 
