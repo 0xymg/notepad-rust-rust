@@ -66,6 +66,7 @@ Other differences from the Mac:
 - Your desktop decides which application opens a type of file. Choose NotepadRR in its settings, or right-click a file in the file manager and choose **Open With**. There are no counterparts to the Finder menus and Quick Look.
 - **Always on Top** works on X11. Wayland leaves it to the menu of the title bar.
 - The update check needs `curl` or `wget`. It waits for a release that has the AppImage for your processor, and its notice opens the page of that release. With the [package repository](https://github.com/0xymg/linux-packages#readme) the version then comes with the updates of your system. Replace a single package or the AppImage by hand.
+- A change by another program can go unnoticed if it keeps the size of the file and follows the change before it within a few milliseconds. Linux stamps a file with the time of the last timer tick, which can lie up to 10 ms back.
 - Emoji are black and white if DejaVu Sans is installed.
 
 ## Checksums

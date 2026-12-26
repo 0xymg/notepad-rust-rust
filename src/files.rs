@@ -847,7 +847,14 @@ fn saves_follow_the_umask_first_and_the_original_later() {
     fs::File::create(&plain).unwrap();
     let info = save(&path, "", b"one").unwrap();
     assert_eq!(mode(&path), mode(&plain));
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    // Linux stamps a file with the time of the last tick, up to 10 ms ago. In the tick of
+    // the save the stamp stays as it was, so change the mode until the tick has passed.
+    loop {
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        if version(&fs::metadata(&path).unwrap()) != info["stamp"].as_str().unwrap() {
+            break;
+        }
+    }
     assert!(save(&path, info["stamp"].as_str().unwrap(), b"two").is_err());
     let stamp = version(&fs::metadata(&path).unwrap());
     save(&path, &stamp, b"two").unwrap();
