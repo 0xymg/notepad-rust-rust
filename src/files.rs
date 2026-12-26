@@ -98,7 +98,9 @@ fn decode_into(
                 used -= 2;
             }
             wide.clear();
-            for ch in char::decode_utf16(buf[..used].chunks_exact(2).map(|p| codec.unit(p))) {
+            for ch in
+                char::decode_utf16(buf[..used].as_chunks::<2>().0.iter().map(|p| codec.unit(p)))
+            {
                 wide.push(ch?);
             }
             wide.as_str()

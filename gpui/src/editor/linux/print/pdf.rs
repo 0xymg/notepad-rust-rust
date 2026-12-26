@@ -280,7 +280,7 @@ fn write_picture(picture: &Picture, file: &mut File) -> io::Result<usize> {
         picture.width, picture.height
     );
     let (mut colors, mut alpha) = (vec![], vec![]);
-    for pixel in picture.pixels.chunks_exact(4) {
+    for pixel in picture.pixels.as_chunks::<4>().0 {
         colors.extend(&pixel[..3]);
         alpha.push(pixel[3]);
     }
