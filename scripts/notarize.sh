@@ -23,6 +23,9 @@ if ! xcrun notarytool history --keychain-profile "$profile" >/dev/null; then
     # notarytool itself prompts for an app-specific password without echo.
     xcrun notarytool store-credentials "$profile" --apple-id "$account" --team-id "$team"
 fi
+if [[ -z "${NRR_ORDER:-}" && $# != 4 ]]; then
+    echo "NRR_ORDER=1 is not set. This release keeps its functions in the order of the object files." >&2
+fi
 name=$(cat PRODUCT_NAME)
 app="dist/gpui${NRR_ARCH:+-$NRR_ARCH}/$name.app"
 if [[ $# == 4 ]]; then app=$4; fi

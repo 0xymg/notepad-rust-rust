@@ -235,7 +235,7 @@ After building the app, run `scripts/test-quicklook.sh` to check the provider an
 
 Set the full version in `gpui/Cargo.toml`, refresh its package entry in `gpui/Cargo.lock` and increase the build number in `scripts/package-gpui.sh` for every distributed build. The package script accepts `X.Y.Z` and `X.Y.Z-rc.N`. The app and both extensions use the numeric portion for [CFBundleShortVersionString](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring). The custom `NRRReleaseVersion` key, CLI, update check and DMG filename retain the complete version. Run `scripts/package-gpui.sh` and `scripts/test-cli.sh` before signing. Confirm the full version with `nrr --version` after installing the intended build.
 
-Set `NRR_ORDER=1` for the build of a release, as in the commands below. The packager then builds a second copy that counts the calls of its functions. It starts that copy three times, opens and edits a 100 MiB and a 1 MiB document in it, and links the application with the functions that ran side by side. On Apple silicon they share about 290 pages of 16 KiB instead of 1,000. Measured there, about 8 MiB less of the code stays in memory. This takes about five more minutes and needs a desktop session. The windows stay above others and leave the keyboard alone. The counting build stays in `target/order-build`. Without the variable the application is linked in the order of its object files and works the same. Linux packages are not ordered.
+Set `NRR_ORDER=1` for the build of a release, as in the commands below. The packager then builds a second copy that counts the calls of its functions. It starts that copy three times, opens and edits a 100 MiB and a 1 MiB document in it, and links the application with the functions that ran side by side. On Apple silicon they share about 290 pages of 16 KiB instead of 1,000. Measured there, about 8 MiB less of the code stays in memory. This takes about five more minutes and needs a desktop session. The windows stay above others and leave the keyboard alone. The counting build stays in `target/order-build`. Without the variable the application is linked in the order of its object files and works the same. `scripts/notarize.sh` says so when it builds a release that way. Linux packages are not ordered.
 
 Use a Mac with one valid **Developer ID Application** identity and its private key for your team. Run `security find-identity -v -p codesigning` to check availability. A local build does not require these credentials.
 
@@ -244,8 +244,8 @@ NRR_ORDER=1 scripts/notarize.sh TEAM_ID
 # The image for Intel Macs
 NRR_ARCH=x86_64 NRR_ORDER=1 scripts/notarize.sh TEAM_ID
 # To use a different existing notarytool keychain profile
-scripts/notarize.sh TEAM_ID PROFILE_NAME
-# Reuse a trusted local build that passed the checks below
+NRR_ORDER=1 scripts/notarize.sh TEAM_ID PROFILE_NAME
+# Reuse a trusted local build that passed the checks below and was made with NRR_ORDER=1
 scripts/notarize.sh TEAM_ID PROFILE_NAME --prepared-app /path/to/NotepadRR.app
 ```
 
