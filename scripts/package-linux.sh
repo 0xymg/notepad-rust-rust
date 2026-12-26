@@ -49,6 +49,8 @@ if [[ "${1:-}" == --diagnostics ]]; then
     echo "$directory/notepadrr/usr/bin/notepadrr"
     exit
 fi
+# Left over in a shell, it would put the diagnostics code into a release, see gpui/build.rs.
+unset NRR_DIAGNOSTICS
 
 for tool in curl dpkg-deb dpkg-shlibdeps mksquashfs patchelf rpmbuild rsvg-convert desktop-file-validate; do
     command -v "$tool" >/dev/null || { echo "Install $tool" >&2; exit 1; }

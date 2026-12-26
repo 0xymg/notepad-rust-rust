@@ -15,6 +15,7 @@
 
 ```sh
 scripts/package-gpui.sh --diagnostics          # prints the bundle path
+NRR_ORDER=1 scripts/package-gpui.sh --diagnostics   # the same, linked like a release
 scripts/benchmark-open.py BASELINE CANDIDATE --mib 1 10 50 100 --pairs 20 --quick
 scripts/benchmark-open.py CANDIDATE --mib 1 10 100 --pairs 1
 scripts/benchmark-open.py CANDIDATE --mib 1 10 100 --pairs 1 --control

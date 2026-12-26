@@ -2,6 +2,10 @@
 
 [Download NotepadRR](https://github.com/0xymg/notepadrr/releases) · [Roadmap](ROADMAP.md)
 
+## Unreleased
+
+- On a Mac with Apple silicon NotepadRR keeps about 8 MB less of its own code in memory. The functions that run at launch and while a document opens now lie side by side in the application. Intel Macs get the same order.
+
 ## 1.0.0-rc.3
 
 - NotepadRR runs on Linux with Wayland or X11, as a Debian or RPM package or an AppImage for arm64 and x86_64. The [guide](docs/guide.md#linux) lists the differences from the Mac.

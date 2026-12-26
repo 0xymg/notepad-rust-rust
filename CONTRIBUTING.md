@@ -26,6 +26,7 @@ scripts/gpui.sh test --locked --no-default-features --features editor
 scripts/test-document-actions.sh
 python3 scripts/test-installation.py
 python3 scripts/test-benchmark-open.py
+python3 scripts/test-order-file.py
 ```
 
 On Linux, leave out `test-document-actions.sh` and `test-installation.py`. They check the parts for Finder and Launch Services. Code for one system can fail on the other, so check a change to shared code on both if you can. For Linux, a virtual machine is enough.

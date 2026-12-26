@@ -25,15 +25,55 @@ if [[ "${1:-}" == "--diagnostics" ]]; then
     name="${name}Check"
     short_name="$name"
     app="$directory/$name.app"
-    scripts/gpui.sh build --locked ${triple:+--target "$triple"} --features diagnostics
+    features="--features diagnostics"
+    # The feature gives the functions of the application other names than in the release.
+    # Where one list has to order both, the build script turns the code on instead.
+    if [[ -n "${NRR_ORDER:-}" || "${NRR_DIAGNOSTICS:-}" == 1 ]]; then
+        export NRR_DIAGNOSTICS=1
+        features=
+    fi
 else
     app="dist/gpui${NRR_ARCH:+-$NRR_ARCH}/$name.app"
-    scripts/gpui.sh build --locked ${triple:+--target "$triple"}
+    features=
+    # Left over in a shell, it would put the diagnostics code into a release.
+    unset NRR_DIAGNOSTICS
+fi
+executable="${CARGO_TARGET_DIR:-gpui/target}/${triple:+$triple/}release/rspad-gpui"
+if [[ -n "${NRR_ORDER:-}" ]]; then
+    python3 scripts/order-file.py tools
+    mkdir -p target
+    export NRR_ORDER_FILE="$PWD/target/order-${NRR_ARCH:-native}.txt"
+    # An old list does no harm, and leaving it alone saves a build when nothing changed.
+    [[ -e "$NRR_ORDER_FILE" ]] || : > "$NRR_ORDER_FILE"
+else
+    unset NRR_ORDER_FILE
+fi
+scripts/gpui.sh build --locked ${triple:+--target "$triple"} $features
+if [[ -n "${NRR_ORDER:-}" ]]; then
+    # A copy that counts the calls of its functions shows which ones a launch needs. In
+    # that order they share pages, and about 8 MiB less of the code stays in memory.
+    # This opens windows, so it needs a desktop session. Cargo splits RUSTFLAGS at spaces,
+    # which a path may contain, so the flags go the other way.
+    counting=$(env -u NRR_ORDER -u NRR_ORDER_FILE -u RUSTFLAGS NRR_DIAGNOSTICS=1 \
+        CARGO_TARGET_DIR="$PWD/target/order-build" \
+        CARGO_ENCODED_RUSTFLAGS="-Cprofile-generate=$PWD/target/order-build/counts"$'\x1f'"-Cllvm-args=-disable-vp=true" \
+        scripts/package-gpui.sh --diagnostics | tail -n 1)
+    [[ "$counting" == "$PWD"/target/test-gpui-*/*.app ]]
+    trap 'rm -rf "$(dirname "$counting")"' EXIT
+    python3 scripts/order-file.py record "$counting" "$executable" "$NRR_ORDER_FILE"
+    rm -rf "$(dirname "$counting")"
+    trap - EXIT
+    scripts/gpui.sh build --locked ${triple:+--target "$triple"} $features
+    python3 scripts/order-file.py check "$executable" "$NRR_ORDER_FILE"
+fi
+if [[ "${1:-}" != "--diagnostics" ]] && nm -j -U "$executable" | grep -q NRRUpdateFixture; then
+    echo "The release contains diagnostics code" >&2
+    exit 1
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 cp assets/svg/NotepadRR-crab.svg "$app/Contents/Resources/"
-cp "gpui/target/${triple:+$triple/}release/rspad-gpui" "$app/Contents/MacOS/.$name.new"
+cp "$executable" "$app/Contents/MacOS/.$name.new"
 mv -f "$app/Contents/MacOS/.$name.new" "$app/Contents/MacOS/$name"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
