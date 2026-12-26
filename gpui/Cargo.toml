@@ -10,7 +10,7 @@ publish = false
 [features]
 diagnostics = []
 default = ["syntax"]
-editor = ["dep:base64", "dep:libc", "dep:raw-window-handle", "dep:md-5", "dep:sha1", "dep:sha2", "dep:shlex", "dep:semver", "dep:serde", "dep:serde_json", "dep:async-channel", "dep:url", "dep:anyhow", "dep:lsp-types", "dep:roxmltree", "dep:regex", "dep:jiff", "dep:similar", "dep:unicode-segmentation", "gpui-kit/component", "gpui-kit/assets"]
+editor = ["dep:rspad", "dep:base64", "dep:libc", "dep:raw-window-handle", "dep:md-5", "dep:sha1", "dep:sha2", "dep:shlex", "dep:semver", "dep:serde", "dep:serde_json", "dep:async-channel", "dep:url", "dep:anyhow", "dep:lsp-types", "dep:roxmltree", "dep:regex", "dep:jiff", "dep:similar", "dep:unicode-segmentation", "gpui-kit/component", "gpui-kit/assets"]
 # Keep cc 1.2.67 in Cargo.lock. tree-sitter-sequel requires ~1.2.1
 # and tree-sitter 0.27.3 requires ^1.2.63.
 syntax = [
@@ -47,7 +47,7 @@ unicode-segmentation = { version = "1", optional = true }
 # The rope the editor widget stores its text in. Keep the versions equal.
 ropey = { version = "=2.0.0-beta.1", default-features = false }
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre"] }
-rspad = { path = ".." }
+rspad = { path = "..", optional = true }
 
 tree-sitter = { version = "0.27", optional = true }
 
