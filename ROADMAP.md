@@ -1,8 +1,14 @@
 # NotepadRR release plan
 
-**Release candidate** [1.0.0-rc.4](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.4) · macOS 14+ on Apple Silicon and Intel · Linux · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
+**Release** [1.0.0](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0) · macOS 14+ on Apple Silicon and Intel · Linux · [Releases](https://github.com/0xymg/notepadrr/releases) · [Community testing](https://github.com/0xymg/notepadrr/issues)
 
 [Early milestones](#early-milestones) · [Detailed checklist](#0937--search-and-replacement) · [Verification log](#verification-log) · [Changelog](CHANGELOG.md)
+
+## 1.0.0 — Stable release
+
+- [x] Fill real volumes and check that a save and a recovery snapshot fail without harm. The file, the unsaved ranges and the last two snapshots stay as they were on APFS, HFS+, ext4 and tmpfs ([#16](https://github.com/0xymg/notepadrr/issues/16)).
+- [x] Install the x86_64 Linux packages from the signed repositories and start them. They ran in x86_64 containers that Rosetta translates, not on an x86_64 processor.
+- [x] Sign both disk images with Developer ID, attach the Apple notarization tickets and check them with Gatekeeper.
 
 ## 1.0.0-rc.4 — Less memory for the code
 
@@ -27,12 +33,14 @@
 - [x] Use the transparent crab on the welcome screens and publish [light and dark screenshots](README.md) as PNGs.
 - [x] Sign the Apple Silicon DMG and both extensions with Developer ID, attach the Apple notarization ticket and verify the bundle layout and check the image and app with Gatekeeper.
 
-## Before 1.0.0
+## Open after 1.0.0
 
-- [ ] **Data integrity** — Recheck interrupted recovery, large-file writes and rollback with limited free space ([#16](https://github.com/0xymg/notepadrr/issues/16)). A reproducible lost edit, corrupted save or crash blocks release.
-- [ ] **Installation** — Test a clean install and an RC1 upgrade. Check Finder, Quick Look, file associations and first-launch CLI setup with an existing command ([#19](https://github.com/0xymg/notepadrr/issues/19)).
+1.0.0 went out with the unchecked items below still open. They need hands, hardware or other programs that the release run did not have. No lost edit, corrupted save or crash is on record.
+
+- [x] **Data integrity** — Recheck interrupted recovery, large-file writes and rollback with limited free space ([#16](https://github.com/0xymg/notepadrr/issues/16)). The tests of the core ran on full APFS, HFS+, ext4 and tmpfs volumes. Nobody drove the same failure through the window.
+- [ ] **Installation** — Test a clean install and an upgrade in a separate macOS login. Check Finder, Quick Look, file associations and first-launch CLI setup with an existing command ([#19](https://github.com/0xymg/notepadrr/issues/19)). So far the scripts ran against the notarized app on the development Mac, and the upgrade test writes the older profile with the current code.
 - [ ] **Performance** — Repeat the [interactive checks](docs/parity.md#terminal-and-startup-checks-for-rc2) with a physical keyboard, input source changes and IME composition. The diagnostic median is 198 ms to the first callback and 272 ms through the first verified edit. The 100 ms first-callback target remains open, since a window made with AppKit alone takes about 130 ms ([#20](https://github.com/0xymg/notepadrr/issues/20)).
-- [ ] **New platforms** — Collect results from Intel Macs, whose build has only run under Rosetta, and from Linux desktops with a graphics driver, KDE and input methods. The Linux build has only run in virtual machines.
+- [ ] **New platforms** — Collect results from Intel Macs, whose build has only run under Rosetta ([#23](https://github.com/0xymg/notepadrr/issues/23)), and from Linux desktops with a graphics driver, KDE and input methods ([#24](https://github.com/0xymg/notepadrr/issues/24)). The Linux builds have only run in virtual machines and containers, the x86_64 ones under Rosetta.
 - [ ] **Compatibility** — Record the remaining cross-application and UI results in the [community checks](#community-checks-for-the-stable-release) below.
 - [ ] **Distribution** — Verify the final signed app and extensions, notarization, Gatekeeper, downloads and update channels again for the stable release.
 

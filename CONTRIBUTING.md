@@ -1,6 +1,6 @@
 # Contributing to NotepadRR
 
-## Test a release candidate
+## Test a release
 
 You can help without building the app. Pick a [help wanted issue](https://github.com/0xymg/notepadrr/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) and leave a comment with your Mac model and macOS version or your Linux distribution and desktop, the NotepadRR build and the result. A reproducible failure or a successful check on another computer is useful.
 
@@ -95,7 +95,7 @@ For the CLI, Finder and Quick Look tests, point `NRR_TEST_APP` at a verified cop
 
 These checks exercise the executable, bundle resources and native test harnesses. Check live extension registration, Finder menus, Quick Look and user defaults separately in a test login.
 
-The installation unit tests simulate PlugInKit records. For the [live installation checks](docs/parity.md#installation-checks-in-0952), run `python3 scripts/check-installation.py --expect 1.0.0-rc.1 79` from Terminal in the test login, substituting the exact release and build under test. An unavailable PlugInKit connection leaves the check incomplete.
+The installation unit tests simulate PlugInKit records. For the [live installation checks](docs/parity.md#installation-checks-in-0952), run `python3 scripts/check-installation.py --expect 1.0.0 85` from Terminal in the test login, substituting the exact release and build under test. An unavailable PlugInKit connection leaves the check incomplete.
 
 ## Rehearse updates
 

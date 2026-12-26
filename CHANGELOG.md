@@ -2,6 +2,11 @@
 
 [Download NotepadRR](https://github.com/0xymg/notepadrr/releases) · [Roadmap](ROADMAP.md)
 
+## 1.0.0
+
+- The first stable release. The editor works as in 1.0.0-rc.4.
+- When a volume has no room left, a save fails and leaves the file, the unsaved ranges and the last two recovery snapshots as they were. Two new tests fill a volume to check this, and they pass on APFS, HFS+, ext4 and tmpfs.
+
 ## 1.0.0-rc.4
 
 - On a Mac with Apple silicon NotepadRR keeps about 8 MB less of its own code in resident memory. The functions that run at launch and while a document opens now lie side by side in the application. The memory that Activity Monitor shows stays the same. Intel Macs get the same order.
