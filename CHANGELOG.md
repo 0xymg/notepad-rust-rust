@@ -4,7 +4,7 @@
 
 ## 1.0.0-rc.4
 
-- On a Mac with Apple silicon NotepadRR keeps about 8 MB less of its own code in memory. The functions that run at launch and while a document opens now lie side by side in the application. Intel Macs get the same order.
+- On a Mac with Apple silicon NotepadRR keeps about 8 MB less of its own code in resident memory. The functions that run at launch and while a document opens now lie side by side in the application. The memory that Activity Monitor shows stays the same. Intel Macs get the same order.
 - Debian, Ubuntu, Fedora and openSUSE can take NotepadRR from a [signed package repository](https://github.com/0xymg/linux-packages#readme). New versions then come with the updates of the system.
 
 ## 1.0.0-rc.3

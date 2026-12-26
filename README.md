@@ -101,10 +101,10 @@ We tested the development build on an Apple silicon MacBook Pro running macOS 27
 | Typing / scrolling to next frame callback with 20 tabs (p95) | 8.4 / 8.4 ms |
 | Switching a 100 MiB file to full editing | 59 ms |
 | Memory of an empty window at rest | 31 MiB |
-| Peak memory while editing a 100 MiB file | 245 MiB |
+| Peak memory while editing a 100 MiB file | 253 MiB |
 | Memory with 20 tabs and a 64 MiB file open in the paged viewer | 108 MiB |
 
-Startup timing begins inside the app. Memory at rest is the physical footprint. The other memory figures show resident set size (RSS). See the [results, the comparison with other editors and the raw data](docs/performance/OPTIMIZATION_RESULTS.md) and the [earlier launch measurements](PERFORMANCE.md).
+Startup timing begins inside the app. Memory at rest is the physical footprint. The other memory figures show resident set size (RSS). The table is from 1.0.0-rc.3. Since 1.0.0-rc.4 the functions that run at launch lie side by side in the application, and the peak while editing a 100 MiB file was 245 MiB in a later series of ten runs. See the [results, the comparison with other editors and the raw data](docs/performance/OPTIMIZATION_RESULTS.md) and the [earlier launch measurements](PERFORMANCE.md).
 
 ## Build on macOS
 

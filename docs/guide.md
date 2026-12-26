@@ -359,7 +359,7 @@ NRR_ARCH=x86_64 scripts/package-linux.sh
 `scripts/linux-repository.sh` turns the packages into repositories for `apt`, `dnf` and `zypper`, signed with your GPG key. It needs `apt-utils`, `createrepo-c`, `gpg` and `rpm`. Give it the name of the key, the address where people will find the folder, a new folder and the packages. Use the key of the last release: the files on people's systems name it, and `apt` refuses a repository that another key signed. Pass the packages of one version for both processors. The script takes every file it gets, and `dist` keeps older versions:
 
 ```sh
-scripts/linux-repository.sh KEY https://0xymg.github.io/linux-packages target/linux-repository dist/NotepadRR-*-linux-*.{deb,rpm}
+scripts/linux-repository.sh KEY https://0xymg.github.io/linux-packages target/linux-repository dist/NotepadRR-VERSION-BUILD-linux-*.{deb,rpm}
 ```
 
 A web server can offer the folder as it is. It has one file for each kind of system: `notepadrr.sources` belongs in `/etc/apt/sources.list.d` and `notepadrr.repo` in `/etc/yum.repos.d`, or give its address to `zypper addrepo`.

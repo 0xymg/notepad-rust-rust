@@ -476,7 +476,7 @@ mod tests {
         );
         assert_eq!(source.pending_ranges(), 1);
         f.write_all_at(b"external", 10).unwrap();
-        // Linux stamps a file with the time of the last tick, up to 4 ms ago. A write in
+        // Linux stamps a file with the time of the last tick, up to 10 ms ago. A write in
         // the tick of the change before it leaves the stamp alone and goes unnoticed, as
         // it did here in one run of fifteen. A later time stands in for a later write.
         f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(2))
