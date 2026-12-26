@@ -5,7 +5,7 @@
 ## 1.0.0
 
 - The first stable release. The editor works as in 1.0.0-rc.4.
-- When a volume has no room left, a save fails and leaves the file, the unsaved ranges and the last two recovery snapshots as they were. Two new tests fill a volume to check this, and they pass on APFS, HFS+, ext4 and tmpfs.
+- When a volume has no room left, a save and a recovery snapshot fail and leave the file, the unsaved ranges and the last two recovery snapshots as they were. Two new tests of the core fill a volume to check this, and they pass on APFS, HFS+, ext4 and tmpfs.
 
 ## 1.0.0-rc.4
 
