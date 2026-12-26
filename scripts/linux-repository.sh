@@ -67,6 +67,8 @@ Components: main
 Signed-By:
 $(sed -e 's/^$/./' -e 's/^/ /' "$folder/notepadrr.asc")
 SOURCES
+# autorefresh is for zypper, which otherwise reads the repository only when it is added
+# and never sees a new version. dnf does not know the line and skips it.
 cat > "$folder/notepadrr.repo" <<REPO
 [notepadrr]
 name=NotepadRR
@@ -74,5 +76,6 @@ baseurl=$url/rpm/\$basearch
 gpgkey=$url/notepadrr.asc
 gpgcheck=1
 repo_gpgcheck=1
+autorefresh=1
 REPO
 echo "$folder"
