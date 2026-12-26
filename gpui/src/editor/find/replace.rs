@@ -3,7 +3,7 @@ use super::*;
 pub(super) struct Edit {
     pub id: EntityId,
     pub revision: u64,
-    pub output: String,
+    pub edits: Vec<rspad::search::Edit>,
     pub count: usize,
 }
 
@@ -17,23 +17,23 @@ impl Edit {
         id: EntityId,
         revision: u64,
         query: &Query,
-        text: &str,
+        text: &Buffer,
         replacement: &str,
         bytes: &mut usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<Option<Self>, String> {
-        let (output, count) = query.replace_cancelled(text, replacement, cancelled)?;
-        if text == output {
+        let (edits, count) = query.replacements(text, 0..text.0.len(), replacement, cancelled)?;
+        if edits.is_empty() {
             return Ok(None);
         }
-        *bytes += output.len();
+        *bytes += edits.iter().map(|(_, new)| new.len()).sum::<usize>();
         if *bytes > 64 * 1024 * 1024 {
             return Err("Over 64 MiB of output. Narrow your search.".into());
         }
         Ok(Some(Self {
             id,
             revision,
-            output,
+            edits,
             count,
         }))
     }
@@ -227,8 +227,7 @@ impl Pad {
                     let marks = tab.marked_rows(cx);
                     let lines = tab.editor.read(cx).text().lines_len();
                     tab.editor.update(cx, |state, cx| {
-                        state.set_selected_range(0..state.text().len(), cx);
-                        state.replace(edit.output, w, cx);
+                        state.nrr_replace_all(&edit.edits, state.text().len(), w, cx);
                     });
                     if tab.editor.read(cx).text().lines_len() == lines {
                         tab.set_marks(&marks, cx);
@@ -247,7 +246,7 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
-    use super::{Edit, EntityId, Mode, Query, can_edit};
+    use super::{Buffer, Edit, EntityId, Mode, Query, can_edit, input::Rope};
     #[test]
     fn open_tab_plans_keep_independent_revisions_and_reject_invalid_edits() {
         assert!(!can_edit(true, false, 1));
@@ -256,20 +255,23 @@ mod tests {
         assert!(can_edit(false, false, 1));
         let q = Query::new("(a)|(b)", Mode::Regex, true, false).unwrap();
         let mut bytes = 0;
-        for (i, text, expected) in [(1u64, "ab", "İY"), (2, "ba", "Yİ")] {
+        for (i, text, expected) in [(1u64, "ab", ["İ", "Y"]), (2, "ba", ["Y", "İ"])] {
+            let text = &Buffer(Rope::from(text));
             let id = EntityId::from(i);
             let plan = Edit::prepare(id, i, &q, text, "(?1İ:Y)", &mut bytes, || false)
                 .unwrap()
                 .unwrap();
-            assert_eq!(
-                (plan.id, plan.revision, plan.count, plan.output.as_str()),
-                (id, i, 2, expected)
-            );
+            assert_eq!((plan.id, plan.revision, plan.count), (id, i, 2));
+            let expected = [(0..1, expected[0].into()), (1..2, expected[1].into())];
+            assert_eq!(plan.edits, expected);
         }
         assert_eq!(bytes, 6);
         let id = EntityId::from(1u64);
-        assert!(Edit::prepare(id, 1, &q, "a", "(?1X:(?9X:Y))", &mut bytes, || false).is_err());
-        assert!(Edit::prepare(id, 1, &q, "a", "x", &mut bytes, || true).is_err());
+        let a = &Buffer(Rope::from("a"));
+        assert!(Edit::prepare(id, 1, &q, a, "(?1X:(?9X:Y))", &mut bytes, || false).is_err());
+        assert!(Edit::prepare(id, 1, &q, a, "x", &mut bytes, || true).is_err());
+        let same = Edit::prepare(id, 1, &q, a, "a", &mut bytes, || false);
+        assert!(same.unwrap().is_none());
         assert_eq!(bytes, 6);
     }
 }

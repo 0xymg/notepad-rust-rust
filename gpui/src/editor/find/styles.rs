@@ -220,6 +220,13 @@ impl Highlights {
         self.incremental.clear(cx);
     }
 
+    /// Let the next `sync_to` copy everything again.
+    pub(in crate::editor) fn outdate(&self) {
+        for version in self.versions.iter().chain([&*self.incremental.version]) {
+            version.set(u64::MAX);
+        }
+    }
+
     pub(in crate::editor) fn sync_to(&self, mirror: &Self, cx: &mut App) {
         for (style, &color) in COLORS.iter().enumerate() {
             let version = self.versions[style].get();
@@ -295,8 +302,8 @@ impl Pad {
         cx.notify();
         let task = cx.background_spawn(async move {
             let query = Query::new(&term, Mode::Literal, case, word)?;
-            let text = text.to_string();
-            query.matching_ranges(&text, 0..text.len(), LIMIT, || false)
+            let text = Buffer(text);
+            query.matching_ranges(&text, 0..text.0.len(), LIMIT, || false)
         });
         cx.spawn_in(w, async move |view, cx| {
             let matches = task.await;

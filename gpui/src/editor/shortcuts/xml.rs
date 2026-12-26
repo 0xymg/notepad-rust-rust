@@ -23,6 +23,12 @@ struct Record {
     l: u32,
     text: String,
 }
+// Ctrl in the files of Notepad++. A Mac has Command in its place.
+const MAIN: &str = if cfg!(target_os = "linux") {
+    "ctrl-"
+} else {
+    "cmd-"
+};
 #[derive(Default, Debug, PartialEq)]
 struct Key {
     ctrl: bool,
@@ -113,7 +119,7 @@ impl Key {
             key.push_str("alt-")
         }
         if self.ctrl {
-            key.push_str("cmd-")
+            key.push_str(MAIN)
         }
         if self.shift {
             key.push_str("shift-")
@@ -129,12 +135,17 @@ impl Key {
         let stroke = super::Keystroke::parse_with_os(key, super::OperatingSystem::Mac)
             .map_err(|_| format!("Invalid key {key}"))?;
         let m = stroke.modifiers;
-        if !m.control
+        let (ctrl, other) = if cfg!(target_os = "linux") {
+            (m.control, m.platform)
+        } else {
+            (m.platform, m.control)
+        };
+        if !other
             && !m.function
             && let Some(code) = (1..=255).find(|&k| key_name(k).as_deref() == Some(&stroke.key))
         {
             return Ok(Self {
-                ctrl: m.platform,
+                ctrl,
                 alt: m.alt,
                 shift: m.shift,
                 code,
@@ -752,7 +763,8 @@ mod tests {
         let before = Bindings::default();
         let (preview, notes) = review(SAMPLE.as_bytes(), &before, &catalog).unwrap();
         assert_eq!(notes.len(), 3);
-        assert_eq!(preview.shortcuts["nrr.slot.2"], "!cmd-shift-f1");
+        let expected = format!("!{}shift-f1", super::MAIN);
+        assert_eq!(preview.shortcuts["nrr.slot.2"], expected);
         assert_eq!(preview.macros[0].steps.len(), 3);
         let (out, info) = export(&preview, &catalog).unwrap();
         assert_eq!(info.len(), 1);

@@ -1,7 +1,7 @@
 use super::*;
-use chrome::Colors;
+use chrome::{Colors, Hint as _};
 use gpui_kit::assets::{self, IconName as I};
-use gpui_kit::component::{Icon, tooltip::Tooltip};
+use gpui_kit::component::Icon;
 use std::borrow::Cow;
 
 // Keep only the additional glyphs needed by this toolbar in the executable.
@@ -35,6 +35,8 @@ assets::icon_assets!(
         FolderTree,
         LocateFixed,
         Package,
+        Type,
+        TextAlignStart,
     ]
 );
 
@@ -111,7 +113,7 @@ impl Tool {
             .flex()
             .items_center()
             .justify_center()
-            .tooltip(move |w, cx| Tooltip::new(translated).build(w, cx))
+            .hint(translated)
             .when(active, |s| s.bg(rgb(line)))
             .when(!enabled, |s| s.opacity(0.33))
             .when(enabled, |s| {
@@ -352,7 +354,7 @@ impl Render for CommandBar {
         // area so the three fixed commands remain visible in narrow windows.
         div()
             .flex()
-            .w(w.viewport_size().width)
+            .w(chrome::viewport(w).width)
             .min_w_0()
             .items_center()
             .h(px(if large { 41. } else { 35. }))
@@ -379,7 +381,7 @@ impl Render for CommandBar {
                     .items_center()
                     .flex_shrink_0()
                     .pl_1()
-                    .when(w.viewport_size().width < px(860.), |bar| {
+                    .when(chrome::viewport(w).width < px(860.), |bar| {
                         bar.border_l_1().border_color(rgb(colors.line))
                     })
                     .children(

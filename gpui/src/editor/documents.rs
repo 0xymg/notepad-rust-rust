@@ -344,7 +344,7 @@ impl Pad {
                 .flex_col()
                 .flex_shrink_0()
                 .w(px(if prefs.list_path { 332. } else { 242. })
-                    .min(w.viewport_size().width * 0.42))
+                    .min(chrome::viewport(w).width * 0.42))
                 .border_r_1()
                 .border_color(rgb(line))
                 .bg(rgb(bg))

@@ -112,7 +112,7 @@ impl Pad {
         } else if tab.encoding() != encoding {
             self.frame.dirty = true;
             tab.output_encoding = Some(encoding.to_owned());
-            tab.revision += 1;
+            tab.savepoint.altered(&mut tab.revision);
             self.status = format!("Save to write {encoding}");
             self.schedule(cx);
         }
@@ -505,8 +505,7 @@ impl Pad {
         tab.file = Some(source);
         tab.refresh_language(&self.definitions, self.settings.prefs, true, cx);
         tab.external = None;
-        tab.revision += 1;
-        tab.saved = tab.revision;
+        tab.mark_replaced(cx);
     }
 
     pub(super) fn external_banner(

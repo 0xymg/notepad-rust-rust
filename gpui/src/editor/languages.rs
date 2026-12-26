@@ -99,6 +99,11 @@ pub fn choices(query: &str) -> Vec<&'static Mode> {
     ranked.into_iter().map(|(_, m)| m).collect()
 }
 
+/// As much of a text as [`detect`] looks at.
+pub fn header(text: &super::input::Rope) -> String {
+    text.chars().take(HEADER_LIMIT + 1).collect()
+}
+
 fn script(header: &str) -> Option<&'static str> {
     // Ignore long headers instead of guessing an interpreter from a partial name.
     let prefix = &header[..header.floor_char_boundary(HEADER_LIMIT + 1)];
@@ -688,6 +693,29 @@ mod grammar_tests {
                     && s.color.is_some()),
                 "missing {id} token {token}: {runs:?}"
             );
+        }
+    }
+
+    // The editor opens a document without waiting for the queries of its language.
+    #[test]
+    fn a_document_opened_without_queries_gets_the_same_colors() {
+        let theme = HighlightTheme::default_dark();
+        for (id, code) in [
+            ("rust", "fn main() { println!(\"{}\", 1 + 2); }\n"),
+            ("typescript", "const city: string = `İzmir ${1 + 2}`;\n"),
+            ("erb", "<p><% if @user %><%= @user %><% end %></p>\n"),
+            ("markdown", "# İzmir\n\n```python\ndef city(): pass\n```\n"),
+        ] {
+            let all = 0..code.len();
+            let mut opened = SyntaxHighlighter::open(id);
+            let start = Rope::from(&code[..code.len() - 1]);
+            opened.update(None, &start, Some(std::time::Duration::ZERO));
+            assert!(opened.update(None, &Rope::from(code), None));
+            let mut full = SyntaxHighlighter::new(id);
+            assert!(full.update(None, &Rope::from(code), None));
+            let styles = full.styles(&all, theme.as_ref());
+            assert!(styles.iter().any(|(_, s)| s.color.is_some()), "{id}");
+            assert_eq!(opened.styles(&all, theme.as_ref()), styles, "{id}");
         }
     }
 

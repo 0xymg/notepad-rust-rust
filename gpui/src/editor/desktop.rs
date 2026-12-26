@@ -1,7 +1,9 @@
 //! Window ownership and routing. A tab belongs to exactly one Pad.
 use super::*;
 use async_channel::{Receiver, Sender};
-use finder::{Request, Template};
+use finder::Request;
+#[cfg(not(target_os = "linux"))]
+use finder::Template;
 use rspad::cli::Item;
 use rspad::search::Hit;
 
@@ -64,12 +66,19 @@ pub(crate) fn route_files(requests: Receiver<Request>, cx: &mut App) {
     // unanswered Finder save panel must not hold up the CLI inbox.
     enum Delivery {
         Launch(rspad::cli::Launch),
+        #[cfg(not(target_os = "linux"))]
         New(Template, PathBuf),
     }
     let (ready, pending) = async_channel::bounded(8);
     cx.spawn(async move |cx| {
         while let Ok(request) = requests.recv().await {
             let delivery = match request {
+                #[cfg(target_os = "linux")]
+                request => match linux::receive(request, cx) {
+                    Some(launch) => Delivery::Launch(launch),
+                    None => continue,
+                },
+                #[cfg(not(target_os = "linux"))]
                 Request::Cli(id) => {
                     let Ok(launch) = cx
                         .background_spawn(async move { rspad::cli::receive(&id) })
@@ -79,10 +88,12 @@ pub(crate) fn route_files(requests: Receiver<Request>, cx: &mut App) {
                     };
                     Delivery::Launch(launch)
                 }
+                #[cfg(not(target_os = "linux"))]
                 Request::Open(paths) => Delivery::Launch(rspad::cli::Launch {
                     new_window: false,
                     items: paths.into_iter().map(|p| Item::File(p, None)).collect(),
                 }),
+                #[cfg(not(target_os = "linux"))]
                 Request::New(template, directory) => Delivery::New(template, directory),
             };
             if ready.send(delivery).await.is_err() {
@@ -116,6 +127,7 @@ pub(crate) fn route_files(requests: Receiver<Request>, cx: &mut App) {
             };
             let (new_window, batch) = match delivery {
                 Delivery::Launch(launch) => (launch.new_window, launch.items),
+                #[cfg(not(target_os = "linux"))]
                 Delivery::New(template, directory) => {
                     // A URL only suggests a destination. Allocate a window only
                     // after the user confirms and creation succeeds.

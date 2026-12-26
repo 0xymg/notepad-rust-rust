@@ -1,7 +1,7 @@
 //! Draw a single macOS title and menu row while retaining the platform window.
 use super::*;
 use chrome::Colors;
-use gpui_kit::component::{GlobalState, Icon, menu::AppMenuBar, tooltip::Tooltip};
+use gpui_kit::component::{GlobalState, menu::AppMenuBar};
 
 pub(super) struct Frame {
     menus: Entity<AppMenuBar>,
@@ -103,7 +103,11 @@ impl Pad {
     pub(super) fn update_menus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let dirty = std::mem::take(&mut self.frame.dirty);
         let rem = w.rem_size();
-        let available = w.viewport_size().width - px(60.) - rem;
+        #[cfg(not(target_os = "linux"))]
+        let buttons = px(60.);
+        #[cfg(target_os = "linux")]
+        let buttons = linux::controls_width(w, cx);
+        let available = chrome::viewport(w).width - buttons - rem;
         let layout = |widths: &[Pixels]| fit_menus(widths, available - px(48.), rem * 2.25);
         if !dirty {
             let (visible, used) = layout(&self.frame.menu_widths);
@@ -140,7 +144,11 @@ impl Pad {
                 .collect(),
         );
         self.frame.menus.update(cx, |bar, cx| bar.reload(cx));
-        if !dirty || self.frame.native_pending || !w.is_window_active() {
+        if cfg!(not(target_os = "macos"))
+            || !dirty
+            || self.frame.native_pending
+            || !w.is_window_active()
+        {
             return;
         }
         // GPUI executes on_next_frame before drawing the next frame. Queue
@@ -193,19 +201,17 @@ impl Pad {
             )
     }
 
-    pub(super) fn title_row(
+    #[cfg(not(target_os = "linux"))]
+    fn traffic_lights(
         &self,
         colors: Colors,
         w: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let Colors { bg, muted, .. } = colors;
+        use chrome::Hint as _;
+        use gpui_kit::component::Icon;
         let fullscreen = w.is_fullscreen();
-        let current = self.tabs.get(self.active);
-        let dirty = current.is_some_and(Tab::dirty);
-        // Keep a gap before the title, even when a long filename is truncated.
-        let title_space = self.frame.title_space;
-        let filename_width = (title_space - px(132.)).min(px(166.));
+        let dirty = self.tabs.get(self.active).is_some_and(Tab::dirty);
         let tr = i18n::labels(self.settings.prefs.turkish);
         let light = |label: &'static str, color: u32, glyph: &'static str, enabled: bool| {
             div()
@@ -220,7 +226,7 @@ impl Pad {
                     w.prevent_default();
                     cx.stop_propagation();
                 })
-                .tooltip(move |w, cx| Tooltip::new(tr(label)).build(w, cx))
+                .hint(tr(label))
                 .child(
                     div()
                         .relative()
@@ -256,7 +262,7 @@ impl Pad {
                         }),
                 )
         };
-        let lights = div()
+        div()
             .group("traffic")
             .flex()
             .items_center()
@@ -298,8 +304,28 @@ impl Pad {
                         w.toggle_fullscreen();
                     }
                 }),
-            );
-        // Menu buttons and traffic lights consume their presses. Only a press
+            )
+    }
+
+    pub(super) fn title_row(
+        &self,
+        colors: Colors,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let Colors { bg, muted, .. } = colors;
+        let current = self.tabs.get(self.active);
+        // Keep a gap before the title, even when a long filename is truncated.
+        let title_space = self.frame.title_space;
+        let filename_width = (title_space - px(132.)).min(px(166.));
+        #[cfg(not(target_os = "linux"))]
+        let (left, right) = (self.traffic_lights(colors, w, cx), None::<AnyElement>);
+        #[cfg(target_os = "linux")]
+        let (left, right) = (
+            self.window_controls(linux::Side::Left, colors, w, cx),
+            Some(self.window_controls(linux::Side::Right, colors, w, cx)),
+        );
+        // Menu buttons and window buttons consume their presses. Only a press
         // beginning on the unused title area may turn into a native drag.
         div()
             .id("window-title")
@@ -314,10 +340,18 @@ impl Pad {
                     p.frame.drag =
                         !w.default_prevented() && !w.is_fullscreen() && event.click_count == 1;
                     if event.click_count == 2 && !w.default_prevented() {
+                        #[cfg(not(target_os = "linux"))]
                         w.titlebar_double_click();
+                        #[cfg(target_os = "linux")]
+                        w.zoom_window();
                     }
                 }),
             )
+            .when(cfg!(target_os = "linux"), |s| {
+                s.on_mouse_down(MouseButton::Right, |event, w, _| {
+                    w.show_window_menu(event.position)
+                })
+            })
             .on_mouse_down_out(cx.listener(|p, _, _, _| p.frame.drag = false))
             .on_mouse_up(
                 MouseButton::Left,
@@ -328,7 +362,7 @@ impl Pad {
                     w.start_window_move();
                 }
             }))
-            .child(lights)
+            .child(left)
             .child(
                 div()
                     .flex_1()
@@ -378,6 +412,7 @@ impl Pad {
                     })
                     .when(title_space >= px(108.), |s| s.child(PRODUCT.trim())),
             )
+            .children(right)
     }
 }
 

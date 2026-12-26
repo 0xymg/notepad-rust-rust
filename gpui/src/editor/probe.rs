@@ -1,6 +1,7 @@
 //! Diagnostic-only first edit in a scratch profile. No events are sent to
 //! other applications. A sample is valid only if the editor received the key.
 use super::*;
+mod open;
 mod workload;
 use std::time::{Duration, Instant};
 
@@ -24,11 +25,38 @@ pub(crate) fn first_input(view: Entity<Pad>, window: &mut Window, cx: &mut App, 
     // A directly launched executable can have a focused GPUI editor while
     // Terminal remains the foreground application. Request activation once,
     // then record the OS state separately from GPUI event delivery.
-    if !window.is_window_active() {
+    if std::env::args_os().any(|arg| arg == "--probe-open")
+        && !crate::test_dir().join("active-window").is_file()
+    {
+        // These runs take longer. Leave the keyboard to whoever is using the
+        // desktop and stay above other windows, because frames stop when covered.
+        views::window_level(window, true);
+    } else if !window.is_window_active() {
         cx.activate(true);
         window.activate_window();
     }
     await_session(view, window, cx, started);
+}
+
+/// Switch a document that opens as pages to full editing as soon as it is there.
+/// Other editors always load the whole file, so this makes them comparable from outside.
+pub(crate) fn full_edit(view: Entity<Pad>, w: &mut Window, cx: &mut App) {
+    let pad = view.read(cx);
+    let tab = pad.tabs.get(pad.active).filter(|tab| !tab.reading);
+    match tab.and_then(|tab| tab.file.as_ref()) {
+        Some(file) if file.read_only_page() => {
+            view.update(cx, |pad, cx| pad.edit_large_file(w, cx));
+        }
+        Some(_) => {}
+        None => w.on_next_frame(move |w, cx| full_edit(view, w, cx)),
+    }
+}
+
+// A fixed name keeps the path out of the argument list, where any other
+// argument would be treated as a document to open.
+fn document_path() -> PathBuf {
+    let name = std::fs::read_to_string(crate::test_dir().join("open-path"));
+    name.expect("read the fixture path").trim().into()
 }
 
 fn await_session(view: Entity<Pad>, window: &mut Window, cx: &mut App, started: Instant) {
@@ -43,16 +71,23 @@ fn await_session(view: Entity<Pad>, window: &mut Window, cx: &mut App, started: 
         window.on_next_frame(move |w, cx| await_session(view, w, cx, started));
         return;
     }
-    if !view.read(cx).tabs.is_empty() || view.read(cx).recovery.store.is_none() {
-        eprintln!("First-input probe requires a fresh, writable diagnostic profile");
+    if open::restore::requested() {
+        let path = document_path();
+        return open::restore::start(view, path, started, window, cx);
+    }
+    if !view.read(cx).blank() || view.read(cx).recovery.store.is_none() {
+        eprintln!("The probe requires a blank document in a fresh, writable profile");
         cx.quit();
+        return;
+    }
+    if std::env::args_os().any(|arg| arg == "--probe-open") {
+        open::start(view, document_path(), started, window);
         return;
     }
     if std::env::args_os().any(|arg| arg == "--probe-workload") {
         workload::start(view, window);
         return;
     }
-    view.update(cx, |pad, cx| pad.insert(None, String::new(), window, cx));
     window.on_next_frame(move |w, cx| await_focus(view, w, cx, started, 0));
 }
 
@@ -102,13 +137,10 @@ fn await_focus(view: Entity<Pad>, w: &mut Window, cx: &mut App, started: Instant
     let handled = w.dispatch_keystroke(key, cx);
     let dispatch = before.elapsed().as_micros();
     let sync_renders = RENDERS.get() - renders;
-    let received = handled && editor.read(cx).text().to_string() == "x";
+    let received = handled && *editor.read(cx).text() == "x";
     w.on_next_frame(move |w, cx| {
         let frame = before.elapsed().as_micros();
-        if received
-            && editor.focus_handle(cx).is_focused(w)
-            && editor.read(cx).text().to_string() == "x"
-        {
+        if received && editor.focus_handle(cx).is_focused(w) && *editor.read(cx).text() == "x" {
             if let Some((us, valid)) = layout_probe {
                 eprintln!("nrr layout_probe_us={us} valid={valid}");
             }

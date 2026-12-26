@@ -14,8 +14,12 @@ marker = dest / ".ready"
 symbols = stage.parent.parent / "gpui/src/editor/symbols"
 virtual = symbols.parent / "virtual_space.rs"
 virtual_patch = Path(__file__).with_name("gpui-virtual.py")
+bulk = symbols.parent / "bulk_edit.rs"
+edits_patch = Path(__file__).with_name("gpui-edits.py")
 cursor_patch = (Path(__file__).with_name("patches") / "gpui-base-input.patch").read_bytes()
-signature = (cursor_patch + Path(__file__).read_bytes() + virtual.read_bytes() + virtual_patch.read_bytes() + (symbols / "markers.rs").read_bytes()
+lines_patch = (Path(__file__).with_name("patches") / "gpui-base-lines.patch").read_bytes()
+a11y_patch = (Path(__file__).with_name("patches") / "gpui-base-a11y.patch").read_bytes()
+signature = (cursor_patch + lines_patch + a11y_patch + Path(__file__).read_bytes() + virtual.read_bytes() + virtual_patch.read_bytes() + bulk.read_bytes() + edits_patch.read_bytes() + (symbols / "markers.rs").read_bytes()
              + (symbols / "paint.rs").read_bytes())
 
 if not marker.exists() or marker.read_bytes() != signature:
@@ -46,6 +50,46 @@ if not marker.exists() or marker.read_bytes() != signature:
         }
     }
 
+    // Names the current contents within this buffer's undo history. Returning
+    // to the same entry yields the same value. None while an edit is open.
+    pub fn nrr_content_state(&self) -> Option<(u64, u64)> {
+        self.undo_manager.nrr_content_state()
+    }
+
+    // Name the contents being saved and start a new undo step after them, so
+    // later typing cannot merge into an entry that spans the saved version.
+    pub fn nrr_savepoint(&mut self) -> Option<(u64, u64)> {
+        self.undo_manager.nrr_savepoint()
+    }
+
+    // set_value for a document already held in a rope. The string route keeps
+    // up to three whole copies of the text alive while it builds the rope.
+    pub fn nrr_set_text(&mut self, text: Rope, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_value("", window, cx);
+        let empty = std::mem::replace(&mut self.text, text);
+        self.document_revision = self.document_revision.wrapping_add(1);
+        self.undo_manager.nrr_unrecorded_edit();
+        self.adopt_gutter_wrap_width(&empty, window);
+        let edit = [(0..0, self.text.len())];
+        self.display_map.on_text_changed_batch(&empty, &self.text, &edit, cx);
+        if let Some(diagnostics) = self.mode.diagnostics_mut() {
+            diagnostics.reset(&self.text)
+        }
+        self.reset_highlighter(cx);
+        self.reset_lsp_state();
+        self.update_search(cx);
+    }
+
+    // default_value for a document already held in a rope.
+    pub fn nrr_default_text(mut self, text: Rope) -> Self {
+        self.text = text;
+        if let Some(diagnostics) = self.mode.diagnostics_mut() {
+            diagnostics.reset(&self.text)
+        }
+        self._pending_update = true;
+        self
+    }
+
     pub fn nrr_line_base(&mut self, base: usize, cx:&mut Context<Self>) {
         if self.nrr_line_base!=base { self.nrr_line_base=base; cx.notify(); }
     }
@@ -68,12 +112,24 @@ if not marker.exists() or marker.read_bytes() != signature:
     pub fn nrr_runs(&self, range:std::ops::Range<usize>, theme:&dyn crate::input::HighlightStyleResolver) -> Vec<(std::ops::Range<usize>,gpui::HighlightStyle)> {
         let Some(cell)=self.mode.highlighter() else{return vec![]};
         let guard=cell.borrow();
-        guard.as_ref().map(|h|h.styles(&range,theme)).unwrap_or_default()
+        guard.as_ref().map(|h|{h.nrr_finish();h.styles(&range,theme)}).unwrap_or_default()
     }
 
     pub fn nrr_set_palette(&mut self, read: fn() -> [Option<u32>; 9]) {
         self.nrr_palette = Some(read);
     }
+
+    // Selects a match of a search. It has its own colors until the selection
+    // changes, and shows them while a search field has the focus.
+    pub fn nrr_select_found(&mut self, range: std::ops::Range<usize>, reversed: bool, cx: &mut Context<Self>) {
+        self.set_selected_range_with_direction(range, reversed, cx);
+        self.nrr_found = Some(self.selected_range()).filter(|range| !range.is_empty());
+    }
+
+    pub fn nrr_found(&self) -> Option<std::ops::Range<usize>> {
+        self.nrr_found.clone().filter(|found| self.selections.is_single() && self.selected_range() == *found)
+    }
+
     pub fn nrr_set_display(&mut self, width:u8, column:u16, cx:&mut Context<Self>) {
         self.nrr_caret_width = width.clamp(1,4);
         self.nrr_edge = column;
@@ -206,6 +262,7 @@ if not marker.exists() or marker.read_bytes() != signature:
     pub(super) nrr_caret_width: u8,
     pub(super) nrr_palette: Option<fn() -> [Option<u32>; 9]>,
     pub(super) nrr_edge: u16,
+    pub(super) nrr_found: Option<std::ops::Range<usize>>,
     nrr_pairs: Option<crate::input::LanguageConfig>,
     nrr_closer: Option<fn(&ropey::Rope, usize) -> Option<String>>,
     pub(crate) text_align: TextAlign,""")
@@ -216,6 +273,7 @@ if not marker.exists() or marker.read_bytes() != signature:
             nrr_caret_width: 1,
             nrr_palette: None,
             nrr_edge: 0,
+            nrr_found: None,
             nrr_pairs: None,
             nrr_closer: None,
             text_align: TextAlign::Left,""")
@@ -232,7 +290,67 @@ if not marker.exists() or marker.read_bytes() != signature:
             if let Some(v) = colors[4] { style.muted_foreground = gpui::rgb(v).into(); }
             if let Some(v) = colors[5] { style.editor_gutter_background = Some(gpui::rgb(v).into()); }
         }""")
+    # A wrapped line hands out its rows by value.
+    old = "line.wrapped_lines.get(wrap_point.local_row)"
+    assert text.count(old) == 2, old
+    text = text.replace(old, "line.row(wrap_point.local_row)")
+    # Turning on wrapping used the width of the whole field, and the next frame
+    # wrapped the text again beside the line numbers.
+    old = '''                .and_then(|b| b.wrap_width)
+                .unwrap_or(self.input_bounds.size.width);'''
+    assert text.count(old) == 1, old
+    text = text.replace(old, '''                .and_then(|b| <TextElement<M>>::wrap_width(self, b.text_width))
+                .unwrap_or(self.input_bounds.size.width);''')
+    # Edits outside history rename every retained state. Replaying an entry
+    # restores known contents, so it keeps the names.
+    for old, new in [
+        ("        if self.undo_manager.is_ignoring() {\n            return false;",
+         "        if self.undo_manager.is_ignoring() {\n            self.undo_manager.nrr_unrecorded_edit();\n            return false;"),
+    ]:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
     path.write_text(text.replace('text_align: TextAlign::Left,', 'nrr_symbols: 0,\n            nrr_classic_mac: false,\n            nrr_rtl: None,\n            text_align: TextAlign::Left,'))
+    undo = dest / "src/input/base/undo_manager.rs"
+    text = undo.read_text()
+    for old, new in [
+        ("struct UndoTransaction {\n", "struct UndoTransaction {\n    /// The contents after this entry. Coalescing assigns a new name.\n    nrr_state: u64,\n"),
+        ("pub(crate) struct UndoManager {\n", "pub(crate) struct UndoManager {\n    nrr_next: u64,\n    nrr_base: u64,\n    nrr_epoch: u64,\n"),
+        ("            undo_transactions: Vec::new(),\n", "            nrr_next: 0,\n            nrr_base: 0,\n            nrr_epoch: 0,\n            undo_transactions: Vec::new(),\n"),
+        ("        self.redo_transactions.clear();\n        let group_interval_elapsed", "        self.redo_transactions.clear();\n        self.nrr_next += 1;\n        let group_interval_elapsed"),
+        ("            previous.last_batch_len = changes.len();\n", "            previous.nrr_state = self.nrr_next;\n            previous.last_batch_len = changes.len();\n"),
+        ("            self.undo_transactions.remove(0);\n", "            self.nrr_base = self.undo_transactions.remove(0).nrr_state;\n"),
+        ("        self.undo_transactions.push(UndoTransaction {\n", "        self.undo_transactions.push(UndoTransaction {\n            nrr_state: self.nrr_next,\n"),
+        # Discarding history leaves the text alone, so keep its name.
+        ("    pub(super) fn clear(&mut self) {\n", """    pub(super) fn clear(&mut self) {
+        match self.nrr_content_state() {
+            Some((_, state)) => self.nrr_base = state,
+            None => self.nrr_unrecorded_edit(),
+        }
+"""),
+        ("    #[cfg(test)]\n    pub(super) fn has_undos", """    pub(super) fn nrr_content_state(&self) -> Option<(u64, u64)> {
+        if self.pending.as_ref().is_some_and(|p| !p.changes.is_empty()) {
+            return None;
+        }
+        let state = self.undo_transactions.last().map_or(self.nrr_base, |t| t.nrr_state);
+        Some((self.nrr_epoch, state))
+    }
+
+    pub(super) fn nrr_savepoint(&mut self) -> Option<(u64, u64)> {
+        let state = self.nrr_content_state()?;
+        self.coalescing_boundary = true;
+        Some(state)
+    }
+
+    pub(super) fn nrr_unrecorded_edit(&mut self) {
+        self.nrr_epoch += 1;
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_undos"""),
+    ]:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    undo.write_text(text)
     element = dest / "src/input/base/element.rs"
     text = element.read_text()
     start = text.index('    fn layout_lines(')
@@ -253,6 +371,19 @@ if not marker.exists() or marker.read_bytes() != signature:
                     ));
                 }
                 let x = line_number_x(&prepaint.last_layout, folding, line_no.width);"""),
+        # A wrapped line hands out its rows by value.
+        ("in line_item.wrapped_lines.iter().enumerate() {", "in line_item.rows().enumerate() {"),
+        ("row + 1 == line_item.wrapped_lines.len()", "row + 1 == line_item.lines_len()"),
+        ("InputLine::from(shape(range, window))", "InputLine::from(shape(&range, window))"),
+        ("line_item.indent > 0", "line_item.indent() > 0"),
+        ("line_item.indent as usize", "line_item.indent() as usize"),
+        ("line_item.wrapped_lines.len() != 1", "line_item.lines_len() != 1"),
+        ("""                        .wrapped_lines
+                        .clone()
+""", """                        .rows()
+                        .collect::<SmallVec<[Range<usize>; 1]>>()
+"""),
+        ("map_or(0, |line| line.indent)", "map_or(0, |line| line.indent())"),
         ("size(CURSOR_WIDTH, cursor_height)", "size(px(state.nrr_caret_width as f32), cursor_height)"),
         ("bounds.right() - CURSOR_WIDTH", "bounds.right() - px(state.nrr_caret_width as f32)"),
         ("            // Paint indent guides\n", """
@@ -267,6 +398,37 @@ if not marker.exists() or marker.read_bytes() != signature:
             }
             // Paint indent guides
 """),
+        # The match a search selected: dark text on yellow in every theme.
+        ("        let state = self.state.read(cx);\n        let text = &state.text;\n        let is_multi_line = state.is_multi_line();\n\n        let (mut highlighter, diagnostics)", """
+        let state = self.state.read(cx);
+        let nrr_found: Vec<_> = (state.nrr_found().into_iter())
+            .map(|range| crate::input::TextDecoration::new(range, HighlightStyle {
+                color: Some(gpui::rgb(0x1c1c1e).into()),
+                ..Default::default()
+            }))
+            .collect();
+        let text = &state.text;
+        let is_multi_line = state.is_multi_line();
+
+        let (mut highlighter, diagnostics)"""),
+        ("                        Vec::new(),\n                        state.extras.decoration_layers().into_iter(),",
+         "                        Vec::new(),\n                        std::iter::once(&nrr_found[..]).chain(state.extras.decoration_layers()),"),
+        ("                styles,\n                state.extras.decoration_layers().into_iter(),",
+         "                styles,\n                std::iter::once(&nrr_found[..]).chain(state.extras.decoration_layers()),"),
+        ("        if !state.has_selection_focus(window, cx) {\n            return vec![];",
+         "        if !state.has_selection_focus(window, cx) && state.nrr_found().is_none() {\n            return vec![];"),
+        ("            state.prepaint_caret_geometry = caret_geometry;\n",
+         "            state.prepaint_caret_geometry = caret_geometry;\n            state.nrr_found = state.nrr_found();\n"),
+        ("            // Paint selections\n", """
+            if self.state.read(cx).nrr_found().is_some() {
+                for path in prepaint.selection_paths.drain(..) {
+                    window.paint_path(path, gpui::rgb(0xffd60a));
+                }
+            }
+            // Paint selections
+"""),
+        ("    fn wrap_width(state: &InputBaseState<M>, text_width: Pixels)",
+         "    pub(super) fn wrap_width(state: &InputBaseState<M>, text_width: Pixels)"),
         ("text_width - RIGHT_MARGIN)\n    }",
          "text_width - nrr_paint::margin(state.nrr_symbols))\n    }"),
         ("longest_line_width + reserved_width + RIGHT_MARGIN > bounds.size.width",
@@ -300,9 +462,37 @@ if not marker.exists() or marker.read_bytes() != signature:
         if let Some(rtl) = self.nrr_rtl {
             return rtl && self.line_is_rtl_at(self.active_selection().cursor_offset());
         }"""))
+    # Printing reads the colors once, so they cannot follow in a later frame.
+    trait = dest / "src/input/editor/highlighting.rs"
+    text = trait.read_text()
+    old = "    fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange>;\n"
+    assert text.count(old) == 1, old
+    trait.write_text(text.replace(old, "    fn nrr_finish(&self) {}\n\n" + old))
+    # Every letter asks for suggestions. Without any there is no menu to draw.
+    completions = dest / "src/input/editor/lsp/completions.rs"
+    text = completions.read_text()
+    for old, new in [
+        ("                    editor.extras.context_menu_content.completion.open = !completions.is_empty();\n",
+         """                    let nrr_menu = editor.is_context_menu_open(cx) || !completions.is_empty();
+                    editor.extras.context_menu_content.completion.open = !completions.is_empty();
+"""),
+        ("                    editor.extras.context_menu_content.completion.bump();\n                    cx.notify();\n",
+         """                    editor.extras.context_menu_content.completion.bump();
+                    if nrr_menu {
+                        cx.notify();
+                    }
+"""),
+    ]:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    completions.write_text(text)
     # Keep manually hidden ranges independent of syntax candidates. Both
     # sets follow the input engine's existing single and batch edit rules.
     display = dest / "src/input/editor/display_map"
+    # Lines with one row share a record, as the text knows how long they are.
+    # With a record each, a million empty lines took 60 MB.
+    subprocess.run(["/usr/bin/patch", "-f", "-s", "-F0", "-p2"], cwd=dest,
+                   input=lines_patch, check=True)
     for file, anchor, method in [
         ("fold_map.rs", "    /// Set a fold at the given start_line", """
     pub(super) fn nrr_hide_lines(&mut self, range: FoldRange) {
@@ -358,6 +548,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'
     runpy.run_path(str(virtual_patch), init_globals={"base": dest / "src/input/base", "virtual": virtual})
     subprocess.run(["/usr/bin/patch", "-f", "-s", "-F0", "-p2"], cwd=dest,
                    input=cursor_patch, check=True)
+    # Assistive tools get a run of text for each line. A frame captures only changed lines, as
+    # a megabyte took 40 ms for every key and every blink of the caret.
+    subprocess.run(["/usr/bin/patch", "-f", "-s", "-F0", "-p2"], cwd=dest,
+                   input=a11y_patch, check=True)
+    runpy.run_path(str(edits_patch), init_globals={"base": dest / "src/input/base", "bulk": bulk})
     marker.write_bytes(signature)
 with (stage / os.environ.get("NRR_PATCH_CONFIG", "config.toml")).open("a") as config:
     config.write(f'gpui-base = {{ path = "{dest}" }}\n')

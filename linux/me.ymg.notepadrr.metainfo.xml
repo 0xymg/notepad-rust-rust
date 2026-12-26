@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>me.ymg.notepadrr</id>
+  <name>NotepadRR</name>
+  <summary>Text editor with the tabs, menus and tools of Notepad++</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.0xymg">
+    <name>NotepadRR contributors</name>
+  </developer>
+  <description>
+    <p>
+      NotepadRR brings the familiar Notepad++ tabs, menus and editing tools to Linux and macOS.
+      It is written in Rust and remembers your tabs, unsaved text and scroll positions.
+    </p>
+    <ul>
+      <li>Find and replace across open tabs and entire folders, with regular expressions</li>
+      <li>Split view, macros, column editing and several cursors</li>
+      <li>Syntax highlighting for more than 170 languages and formats</li>
+      <li>Large files and growing logs in a paged viewer</li>
+      <li>Sessions that keep groups of files and their window layouts together</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">me.ymg.notepadrr.desktop</launchable>
+  <url type="homepage">https://github.com/0xymg/notepadrr</url>
+  <url type="bugtracker">https://github.com/0xymg/notepadrr/issues</url>
+  <url type="help">https://github.com/0xymg/notepadrr/blob/main/docs/guide.md</url>
+  <url type="vcs-browser">https://github.com/0xymg/notepadrr</url>
+  <provides>
+    <binary>notepadrr</binary>
+    <binary>nrr</binary>
+  </provides>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

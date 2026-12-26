@@ -11,7 +11,7 @@ release=$(plutil -extract NRRReleaseVersion raw "$info")
 mkdir -p "$plugin/Contents/MacOS" "$plugin/Contents/Resources"
 "$app/Contents/MacOS/$name" --list-file-associations > "$plugin/Contents/Resources/TextExtensions.json"
 sips -z 32 32 assets/AppIcon.png --out "$plugin/Contents/Resources/MenuIcon.png" >/dev/null
-xcrun clang -Os -Wall -Werror -fobjc-arc -fblocks -fapplication-extension \
+xcrun clang -arch "$(lipo -archs "$app/Contents/MacOS/$name")" -Os -Wall -Werror -fobjc-arc -fblocks -fapplication-extension \
     -mmacosx-version-min=14.0 -framework AppKit -framework Foundation \
     -framework UniformTypeIdentifiers -framework FinderSync -Wl,-e,_NSExtensionMain \
     mac/Finder/FinderSync.m mac/Finder/Selection.m -o "$plugin/Contents/MacOS/NotepadRR"

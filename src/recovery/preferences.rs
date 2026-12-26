@@ -36,11 +36,13 @@ pub enum Typeface {
 
 impl Typeface {
     pub fn name(self) -> &'static str {
-        match self {
-            Self::Menlo => "Menlo",
-            Self::Monaco => "Monaco",
-            Self::Courier => "Courier",
-        }
+        // The first ones come from the same design, Bitstream Vera.
+        let names = if cfg!(target_os = "linux") {
+            ["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono"]
+        } else {
+            ["Menlo", "Monaco", "Courier"]
+        };
+        names[self as usize]
     }
 }
 

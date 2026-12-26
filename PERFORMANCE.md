@@ -1,5 +1,15 @@
 # Launch and editing diagnostics
 
+Opening, editing, searching, saving, recovery, memory at rest and the
+comparison with other editors have their own pages in `docs/performance`: the
+[results](docs/performance/OPTIMIZATION_RESULTS.md) against the
+[baseline](docs/performance/BASELINE.md), the
+[method](docs/performance/BENCHMARK_METHODOLOGY.md), the
+[plan and decisions](docs/performance/OPTIMIZATION_PLAN.md) and the
+[regression report](docs/performance/REGRESSION_REPORT.md). Where they differ
+from a section below, the newer measurement applies. This page keeps the
+history of launch times and the desktop measurements with many tabs.
+
 ## Keyboard layout confirmation · 2026-12-22
 
 The [confirmation run](benchmarks/p1/keyboard-confirm/samples.json) used

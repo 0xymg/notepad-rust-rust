@@ -1,0 +1,681 @@
+--- a/gpui-base/src/input/base/a11y_text.rs
++++ b/gpui-base/src/input/base/a11y_text.rs
+@@ -12,10 +12,14 @@
+ //! layout and are given only while that layout holds exactly the current text, so a run is
+ //! never described with another text's geometry; the next frame brings them. A multi-line
+ //! editor gets one run per line (a line keeps its line break), without character positions:
+-//! its layout covers only the visible, possibly wrapped, lines.
++//! its layout covers only the visible, possibly wrapped, lines. It keeps its runs while it is
++//! on screen, so a frame captures only the lines that changed ([`A11yTextCache`]).
+ use super::{InputBaseState, kind::InputModeKind};
+ use crate::input::{Rope, RopeExt as _};
+-use gpui::{Bounds, Pixels, Window, accesskit};
++use gpui::{App, Bounds, Pixels, Window, accesskit};
++use std::cell::RefCell;
++use std::ops::Range;
++use std::rc::Rc;
+ use sum_tree::Bias;
+ use unicode_segmentation::UnicodeSegmentation as _;
+ 
+@@ -45,7 +49,8 @@
+     pub(super) fn accessibility_text_runs(
+         &self,
+         full_text: Option<&str>,
+-        window: &Window,
++        window: &mut Window,
++        cx: &mut App,
+     ) -> Option<A11yTextRuns> {
+         let accessibility = self.accessibility.as_ref()?;
+         if !window.is_a11y_active() || !accessibility.value_exposed() || self.masked {
+@@ -57,66 +62,140 @@
+         } else {
+             (range.start, range.end)
+         };
+-        let scale = window.scale_factor();
+-        let Some(text) = full_text else {
+-            let limit = self.accessibility_text_limit()?;
+-            return capture_excerpt(&self.text, selection, limit, scale);
+-        };
++        if let Some(limit) = self.accessibility_text_limit() {
++            let cache = window.use_keyed_state("a11y-text", cx, |_, _| A11yTextCache::default());
++            return cache.update(cx, |cache, _| match full_text {
++                Some(text) => cache.capture(text, selection),
++                None => {
++                    let (excerpt, selection) = excerpt(&self.text, selection, limit);
++                    cache.capture(&excerpt, selection)
++                }
++            });
++        }
++        let text = full_text?;
+         // The previous frame's layout describes this text only while its one line has
+         // exactly this text's length.
+-        let has_layout = !self.is_multi_line()
+-            && self.last_layout.as_ref().is_some_and(|layout| {
+-                layout.lines.len() == 1
+-                    && layout.visible_line_byte_offsets.first() == Some(&0)
+-                    && layout.lines[0].len() == text.len()
+-            });
++        let has_layout = self.last_layout.as_ref().is_some_and(|layout| {
++            layout.lines.len() == 1
++                && layout.visible_line_byte_offsets.first() == Some(&0)
++                && layout.lines[0].len() == text.len()
++        });
++        let scale = window.scale_factor();
+         A11yTextRuns::capture(text, Some(selection), scale, |bytes| {
+             has_layout.then(|| self.range_to_bounds(&bytes)).flatten()
+         })
+     }
+ }
+ 
+-fn capture_excerpt(
+-    text: &Rope,
+-    (anchor, focus): (usize, usize),
+-    limit: usize,
+-    scale: f32,
+-) -> Option<A11yTextRuns> {
++/// The text around the caret and the selection in it.
++fn excerpt(text: &Rope, (anchor, focus): (usize, usize), limit: usize) -> (String, (usize, usize)) {
+     let budget = limit.min(MAX_ACCESSIBILITY_EXCERPT_BYTES);
+     let before = budget / 2;
+     let focus = text.clip_offset(focus, Bias::Left);
+     let start = text.clip_offset(focus.saturating_sub(before), Bias::Right);
+     let end = text.clip_offset(focus.saturating_add(budget - before), Bias::Left);
+     let selection = (anchor.clamp(start, end) - start, focus - start);
+-    let excerpt = text.slice(start..end).to_string();
+-    A11yTextRuns::capture(&excerpt, Some(selection), scale, |_| None)
++    (text.slice(start..end).to_string(), selection)
+ }
+ 
+ /// AccessKit's per-run lists hold `u8`s, so a run holds at most this many characters.
+ const RUN_CHARACTERS: usize = u8::MAX as usize;
+ 
+-/// One run's share of the field's text.
++/// One run's share of the field's text: a line, or a part of a longer one.
++#[derive(Clone)]
+ struct Run {
+-    text: String,
+-    character_lengths: Vec<u8>,
+-    word_starts: Vec<u8>,
+-    /// Each character's left edge and advance, in physical pixels, relative to `bounds.x0`.
+-    geometry: Option<(Vec<f32>, Vec<f32>)>,
+-    bounds: Option<accesskit::Rect>,
+-    /// The index of this run's first character in the whole text.
+-    start: usize,
++    /// Names the run for as long as it lasts, also while edits before it move it.
++    id: usize,
++    bytes: usize,
++    characters: usize,
++    /// Whether this run ends its line with a line break.
++    ends_line: bool,
+     /// Whether the next run continues this run's line (a line longer than one run).
+     continues: bool,
++    /// The text, its characters and words, and their geometry. Shared with the frames that
++    /// show it, which tells GPUI that the platform has it already.
++    node: RefCell<Rc<accesskit::Node>>,
+ }
+ 
+ /// The field's text runs and its selection, as character positions in those runs.
+ pub(crate) struct A11yTextRuns {
+-    runs: Vec<Run>,
++    runs: Rc<Vec<Run>>,
+     /// The (anchor, focus) character indices, or None where nothing is selected and there
+     /// is no caret, as in read-only text.
+     selection: Option<(usize, usize)>,
+ }
+ 
++/// The runs of a multi-line field, kept from one frame to the next. An edit replaces only the
++/// runs of the lines it changed: a run per line of a whole document takes too long for a key.
++#[derive(Default)]
++struct A11yTextCache {
++    text: String,
++    runs: Rc<Vec<Run>>,
++    next_id: usize,
++}
++
++impl A11yTextCache {
++    fn capture(&mut self, text: &str, selection: (usize, usize)) -> Option<A11yTextRuns> {
++        if self.runs.is_empty() || self.text != text {
++            self.replace(text)?;
++        }
++        Some(A11yTextRuns::new(self.runs.clone(), Some(selection)))
++    }
++
++    /// Capture the lines that differ from the last text.
++    fn replace(&mut self, text: &str) -> Option<()> {
++        let old = self.text.as_bytes();
++        let before = common_prefix(old, text.as_bytes());
++        let after = common_suffix(&old[before..], &text.as_bytes()[before..]);
++        // The runs to replace, as (index, byte offset). Lines within the unchanged text on
++        // either side stay. One that borders on the change is captured again, as a "\n" may
++        // now follow its "\r".
++        let mut first = (0, 0);
++        let mut last = (self.runs.len(), old.len());
++        let (mut start, mut starts_line) = (0, true);
++        for (index, run) in self.runs.iter().enumerate() {
++            if starts_line && start < before {
++                first = (index, start);
++            } else if starts_line && start > old.len() - after {
++                last = (index, start);
++                break;
++            }
++            start += run.bytes;
++            starts_line = !run.continues;
++        }
++        let lines = &text[first.1..text.len() - (old.len() - last.1)];
++        let ends_text = last.0 == self.runs.len();
++        let runs = capture_lines(lines, first.1, ends_text, &mut self.next_id, 1., |_| None);
++        let Some(runs) = runs else {
++            *self = Self::default();
++            return None;
++        };
++        self.text.replace_range(first.1..last.1, lines);
++        Rc::make_mut(&mut self.runs).splice(first.0..last.0, runs);
++        Some(())
++    }
++}
++
++/// How many bytes `a` and `b` start with in common.
++fn common_prefix(a: &[u8], b: &[u8]) -> usize {
++    let blocks = a.chunks_exact(64).zip(b.chunks_exact(64));
++    let equal = 64 * blocks.take_while(|(a, b)| a == b).count();
++    let rest = a[equal..].iter().zip(&b[equal..]);
++    equal + rest.take_while(|(a, b)| a == b).count()
++}
++
++/// How many bytes `a` and `b` end with in common.
++fn common_suffix(a: &[u8], b: &[u8]) -> usize {
++    let blocks = a.rchunks_exact(64).zip(b.rchunks_exact(64));
++    let equal = 64 * blocks.take_while(|(a, b)| a == b).count();
++    let rest = a[..a.len() - equal].iter().rev();
++    equal
++        + rest
++            .zip(b[..b.len() - equal].iter().rev())
++            .take_while(|(a, b)| a == b)
++            .count()
++}
++
+ /// One grapheme of the field: its bytes in the text and, when known, its laid-out bounds.
+ pub(crate) struct Grapheme<'a> {
+     pub(crate) text: &'a str,
+@@ -124,6 +203,104 @@
+     pub(crate) bounds: Option<Bounds<Pixels>>,
+ }
+ 
++/// The runs of `text`, which is the field's text from byte `start` on and holds whole lines.
++fn capture_lines(
++    text: &str,
++    start: usize,
++    ends_text: bool,
++    next_id: &mut usize,
++    scale: f32,
++    bounds_of: impl Fn(Range<usize>) -> Option<Bounds<Pixels>>,
++) -> Option<Vec<Run>> {
++    let mut runs = Vec::new();
++    let mut offset = start;
++    let mut rest = text;
++    while !rest.is_empty() {
++        let (line, next) = rest.split_at(line_len(rest));
++        if line.is_ascii() && bounds_of(offset..offset + 1).is_none() {
++            ascii_runs(line, offset, next_id, &mut runs);
++        } else {
++            let graphemes = graphemes(line, offset, &bounds_of)?;
++            let has_geometry = graphemes.iter().all(|g| g.bounds.is_some());
++            let count = graphemes.len().div_ceil(RUN_CHARACTERS);
++            for (index, chunk) in graphemes.chunks(RUN_CHARACTERS).enumerate() {
++                let mut run = Run::new(next_id, chunk, has_geometry, scale);
++                run.continues = index + 1 < count;
++                runs.push(run);
++            }
++        }
++        offset += line.len();
++        rest = next;
++    }
++    if ends_text && runs.last().is_none_or(|run| run.ends_line) {
++        // An empty field, or a text ending in a line break, still has a caret after its
++        // last character, and a caret needs a run to sit in.
++        runs.push(Run::new(next_id, &[], false, scale));
++    }
++    Some(runs)
++}
++
++/// The length of the first line of `text`, with its line break.
++fn line_len(text: &str) -> usize {
++    let bytes = text.as_bytes();
++    match bytes.iter().position(|byte| matches!(byte, b'\n' | b'\r')) {
++        Some(end) if bytes[end..].starts_with(b"\r\n") => end + 2,
++        Some(end) => end + 1,
++        None => bytes.len(),
++    }
++}
++
++/// The graphemes of a line at byte `start`, or None if one cannot be described: a run holds
++/// the length of each in a u8, and lengths that do not add up to the text are worse than none.
++fn graphemes<'a>(
++    line: &'a str,
++    start: usize,
++    bounds_of: impl Fn(Range<usize>) -> Option<Bounds<Pixels>>,
++) -> Option<Vec<Grapheme<'a>>> {
++    // A word starts at the first character after whitespace, so trailing whitespace
++    // stays with the word before it (AccessKit's `word_starts` convention).
++    let mut was_space = start != 0;
++    line.grapheme_indices(true)
++        .map(|(offset, text)| {
++            let is_space = text.chars().all(char::is_whitespace);
++            let is_word_start = std::mem::replace(&mut was_space, is_space) && !is_space;
++            let offset = start + offset;
++            (text.len() <= usize::from(u8::MAX)).then(|| Grapheme {
++                text,
++                is_word_start,
++                bounds: bounds_of(offset..offset + text.len()),
++            })
++        })
++        .collect()
++}
++
++/// The runs of a line at byte `start` in which every byte but a "\r\n" is a character.
++fn ascii_runs(line: &str, start: usize, next_id: &mut usize, runs: &mut Vec<Run>) {
++    let bytes = line.as_bytes();
++    let characters = bytes.len() - usize::from(line.ends_with("\r\n"));
++    let is_space = |index: usize| char::from(bytes[index]).is_whitespace();
++    let mut was_space = start != 0;
++    for first in (0..characters).step_by(RUN_CHARACTERS) {
++        let last = characters.min(first + RUN_CHARACTERS);
++        let mut lengths = vec![1; last - first];
++        let mut word_starts = Vec::new();
++        for index in first..last {
++            let is_space = is_space(index);
++            if std::mem::replace(&mut was_space, is_space) && !is_space {
++                word_starts.push((index - first) as u8);
++            }
++        }
++        let mut end = last;
++        if last == characters && end < bytes.len() {
++            end += 1;
++            lengths[last - first - 1] = 2;
++        }
++        let mut run = Run::from_parts(next_id, line[first..end].into(), lengths, word_starts);
++        run.continues = last < characters;
++        runs.push(run);
++    }
++}
++
+ impl A11yTextRuns {
+     /// `selection` is the active selection as byte offsets (anchor, focus), or None; `bounds_of`
+     /// gives a byte range's laid-out bounds in window coordinates, or None.
+@@ -131,69 +308,26 @@
+         text: &str,
+         selection: Option<(usize, usize)>,
+         scale: f32,
+-        bounds_of: impl Fn(std::ops::Range<usize>) -> Option<Bounds<Pixels>>,
++        bounds_of: impl Fn(Range<usize>) -> Option<Bounds<Pixels>>,
+     ) -> Option<Self> {
+-        // Stream the text one line at a time: only the current line's graphemes are held, so
+-        // a large document costs its runs, not a record per grapheme of the whole text.
+-        let mut runs: Vec<Run> = Vec::new();
+-        let mut start = 0;
+-        let mut line: Vec<Grapheme<'_>> = Vec::new();
+-        let mut was_space = true;
+-        let flush = |line: &mut Vec<Grapheme<'_>>, runs: &mut Vec<Run>, start: &mut usize| {
+-            if line.is_empty() {
+-                return;
+-            }
+-            let has_geometry = line.iter().all(|g| g.bounds.is_some());
+-            let count = line.len().div_ceil(RUN_CHARACTERS);
+-            for (index, chunk) in line.chunks(RUN_CHARACTERS).enumerate() {
+-                let mut run = Run::new(chunk, has_geometry, scale);
+-                run.start = *start;
+-                run.continues = index + 1 < count;
+-                *start += chunk.len();
+-                runs.push(run);
+-            }
+-            line.clear();
+-        };
+-        for (offset, grapheme) in text.grapheme_indices(true) {
+-            // A grapheme longer than a u8 of bytes cannot be described; expose nothing rather
+-            // than a run whose lengths do not add up to its text.
+-            if grapheme.len() > usize::from(u8::MAX) {
+-                return None;
+-            }
+-            // A word starts at the first character after whitespace, so trailing whitespace
+-            // stays with the word before it (AccessKit's `word_starts` convention).
+-            let is_space = grapheme.chars().all(char::is_whitespace);
+-            let is_word_start = was_space && !is_space && offset != 0;
+-            was_space = is_space;
+-            line.push(Grapheme {
+-                text: grapheme,
+-                is_word_start,
+-                bounds: bounds_of(offset..offset + grapheme.len()),
+-            });
+-            if is_line_break(grapheme) {
+-                flush(&mut line, &mut runs, &mut start);
+-            }
+-        }
+-        flush(&mut line, &mut runs, &mut start);
+-        if runs.last().is_none_or(Run::ends_line) {
+-            // An empty field, or a text ending in a line break, still has a caret after its
+-            // last character, and a caret needs a run to sit in.
+-            let mut run = Run::new(&[], false, scale);
+-            run.start = start;
+-            runs.push(run);
+-        }
+-        Some(Self {
+-            runs,
+-            selection: selection.map(|(anchor, focus)| {
+-                (character_index(text, anchor), character_index(text, focus))
+-            }),
+-        })
++        let runs = capture_lines(text, 0, true, &mut 0, scale, bounds_of)?;
++        Some(Self::new(Rc::new(runs), selection))
+     }
+ 
++    fn new(runs: Rc<Vec<Run>>, selection: Option<(usize, usize)>) -> Self {
++        let selection = selection.map(|(anchor, focus)| {
++            (
++                character_index(&runs, anchor),
++                character_index(&runs, focus),
++            )
++        });
++        Self { runs, selection }
++    }
++
+     /// The whole text, as the runs hold it.
+     #[cfg(test)]
+     pub(crate) fn text(&self) -> String {
+-        self.runs.iter().map(|run| run.text.as_str()).collect()
++        self.runs.iter().map(Run::text).collect()
+     }
+ 
+     /// The (anchor, focus) character indices of the selection, if any.
+@@ -203,8 +337,10 @@
+     }
+ 
+     pub(crate) fn push(&self, builder: &mut gpui::A11ySubtreeBuilder) {
+-        let ids: Vec<_> = (0..self.runs.len())
+-            .map(|index| builder.synthetic_node_id(("text-run", index)))
++        let ids: Vec<_> = self
++            .runs
++            .iter()
++            .map(|run| builder.synthetic_node_id(("text-run", run.id)))
+             .collect();
+         let selection = self
+             .selection
+@@ -212,29 +348,12 @@
+                 anchor: position(&self.runs, &ids, anchor),
+                 focus: position(&self.runs, &ids, focus),
+             });
+-        let mut previous_continues = false;
++        let mut previous = None;
+         for (index, run) in self.runs.iter().enumerate() {
+             let id = ids[index];
+-            let mut node = accesskit::Node::new(accesskit::Role::TextRun);
+-            node.set_text_direction(accesskit::TextDirection::LeftToRight);
+-            if run.continues {
+-                node.set_next_on_line(ids[index + 1]);
+-            }
+-            if previous_continues {
+-                node.set_previous_on_line(ids[index - 1]);
+-            }
+-            previous_continues = run.continues;
+-            node.set_value(run.text.as_str());
+-            node.set_character_lengths(run.character_lengths.as_slice());
+-            node.set_word_starts(run.word_starts.as_slice());
+-            if let Some((positions, widths)) = &run.geometry {
+-                node.set_character_positions(positions.as_slice());
+-                node.set_character_widths(widths.as_slice());
+-            }
+-            if let Some(bounds) = run.bounds {
+-                node.set_bounds(bounds);
+-            }
+-            builder.push_child(id, node);
++            let next = run.continues.then(|| ids[index + 1]);
++            builder.push_shared_child(id, run.linked(previous, next));
++            previous = run.continues.then_some(id);
+         }
+         if let Some(selection) = selection {
+             builder.parent_node().set_text_selection(selection);
+@@ -243,8 +362,8 @@
+ }
+ 
+ impl Run {
+-    fn new(chunk: &[Grapheme<'_>], has_geometry: bool, scale: f32) -> Self {
+-        let text: String = chunk.iter().map(|g| g.text).collect();
++    fn new(next_id: &mut usize, chunk: &[Grapheme<'_>], has_geometry: bool, scale: f32) -> Self {
++        let text = chunk.iter().map(|g| g.text).collect();
+         let character_lengths = chunk.iter().map(|g| g.text.len() as u8).collect();
+         let word_starts = chunk
+             .iter()
+@@ -252,67 +371,110 @@
+             .filter(|(_, g)| g.is_word_start)
+             .map(|(index, _)| index as u8)
+             .collect();
++        let mut run = Self::from_parts(next_id, text, character_lengths, word_starts);
+         let bounds: Option<Vec<Bounds<Pixels>>> =
+             has_geometry.then(|| chunk.iter().filter_map(|g| g.bounds).collect());
+         let run_bounds = bounds.as_ref().and_then(|all| union(all, scale));
+-        let geometry = bounds.zip(run_bounds).map(|(all, run)| {
+-            let positions = all
++        if let Some((all, bounds)) = bounds.zip(run_bounds) {
++            let positions: Vec<f32> = all
+                 .iter()
+-                .map(|b| f32::from(b.origin.x) * scale - run.x0 as f32)
++                .map(|b| f32::from(b.origin.x) * scale - bounds.x0 as f32)
+                 .collect();
+-            let widths = all
++            let widths: Vec<f32> = all
+                 .iter()
+                 .map(|b| f32::from(b.size.width) * scale)
+                 .collect();
+-            (positions, widths)
+-        });
+-        Self {
+-            text,
+-            character_lengths,
+-            word_starts,
+-            geometry,
+-            bounds: run_bounds,
+-            start: 0,
++            let node = Rc::make_mut(run.node.get_mut());
++            node.set_character_positions(positions);
++            node.set_character_widths(widths);
++            node.set_bounds(bounds);
++        }
++        run
++    }
++
++    fn from_parts(
++        next_id: &mut usize,
++        text: String,
++        character_lengths: Vec<u8>,
++        word_starts: Vec<u8>,
++    ) -> Self {
++        let id = *next_id;
++        *next_id += 1;
++        let (bytes, characters) = (text.len(), character_lengths.len());
++        let ends_line = text.ends_with(['\n', '\r']);
++        let mut node = accesskit::Node::new(accesskit::Role::TextRun);
++        node.set_text_direction(accesskit::TextDirection::LeftToRight);
++        node.set_value(text);
++        node.set_character_lengths(character_lengths);
++        node.set_word_starts(word_starts);
++        Self {
++            id,
++            bytes,
++            characters,
++            ends_line,
+             continues: false,
++            node: RefCell::new(Rc::new(node)),
+         }
+     }
+ 
+-    fn len(&self) -> usize {
+-        self.character_lengths.len()
++    /// The run's node with the runs that hold the rest of its line.
++    fn linked(
++        &self,
++        previous: Option<accesskit::NodeId>,
++        next: Option<accesskit::NodeId>,
++    ) -> Rc<accesskit::Node> {
++        let mut node = self.node.borrow_mut();
++        if let Some(id) = next.filter(|_| node.next_on_line() != next) {
++            Rc::make_mut(&mut node).set_next_on_line(id);
++        }
++        if let Some(id) = previous.filter(|_| node.previous_on_line() != previous) {
++            Rc::make_mut(&mut node).set_previous_on_line(id);
++        }
++        node.clone()
+     }
+ 
+-    /// Whether this run ends its line with a line break.
+-    fn ends_line(&self) -> bool {
+-        self.text.ends_with(['\n', '\r'])
++    #[cfg(test)]
++    fn text(&self) -> String {
++        self.node.borrow().value().unwrap_or_default().into()
+     }
+ }
+ 
+-fn is_line_break(grapheme: &str) -> bool {
+-    matches!(grapheme, "\n" | "\r\n" | "\r")
+-}
+-
+ /// The grapheme index at byte `offset`, counting a grapheme the offset falls inside as before it.
+-fn character_index(text: &str, offset: usize) -> usize {
+-    text.grapheme_indices(true)
+-        .take_while(|(start, _)| *start < offset)
+-        .count()
++fn character_index(runs: &[Run], mut offset: usize) -> usize {
++    let mut index = 0;
++    for run in runs {
++        if offset < run.bytes {
++            let node = run.node.borrow();
++            let mut lengths = node.character_lengths().iter();
++            while offset > 0 {
++                let length = lengths.next().map_or(offset, |length| usize::from(*length));
++                offset = offset.saturating_sub(length);
++                index += 1;
++            }
++            return index;
++        }
++        offset -= run.bytes;
++        index += run.characters;
++    }
++    index
+ }
+ 
+ /// The position of the `index`-th character of the whole text, in its run. An index at the
+ /// end of a run that does not end in a line break sits at that run's end, never at the start
+ /// of the next run; after a line break it sits at the start of the next line.
+ fn position(runs: &[Run], ids: &[accesskit::NodeId], index: usize) -> accesskit::TextPosition {
+-    let last = runs.len() - 1;
+-    let run = runs
+-        .iter()
+-        .position(|run| {
+-            let end = run.start + run.len();
+-            index < end || (index == end && !run.ends_line())
+-        })
+-        .unwrap_or(last);
++    let mut left = index;
++    let mut place = (ids[ids.len() - 1], 0);
++    for (run, id) in runs.iter().zip(ids) {
++        place = (*id, left.min(run.characters));
++        if left < run.characters || (left == run.characters && !run.ends_line) {
++            break;
++        }
++        left -= run.characters;
++    }
+     accesskit::TextPosition {
+-        node: ids[run],
+-        character_index: index.saturating_sub(runs[run].start).min(runs[run].len()),
++        node: place.0,
++        character_index: place.1,
+     }
+ }
+ 
+@@ -347,10 +509,14 @@
+         runs.selection.unwrap().1
+     }
+ 
+-    fn texts(runs: &A11yTextRuns) -> Vec<&str> {
+-        runs.runs.iter().map(|run| run.text.as_str()).collect()
++    fn texts(runs: &A11yTextRuns) -> Vec<String> {
++        runs.runs.iter().map(Run::text).collect()
+     }
+ 
++    fn lengths(runs: &A11yTextRuns, run: usize) -> Vec<u8> {
++        runs.runs[run].node.borrow().character_lengths().to_vec()
++    }
++
+     fn at(runs: &A11yTextRuns, index: usize) -> (usize, usize) {
+         let ids: Vec<_> = (0..runs.runs.len() as u64).map(accesskit::NodeId).collect();
+         let p = position(&runs.runs, &ids, index);
+@@ -376,7 +542,7 @@
+     fn each_line_is_a_run_keeping_its_break() {
+         let runs = capture("ab\ncd\r\ne", (0, 0));
+         assert_eq!(texts(&runs), ["ab\n", "cd\r\n", "e"]);
+-        assert_eq!(runs.runs[1].character_lengths, [1, 1, 2]);
++        assert_eq!(lengths(&runs, 1), [1, 1, 2]);
+         // After a break the caret is at the next line's start.
+         assert_eq!(at(&runs, 3), (1, 0));
+         assert_eq!(at(&runs, 2), (0, 2));
+@@ -408,7 +574,7 @@
+         assert_eq!(runs.runs.len(), 3);
+         assert!(runs.runs[0].continues);
+         assert!(!runs.runs[1].continues);
+-        assert_eq!(runs.runs[1].text, "xxx\n");
++        assert_eq!(runs.runs[1].text(), "xxx\n");
+         // The end of a full run stays in it.
+         assert_eq!(at(&runs, RUN_CHARACTERS), (0, RUN_CHARACTERS));
+         assert_eq!(at(&runs, RUN_CHARACTERS + 4), (2, 0));
+@@ -424,8 +590,8 @@
+     #[test]
+     fn characters_are_grapheme_clusters() {
+         let runs = capture("a🎉\nğ", (0, 0));
+-        assert_eq!(runs.runs[0].character_lengths, [1, 4, 1]);
+-        assert_eq!(runs.runs[1].character_lengths, [2]);
++        assert_eq!(lengths(&runs, 0), [1, 4, 1]);
++        assert_eq!(lengths(&runs, 1), [2]);
+     }
+ 
+     #[test]
+@@ -436,14 +602,14 @@
+         let runs = capture(&text, (middle, middle));
+         // One run per line plus the empty last line after the trailing break.
+         assert_eq!(runs.runs.len(), lines + 1);
+-        assert_eq!(runs.runs[0].text, "line 0\n");
+-        assert_eq!(runs.runs[10_000].text, "line 10000\n");
+-        assert_eq!(runs.runs[lines - 1].text, format!("line {}\n", lines - 1));
++        assert_eq!(runs.runs[0].text(), "line 0\n");
++        assert_eq!(runs.runs[10_000].text(), "line 10000\n");
++        assert_eq!(runs.runs[lines - 1].text(), format!("line {}\n", lines - 1));
+         assert_eq!(at(&runs, 0), (0, 0));
+         assert_eq!(at(&runs, focus(&runs)), (10_000, 0));
+         assert_eq!(at(&runs, text.len()), (lines, 0));
+         // Words keep starting after whitespace across run boundaries.
+-        assert_eq!(runs.runs[1].word_starts, [0, 5]);
++        assert_eq!(runs.runs[1].node.borrow().word_starts(), [0, 5]);
+     }
+ 
+     #[test]
+@@ -451,8 +617,9 @@
+         let prefix = "界".repeat(3000);
+         let focus = prefix.len();
+         let text = Rope::from(format!("{prefix}here{}", "🦀".repeat(3000)));
+-        let runs = capture_excerpt(&text, (text.len(), focus), 16 * 1024, 1.).unwrap();
+-        let excerpt = runs.text();
++        let (excerpt, selection) = excerpt(&text, (text.len(), focus), 16 * 1024);
++        let runs = capture(&excerpt, selection);
++        assert_eq!(runs.text(), excerpt);
+         assert!(excerpt.len() <= MAX_ACCESSIBILITY_EXCERPT_BYTES);
+         assert!(excerpt.ends_with('🦀'));
+         let (anchor, focus) = runs.selection().unwrap();
+--- a/gpui-base/src/input/base/state.rs
++++ b/gpui-base/src/input/base/state.rs
+@@ -6182,7 +6182,7 @@
+                     && (window.is_a11y_active() || cfg!(feature = "test-support"))
+             })
+             .then(|| self.text.to_string());
+-        let text_runs = self.accessibility_text_runs(exposed_text.as_deref(), window);
++        let text_runs = self.accessibility_text_runs(exposed_text.as_deref(), window, cx);
+         if self._pending_update {
+             self.mode.update_highlighter::<M>(
+                 super::mode::HighlighterUpdate {

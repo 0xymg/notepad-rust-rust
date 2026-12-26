@@ -35,10 +35,16 @@ impl SaveMode {
     pub(super) fn write(
         self,
         mut target: Source,
-        text: &str,
+        text: &input::Rope,
+        classic_mac: bool,
         encoding: &str,
     ) -> Result<SaveResult, String> {
-        target.save_as_encoding(text, encoding)?;
+        if classic_mac {
+            let text = endings::for_disk(text.to_string(), true);
+            target.save_as_encoding(&text, encoding)?;
+        } else {
+            target.save_pieces(text.chunks(), encoding)?;
+        }
         Ok(if self == Self::Copy {
             SaveResult::Copy(target.path().to_owned())
         } else {
@@ -83,16 +89,14 @@ impl Tab {
     }
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[repr(C)]
 #[derive(Debug, PartialEq, Eq)]
-struct PrintRun {
-    start: u32,
-    length: u32,
-    rgb: u32,
+pub(super) struct PrintRun {
+    pub(super) start: u32,
+    pub(super) length: u32,
+    pub(super) rgb: u32,
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[cfg(any(feature = "syntax", test))]
 fn print_runs(
     text: &input::Rope,
@@ -132,6 +136,9 @@ fn print_runs(
     }
     out
 }
+
+#[cfg(target_os = "linux")]
+use linux::print as native;
 
 #[cfg(target_os = "macos")]
 mod native {
@@ -244,7 +251,6 @@ mod native {
 }
 
 impl Pad {
-    #[cfg(target_os = "macos")]
     pub(super) fn rename_file(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let peer_busy = self.peer_busy(cx);
         let tab = &mut self.tabs[self.active];
@@ -272,7 +278,10 @@ impl Pad {
             return;
         }
         let original = file.path().to_owned();
+        #[cfg(not(target_os = "linux"))]
         let dialog = native::rename_dialog(&tab.title);
+        #[cfg(target_os = "linux")]
+        let dialog = linux::rename(&tab.title, self.settings.prefs.turkish, w, cx);
         let editor = tab.editor.clone();
         tab.saving = true;
         self.writing_files = true;
@@ -367,7 +376,6 @@ impl Pad {
         .detach();
     }
 
-    #[cfg(target_os = "macos")]
     pub(super) fn output_document(
         &mut self,
         output: Output,
@@ -493,6 +501,12 @@ impl Pad {
                     {
                         Some("Printing cancelled because the active document changed.".into())
                     }
+                    #[cfg(target_os = "linux")]
+                    Ok(Some(data)) => {
+                        native::print(data, title.clone(), output == Output::Immediate, w, cx);
+                        None
+                    }
+                    #[cfg(not(target_os = "linux"))]
                     Ok(Some(data))
                         if !native::print(&data, &title, output == Output::Immediate) =>
                     {
@@ -510,7 +524,8 @@ impl Pad {
                         None
                     }
                     Err(error) => error,
-                    _ => None,
+                    #[cfg(not(target_os = "linux"))]
+                    Ok(Some(_)) => None,
                 };
                 if let Some(error) = error {
                     let _reply = w.prompt(
@@ -528,29 +543,6 @@ impl Pad {
     }
 }
 
-// Renaming in place, the system trash and printing go through AppKit.
-// Other platforms report the gap instead of silently ignoring the command.
-#[cfg(not(target_os = "macos"))]
-impl Pad {
-    fn macos_only(&mut self, action: &str, cx: &mut Context<Self>) {
-        self.status = format!("{action} is only available on macOS");
-        cx.notify();
-    }
-
-    pub(super) fn rename_file(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.macos_only("Rename", cx);
-    }
-
-    pub(super) fn trash_file(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.macos_only("Move to Trash", cx);
-    }
-
-    pub(super) fn output_document(&mut self, _: Output, _: &mut Window, cx: &mut Context<Self>) {
-        self.macos_only("Printing and PDF export", cx);
-    }
-}
-
-#[cfg(target_os = "macos")]
 fn output_text(text: &input::Rope, selection: Option<Vec<std::ops::Range<usize>>>) -> String {
     use std::fmt::Write;
     let Some(ranges) = selection else {
@@ -665,7 +657,6 @@ impl Pad {
         cx.notify();
     }
 
-    #[cfg(target_os = "macos")]
     pub(super) fn trash_file(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let tab = &self.tabs[self.active];
         if tab.read_only
@@ -753,6 +744,7 @@ impl Pad {
                         p.status = "Moved to Trash".into();
                     } else {
                         tab.file = None;
+                        tab.savepoint.unsaved(&mut tab.revision);
                         p.status = "Moved to Trash · new edits kept in this tab".into();
                     }
                     p.workspace.recent.retain(|entry| entry.path != path);
@@ -766,8 +758,24 @@ impl Pad {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn move_to_trash(file: &Source) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.path().symlink_metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file()
+        || meta.nlink() != 1
+        || meta.permissions().readonly()
+        || file.changed().map_err(|e| e.to_string())?
+    {
+        return Err("File changed or protected. Nothing moved.".into());
+    }
+    #[cfg(target_os = "linux")]
+    return rspad::linux::trash::put(file.path(), &meta);
+    #[cfg(not(target_os = "linux"))]
+    put_in_trash(file.path(), &meta)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn put_in_trash(path: &Path, meta: &std::fs::Metadata) -> Result<(), String> {
     use std::{
         ffi::{CString, c_char},
         os::unix::{ffi::OsStrExt, fs::MetadataExt},
@@ -781,15 +789,7 @@ fn move_to_trash(file: &Source) -> Result<(), String> {
             nanos: i64,
         ) -> i32;
     }
-    let meta = file.path().symlink_metadata().map_err(|e| e.to_string())?;
-    if !meta.is_file()
-        || meta.nlink() != 1
-        || meta.permissions().readonly()
-        || file.changed().map_err(|e| e.to_string())?
-    {
-        return Err("File changed or protected. Nothing moved.".into());
-    }
-    let path = CString::new(file.path().as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let path = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     // SAFETY: path lives for the full coordinated call and is never retained.
     match unsafe {
         nrr_trash_file(
@@ -828,10 +828,7 @@ mod tests {
             [(0, 2, 0xff0000), (3, 3, 0xff0000), (6, 1, 0xff0000)]
         );
     }
-    use super::SaveMode;
-    #[cfg(target_os = "macos")]
-    use super::native;
-    #[cfg(target_os = "macos")]
+    use super::{SaveMode, native};
     #[test]
     fn trash_rejects_stale_or_linked_files() {
         let dir = std::env::temp_dir().join(format!("nrr-trash-{}", std::process::id()));
@@ -858,7 +855,10 @@ mod tests {
         let (source, _) = Source::open(&original).unwrap();
         let path = dir.join("copy.txt");
         let copy = Source::new_utf8(&path).unwrap();
-        let result = SaveMode::Copy.write(copy, "Çığ\r\n", "UTF-16 LE").unwrap();
+        let text = crate::editor::input::Rope::from("Çığ\r\n");
+        let result = SaveMode::Copy
+            .write(copy, &text, false, "UTF-16 LE")
+            .unwrap();
         assert!(matches!(result, SaveResult::Copy(p) if p == path));
         let (saved, text) = Source::open(&path).unwrap();
         assert_eq!(saved.encoding(), "UTF-16 LE");
@@ -881,7 +881,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn output_does_not_leak_unselected_text() {
         let text = super::input::Rope::from("aİzmir\r\nskip🦀 end");
@@ -890,7 +889,6 @@ mod tests {
         assert_eq!(super::output_text(&text, None), text.to_string());
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn creates_pdf_from_unsaved_text() {
         let data = native::pdf(

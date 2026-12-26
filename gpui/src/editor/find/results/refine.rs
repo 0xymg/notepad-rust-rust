@@ -69,8 +69,8 @@ impl Document {
         let include = |n| !only_found || self.lines.contains(&n);
         let found = match self.contents {
             Contents::Buffer(rope) | Contents::Window(rope, _) => {
-                let text = rope.to_string();
-                query.try_hits_where(&text, 0..text.len(), limit, include, cancelled)?
+                let text = Buffer(rope);
+                query.try_hits_where(&text, 0..text.0.len(), limit, include, cancelled)?
             }
             Contents::Paged(source) => query.paged_where(&source, limit, include, cancelled)?,
             Contents::Disk => {
@@ -87,7 +87,7 @@ impl Document {
                 if source.page().is_some() {
                     query.paged_where(&source, limit, include, cancelled)?
                 } else {
-                    query.try_hits_where(&text, 0..text.len(), limit, include, cancelled)?
+                    query.try_hits_where(text.as_str(), 0..text.len(), limit, include, cancelled)?
                 }
             }
         };

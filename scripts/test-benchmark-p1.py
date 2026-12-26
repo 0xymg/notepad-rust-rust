@@ -27,10 +27,16 @@ class Startup(unittest.TestCase):
 
 class Runner(unittest.TestCase):
     def test_isolated_load_and_cleanup(self):
-        homes = []
+        homes, copies = [], []
 
         def fake_process(command, **kwargs):
             if command[0] == 'ditto':
+                command[2].mkdir()
+                return subprocess.CompletedProcess(command, 0)
+            if command[0] == p1['startup']['REGISTER']:
+                self.assertEqual(command[1], '-u')
+                self.assertTrue(command[2].is_dir())
+                copies.extend(command[2:])
                 return subprocess.CompletedProcess(command, 0)
             home = Path(kwargs['env']['HOME'])
             homes.append(home)
@@ -49,6 +55,7 @@ class Runner(unittest.TestCase):
             data = p1['startup']['run'](Path('NotepadRRCheck.app'), 440, None, workload=True)
         self.assertTrue(data['complete'])
         self.assertEqual(len(homes), 1)
+        self.assertEqual(copies, [homes[0] / 'NotepadRRCheck.app'])
         self.assertFalse(homes[0].exists())
 
 

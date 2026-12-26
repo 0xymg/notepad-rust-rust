@@ -1,6 +1,8 @@
 use super::*;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{Icon, Theme, tooltip::Tooltip};
+use rspad::recovery::preferences::Typeface;
+use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Colors {
@@ -72,6 +74,38 @@ impl Colors {
         }
     }
 }
+
+/// The size of the interface. A Linux window also holds its shadow.
+pub(super) fn viewport(w: &Window) -> Size<Pixels> {
+    let shadow = gpui_kit::component::window_paddings(w);
+    let outer = w.viewport_size();
+    size(
+        outer.width - shadow.left - shadow.right,
+        outer.height - shadow.top - shadow.bottom,
+    )
+}
+
+/// The family for the text of documents.
+pub(super) fn typeface(face: Typeface, cx: &App) -> SharedString {
+    #[cfg(target_os = "linux")]
+    return linux::typeface(face, cx);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = cx;
+        face.name().into()
+    }
+}
+
+/// Name a control as soon as the pointer reaches it. Rows of a list keep the
+/// usual pause, because a tooltip would cover the next rows.
+pub(super) trait Hint: StatefulInteractiveElement + Sized {
+    fn hint(self, text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        self.tooltip_show_delay(Duration::ZERO)
+            .tooltip(move |w, cx| Tooltip::new(text.clone()).build(w, cx))
+    }
+}
+impl<E: StatefulInteractiveElement> Hint for E {}
 
 fn icon(path: &'static str, size: f32) -> Icon {
     Icon::default().path(path).size(px(size))
@@ -307,6 +341,7 @@ impl Pad {
                             .max_w(px(174.))
                             .when(vertical, |s| s.min_w_0().flex_1())
                             .truncate()
+                            .tooltip_show_delay(Duration::ZERO)
                             .tooltip(switcher::peeker(tab, path, prefs.tab_preview))
                             .child(title.clone()),
                     )
@@ -440,7 +475,7 @@ impl Pad {
                 .flex()
                 .items_center()
                 .justify_center()
-                .tooltip(move |w, cx| Tooltip::new(title).build(w, cx))
+                .hint(title)
                 .hover(move |s| s.bg(rgb(line)))
                 .child(icon(path, 15.))
         };
@@ -520,6 +555,8 @@ impl Pad {
         cx.notify();
     }
 
+    // Position and messages on the left, the document and its format on the right.
+    // A narrow window drops them from left to right, up to the language.
     pub(super) fn status_bar(
         &self,
         colors: Colors,
@@ -541,7 +578,8 @@ impl Pad {
         pos.character = pos
             .character
             .saturating_add(state.nrr_virtual_columns() as u32);
-        let paged = tab.file.as_ref().and_then(Source::page).is_some();
+        let page = tab.file.as_ref().and_then(Source::page);
+        let locked = tab.read_only || tab.file.as_ref().is_some_and(Source::read_only_page);
         let prefs = self.settings.prefs;
         let tr = i18n::labels(prefs.turkish);
         let message = if tab.reading {
@@ -550,63 +588,34 @@ impl Pad {
             tr("Saving…")
         } else if let Some(warning) = &self.recovery.warning {
             warning
-        } else if self.status.is_empty() {
-            self.recovery.label()
-        } else {
+        } else if !self.status.is_empty() {
             &self.status
-        };
-        let message = i18n::message(message, prefs.turkish);
-        // Reserve room for wider cursor labels, the selection and read-only state.
-        let selected = state.selected_range();
-        let width = w.viewport_size().width
-            - px(if tab.read_only { 80. } else { 0. })
-            - px(if selected.is_empty() { 0. } else { 84. })
-            - px(if prefs.turkish { 70. } else { 0. })
-            - px(if paged { 52. } else { 0. });
-        let stats = || {
-            if let Some(page) = tab.file.as_ref().and_then(Source::page) {
-                format!(
-                    "{} {} / {}",
-                    tr("Byte"),
-                    page_status::disk_position(text, state.cursor(), tab.encoding(), page.start),
-                    page.size
-                )
-            } else {
-                format!(
-                    "{} {}    {} {}",
-                    tr("Length"),
-                    text.len_chars(),
-                    tr("Lines"),
-                    text.lines_len()
-                )
-            }
-        };
-        let mut cursor = if paged {
-            match self.page_status.first {
-                Some(first) => format!(
-                    "{} {}   {} {}",
-                    tr("Ln"),
-                    first + u64::from(pos.line),
-                    tr("Page Col"),
-                    pos.character + 1
-                ),
-                None => format!(
-                    "{} {}   {} {}",
-                    tr("Page Ln"),
-                    pos.line + 1,
-                    tr("Col"),
-                    pos.character + 1
-                ),
-            }
+        } else if self.recovery.ready() {
+            ""
         } else {
-            format!(
-                "{} {}   {} {}",
-                tr("Ln"),
-                pos.line + 1,
-                tr("Col"),
-                pos.character + 1
-            )
+            self.recovery.label()
         };
+        let message = i18n::message(message, prefs.turkish).to_owned();
+        let selected = state.selected_range();
+        // What is left of the window after a message and wider labels.
+        let width = viewport(w).width
+            - px(if message.is_empty() { 0. } else { 130. })
+            - px(if locked { 80. } else { 0. })
+            - px(if selected.is_empty() { 0. } else { 84. })
+            - px(if prefs.turkish { 40. } else { 0. })
+            - px(if page.is_some() { 52. } else { 0. });
+        let (row, column, first) = match (page, self.page_status.first) {
+            (None, _) => ("Ln", "Col", 1),
+            (Some(_), Some(first)) => ("Ln", "Page Col", first),
+            (Some(_), None) => ("Page Ln", "Col", 1),
+        };
+        let mut cursor = format!(
+            "{} {}, {} {}",
+            tr(row),
+            first + u64::from(pos.line),
+            tr(column),
+            pos.character + 1
+        );
         if !selected.is_empty() {
             let count = text.byte_to_char_idx(selected.end) - text.byte_to_char_idx(selected.start);
             cursor.push_str(&format!("   {} {count}", tr("Sel")));
@@ -614,8 +623,6 @@ impl Pad {
         let cell = || {
             div()
                 .flex_shrink_0()
-                .border_l_1()
-                .border_color(rgb(line))
                 .px_2()
                 .h(px(16.))
                 .flex()
@@ -637,16 +644,32 @@ impl Pad {
             .bg(rgb(soft))
             .flex()
             .items_center()
+            .px_1()
             .text_size(px(11.))
             .text_color(rgb(muted))
             .overflow_hidden()
-            .when(!self.panes.comparing() && width >= px(325.), |bar| {
-                bar.child(syntax::language_button(
-                    tab,
-                    syntax::label(&state.language_name(), prefs.turkish),
-                    width < px(760.),
-                    cx,
-                ))
+            .when(!self.panes.comparing(), |bar| {
+                bar.child(
+                    item("Go to line")
+                        .min_w_0()
+                        .flex_shrink(1.)
+                        .child(div().truncate().child(cursor))
+                        .hint(tr("Go to line  ⌘G"))
+                        .on_click(cx.listener(|p, _, w, cx| p.go_line(w, cx))),
+                )
+                .when_some(page.filter(|_| width >= px(700.)), |s, page| {
+                    s.child(cell().child(format!(
+                        "{} {} / {}",
+                        tr("Byte"),
+                        page_status::disk_position(
+                            text,
+                            state.cursor(),
+                            tab.encoding(),
+                            page.start
+                        ),
+                        page.size
+                    )))
+                })
             })
             .child(
                 div()
@@ -655,107 +678,102 @@ impl Pad {
                     .min_w_0()
                     .truncate()
                     .px_2()
-                    .tooltip({
-                        let full = message.to_owned();
-                        move |w, cx| Tooltip::new(full.clone()).build(w, cx)
-                    })
-                    .child(message.to_owned()),
+                    .when(!message.is_empty(), |s| {
+                        s.hint(message.clone()).child(message)
+                    }),
             )
-            .when(tab.read_only, |bar| {
-                bar.child(
-                    item("Read only")
-                        .child(if width < px(420.) {
-                            "RO"
-                        } else {
-                            tr("Read only")
-                        })
-                        .tooltip(move |w, cx| {
-                            Tooltip::new(tr("Allow editing this document")).build(w, cx)
-                        })
-                        .on_click(cx.listener(|p, _, _, cx| p.toggle_read_only(cx))),
-                )
-            })
             .when(!self.panes.comparing(), |bar| {
-                bar.when(width >= px(780.), |s| {
-                    s.child(
-                        item("Summary")
-                            .child(stats())
-                            .tooltip(move |w, cx| Tooltip::new(tr("Summary")).build(w, cx))
-                            .on_click(cx.listener(|p, _, w, cx| p.summary(w, cx))),
-                    )
-                })
-                .child(
-                    item("Go to line")
-                        .min_w_0()
-                        .flex_shrink(1.)
-                        .child(div().truncate().child(cursor))
-                        .tooltip(move |w, cx| Tooltip::new(tr("Go to line  ⌘G")).build(w, cx))
-                        .on_click(cx.listener(|p, _, w, cx| p.go_line(w, cx))),
-                )
-                .when(width >= px(960.), |s| {
-                    s.child(
-                        item("Indentation")
-                            .child(format!(
-                                "{} {}",
-                                if state.indent_tab_size().hard_tabs {
-                                    tr("Tabs")
-                                } else {
-                                    tr("Spaces")
-                                },
-                                state.indent_tab_size().tab_size
-                            ))
-                            .on_click(cx.listener(|p, _, w, cx| {
-                                p.open_settings(settings::Page::Indentation, w, cx)
-                            })),
-                    )
-                    .child(
-                        item("Word wrap")
-                            .child(if tab.wrap {
-                                tr("Wrap on")
-                            } else {
-                                tr("Wrap off")
-                            })
-                            .on_click(cx.listener(|p, _, w, cx| p.toggle_wrap(w, cx))),
-                    )
-                })
-                .when(width >= px(630.), |s| {
-                    s.child(
-                        cell()
-                            .id("eol")
-                            .child(if tab.classic_mac {
-                                "CR"
-                            } else if text.lines_len() < 2 && state.nrr_crlf() {
-                                "CRLF"
-                            } else {
-                                first_ending(text)
-                            })
-                            .tooltip(move |w, cx| {
-                                Tooltip::new(tr(
-                                    "Classic Mac output or first line ending in the loaded text",
-                                ))
-                                .build(w, cx)
-                            }),
-                    )
-                })
-                .when(width >= px(445.), |s| {
-                    s.child(cell().child(tab.encoding().to_owned()))
-                })
-                .when(width >= px(860.), |s| {
+                bar.when(width >= px(720.), |s| {
                     s.child(
                         item("Font size")
                             .child(format!("{} px", prefs.size))
+                            .hint(tr("Font size"))
                             .on_click(cx.listener(|p, _, w, cx| {
                                 p.open_settings(settings::Page::Style, w, cx)
                             })),
                     )
                 })
-                .when(width >= px(540.) || paged, |s| {
-                    s.child(cell().child(
-                        if tab.read_only || tab.file.as_ref().is_some_and(Source::read_only_page) {
-                            "RO"
-                        } else {
-                            "INS"
-                        },
+                .when(width >= px(660.) && page.is_none(), |s| {
+                    let (length, lines) = (text.len_chars(), text.lines_len());
+                    let label = format!("{} {length}, {} {lines}", tr("Length"), tr("Lines"));
+                    s.child(
+                        item("Summary")
+                            .aria_label(label.clone())
+                            .gap_1()
+                            .child(icon("icons/type.svg", 11.))
+                            .child(length.to_string())
+                            .child(icon("icons/text-align-start.svg", 11.).ml_1())
+                            .child(lines.to_string())
+                            .hint(label)
+                            .on_click(cx.listener(|p, _, w, cx| p.summary(w, cx))),
+                    )
+                })
+                .when(width >= px(520.), |s| {
+                    let tabs = state.indent_tab_size();
+                    s.child(
+                        item("Indentation")
+                            .child(format!(
+                                "{} {}",
+                                tr(if tabs.hard_tabs { "Tabs" } else { "Spaces" }),
+                                tabs.tab_size
+                            ))
+                            .hint(tr("Indentation"))
+                            .on_click(cx.listener(|p, _, w, cx| {
+                                p.open_settings(settings::Page::Indentation, w, cx)
+                            })),
+                    )
+                })
+                .when(width >= px(440.), |s| {
+                    s.child(
+                        item("Word wrap")
+                            .child(tr(if tab.wrap { "Wrap on" } else { "Wrap off" }))
+                            .hint(tr("Word wrap  ⌥⌘W"))
+                            .on_click(cx.listener(|p, _, w, cx| p.toggle_wrap(w, cx))),
+                    )
+                })
+                .when(width >= px(330.), |s| {
+                    s.child(
+                        cell()
+                            .id("eol")
+                            .child(if tab.classic_mac {
+                                "CR"
+                            } else if text.lines_len() > 1 || page.is_some() {
+                                first_ending(text)
+                            } else if state.nrr_crlf() {
+                                "CRLF"
+                            } else {
+                                "LF"
+                            })
+                            .hint(tr(
+                                "Classic Mac output or first line ending in the loaded text",
+                            )),
+                    )
+                })
+                .when(width >= px(290.), |s| {
+                    s.child(cell().child(tab.encoding().to_owned()))
+                })
+            })
+            .when(tab.read_only, |bar| {
+                bar.child(
+                    item("Read only")
+                        .child(tr("Read only"))
+                        .hint(tr("Allow editing this document"))
+                        .on_click(cx.listener(|p, _, _, cx| p.toggle_read_only(cx))),
+                )
+            })
+            .when(locked && !tab.read_only, |bar| {
+                bar.child(cell().child(tr("Read only")))
+            })
+            .when(!self.panes.comparing(), |bar| {
+                bar.when(!locked && width >= px(370.), |s| {
+                    s.child(cell().child("INS"))
+                })
+                .when(width >= px(240.), |s| {
+                    s.child(syntax::language_button(
+                        tab,
+                        syntax::label(&state.language_name(), prefs.turkish),
+                        width < px(760.),
+                        cx,
                     ))
                 })
             })

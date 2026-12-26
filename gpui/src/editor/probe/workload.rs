@@ -24,9 +24,12 @@ fn resident_bytes() -> Option<u64> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn resident_bytes() -> Option<u64> {
-    None
+    let pages = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: u64 = pages.split(' ').nth(1)?.parse().ok()?;
+    // SAFETY: the call has no preconditions.
+    Some(pages * u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?)
 }
 
 fn settle(w: &Window, frames: usize, next: impl FnOnce(&mut Window, &mut App) + 'static) {
@@ -41,18 +44,18 @@ fn settle(w: &Window, frames: usize, next: impl FnOnce(&mut Window, &mut App) + 
 
 pub(super) fn start(view: Entity<Pad>, w: &Window) {
     settle(w, 30, move |w, cx| {
-        if !view.read(cx).tabs.is_empty() || !w.is_window_active() {
-            eprintln!("Expected an active empty window");
+        if !view.read(cx).blank() || !w.is_window_active() {
+            eprintln!("Expected an active window with a blank document");
             return cx.quit();
         }
         let idle = resident_bytes();
-        view.update(cx, |pad, cx| pad.insert(None, String::new(), w, cx));
         let run = Run {
             view,
             rss: vec![idle],
             expected: String::with_capacity(EVENTS),
             typing: Vec::with_capacity(EVENTS),
             scroll: Vec::with_capacity(EVENTS),
+            work: vec![],
         };
         settle(w, 5, move |w, cx| run.type_key(w, cx));
     });
@@ -65,16 +68,22 @@ struct Run {
     expected: String,
     typing: Vec<(u128, u128)>,
     scroll: Vec<(u128, u128, f64)>,
+    // Instructions and redraws of the process at both ends of each series of events.
+    work: Vec<(u64, u32)>,
 }
 
 impl Run {
+    fn count(&mut self) {
+        self.work.push((open::usage().instructions, RENDERS.get()));
+    }
+
     fn type_key(mut self, w: &mut Window, cx: &mut App) {
         let pad = self.view.read(cx);
         let editor = pad.tabs[pad.active].editor.clone();
         if !w.is_window_active()
             || !editor.focus_handle(cx).is_focused(w)
             || pad.tabs.len() != 1
-            || editor.read(cx).text().to_string() != self.expected
+            || *editor.read(cx).text() != self.expected
         {
             eprintln!(
                 "Lost focus or unexpected editor contents after {} keys",
@@ -82,7 +91,11 @@ impl Run {
             );
             return cx.quit();
         }
+        if self.typing.is_empty() {
+            self.count();
+        }
         if self.typing.len() == EVENTS {
+            self.count();
             self.rss.push(resident_bytes());
             self.view.update(cx, |pad, cx| {
                 for _ in 1..TABS {
@@ -145,10 +158,14 @@ impl Run {
             eprintln!("Lost large document focus");
             return cx.quit();
         }
+        if self.scroll.is_empty() {
+            self.count();
+        }
         if self.scroll.len() == EVENTS {
+            self.count();
             self.rss.push(resident_bytes());
             let result = json!({
-                "rss_bytes":self.rss, "tabs_before_file": TABS,
+                "rss_bytes":self.rss, "tabs_before_file": TABS, "work": self.work,
                 "file_ready_us":open_us, "typing":self.typing, "scroll":self.scroll,
             });
             std::fs::write(crate::test_dir().join("workload.json"), result.to_string())

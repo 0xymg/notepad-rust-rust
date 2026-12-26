@@ -278,7 +278,11 @@ impl Pad {
         self.prepare_tool(w, cx);
         let command = cx.new(|cx| {
             InputState::new(w, cx)
-                .placeholder("/usr/bin/open -R $(FULL_CURRENT_PATH)")
+                .placeholder(if cfg!(target_os = "macos") {
+                    "/usr/bin/open -R $(FULL_CURRENT_PATH)"
+                } else {
+                    "/usr/bin/xdg-open $(CURRENT_DIRECTORY)"
+                })
                 .default_value(value)
         });
         command.focus_handle(cx).focus(w, cx);
@@ -414,7 +418,7 @@ impl Pad {
                 && let Some(path) = path.to_str()
                 && let Ok(quoted) = shlex::try_quote(path)
             {
-                let value = if path.ends_with(".app") {
+                let value = if cfg!(target_os = "macos") && path.ends_with(".app") {
                     format!("/usr/bin/open -a {quoted}")
                 } else {
                     quoted.into_owned()

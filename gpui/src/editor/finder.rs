@@ -2,6 +2,7 @@
 use super::*;
 use async_channel::Receiver;
 use rspad::cli::Item;
+#[cfg(not(target_os = "linux"))]
 use url::Url;
 
 #[cfg(target_os = "macos")]
@@ -24,22 +25,16 @@ pub(crate) fn startup_check() {
     unsafe { nrr_startup_check() }
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn extension_enabled() -> bool {
-    #[cfg(target_os = "macos")]
     // SAFETY: the Finder Sync status query runs on the AppKit main thread.
-    unsafe {
-        nrr_finder_enabled() != 0
-    }
-    #[cfg(not(target_os = "macos"))]
-    false
+    unsafe { nrr_finder_enabled() != 0 }
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn manage_extension() {
-    #[cfg(target_os = "macos")]
     // SAFETY: settings actions run on the AppKit main thread.
-    unsafe {
-        nrr_manage_finder()
-    }
+    unsafe { nrr_manage_finder() }
 }
 
 // Packaging and Preferences share the same registry. The user's language
@@ -59,18 +54,15 @@ pub(crate) fn associations(definitions: &[UserLanguage]) -> std::collections::BT
     entries
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn manage_associations(definitions: &[UserLanguage]) {
-    #[cfg(target_os = "macos")]
-    {
-        let data = serde_json::to_vec(&associations(definitions)).expect("string map");
-        // SAFETY: the AppKit sheet decodes the JSON synchronously on the main
-        // thread and retains only its own dictionary.
-        unsafe { nrr_manage_associations(data.as_ptr(), data.len()) }
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = definitions;
+    let data = serde_json::to_vec(&associations(definitions)).expect("string map");
+    // SAFETY: the AppKit sheet decodes the JSON synchronously on the main
+    // thread and retains only its own dictionary.
+    unsafe { nrr_manage_associations(data.as_ptr(), data.len()) }
 }
 
+#[cfg(not(target_os = "linux"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Template {
     Text,
@@ -78,6 +70,7 @@ pub(crate) enum Template {
     Blank,
 }
 
+#[cfg(not(target_os = "linux"))]
 impl Template {
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -106,11 +99,20 @@ impl Template {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Request {
+    #[cfg(not(target_os = "linux"))]
     Cli(String),
+    #[cfg(not(target_os = "linux"))]
     Open(Vec<PathBuf>),
+    #[cfg(not(target_os = "linux"))]
     New(Template, PathBuf),
+    // What this process was started for, and what later ones were.
+    #[cfg(target_os = "linux")]
+    Start(rspad::linux::instance::Message),
+    #[cfg(target_os = "linux")]
+    Delivery(rspad::linux::instance::Delivery),
 }
 
+#[cfg(not(target_os = "linux"))]
 fn parse(raw: &str) -> Option<Request> {
     if let Some(id) = raw.strip_prefix("nrr-open://cli/") {
         return rspad::cli::valid_id(id).then(|| Request::Cli(id.to_owned()));
@@ -151,6 +153,7 @@ fn parse(raw: &str) -> Option<Request> {
 
 // Batch only within one Launch Services delivery. Never combine independent
 // gestures, new-file prompts or CLI invocations.
+#[cfg(not(target_os = "linux"))]
 fn deliveries(requests: impl IntoIterator<Item = Request>) -> Vec<Request> {
     let mut groups = Vec::new();
     for request in requests {
@@ -202,6 +205,14 @@ fn selection(raw: &str) -> Vec<PathBuf> {
     requests
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn listen(start: linux::Start) -> Receiver<Request> {
+    let (sender, receiver) = async_channel::unbounded();
+    linux::listen(start, sender);
+    receiver
+}
+
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn listen(app: &Application) -> Receiver<Request> {
     let (sender, receiver) = async_channel::unbounded();
     let files: Vec<_> = std::env::args_os()
@@ -291,7 +302,8 @@ impl Pad {
         match item {
             Item::Text(text) => {
                 self.insert(None, text, w, cx);
-                self.tabs[self.active].revision += 1;
+                let tab = &mut self.tabs[self.active];
+                tab.savepoint.unsaved(&mut tab.revision);
                 self.schedule(cx);
                 cx.notify();
             }
@@ -386,6 +398,7 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_os = "linux"))]
     use super::{PathBuf, Request, Template, parse};
     #[test]
     fn file_associations_follow_language_detection() {
@@ -411,6 +424,7 @@ mod tests {
         assert_eq!(updated["custom-ext"], "Custom");
     }
 
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn cli_urls_only_accept_request_ids() {
         let id = "request-0123456789ABCDEFGHIJKLMN";
@@ -426,6 +440,7 @@ mod tests {
             assert!(parse(&format!("nrr-open://cli/{bad}")).is_none());
         }
     }
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn local_paths_decode_once() {
         assert_eq!(
@@ -452,6 +467,7 @@ mod tests {
             assert_eq!(parse(url), None);
         }
     }
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn finder_batches_keep_order_and_respect_command_boundaries() {
         let open = |paths: &[&str]| Request::Open(paths.iter().map(PathBuf::from).collect());
@@ -476,6 +492,7 @@ mod tests {
         );
         assert!(super::deliveries([open(&[])]).is_empty());
     }
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn new_files_never_replace_existing_content() {
         let dir = std::env::temp_dir().join(format!("nrr-templates-{}", std::process::id()));

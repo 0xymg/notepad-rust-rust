@@ -10,12 +10,13 @@ team=$2
 cd "$(dirname "$0")/.."
 name=$(cat PRODUCT_NAME)
 file=$(basename "$image")
-if [[ ! $file =~ ^NotepadRR-([0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?)-([1-9][0-9]*)-arm64-notarized\.dmg$ ]]; then
+if [[ ! $file =~ ^NotepadRR-([0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?)-([1-9][0-9]*)-(arm64|x86_64)-notarized\.dmg$ ]]; then
     echo "Unexpected release filename $file" >&2
     exit 1
 fi
 version=${BASH_REMATCH[1]}
 build=${BASH_REMATCH[3]}
+arch=${BASH_REMATCH[4]}
 expected=$(cat "$image.sha256")
 actual=$(cd "$(dirname "$image")" && shasum -a 256 "$file")
 [[ $actual == "$expected" ]] || { echo "Checksum mismatch for $file" >&2; exit 1; }
@@ -38,6 +39,6 @@ trap cleanup EXIT
 hdiutil attach "$image" -readonly -nobrowse -noautoopen -mountpoint "$mountdir"
 mounted=1
 [[ "$(readlink "$mountdir/Applications")" == /Applications ]]
-python3 scripts/verify-bundle.py "$mountdir/$name.app" "$version" "$build" --team "$team"
+python3 scripts/verify-bundle.py "$mountdir/$name.app" "$version" "$build" --team "$team" --arch "$arch"
 spctl --assess --type execute --verbose=2 "$mountdir/$name.app"
 echo "Verified $file and its contents"

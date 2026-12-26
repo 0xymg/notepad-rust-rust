@@ -1,6 +1,6 @@
 # Editor guide
 
-NotepadRR runs on Apple Silicon with macOS 14 or newer. Both app builds use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle displays **NotepadRR** and uses **nrr** as its short name. The app identifier is `me.ymg.notepadrr`.
+NotepadRR runs on Apple Silicon and Intel Macs with macOS 14 or newer, and on [Linux](#linux). This guide names the menus and keys of a Mac. Both app builds use the single line in [PRODUCT_NAME](../PRODUCT_NAME). To rename the app, edit that line, quit the previous build and rebuild the desired bundle. The executable, menus and window titles follow the new name. The GPUI bundle displays **NotepadRR** and uses **nrr** as its short name. The app identifier is `me.ymg.notepadrr`.
 
 Before switching from `notepad-rust-rust.app`, save any unsaved tabs, quit the old app and disable its Finder extension to prevent duplicate menus. Install `NotepadRR.app` and enable its extension separately. The new app starts with fresh settings and session storage. Your previous profile stays on disk. If you used the old app as your default editor, select NotepadRR again.
 
@@ -12,7 +12,7 @@ If you see **Discard and Quit**, local recovery could not save your edits. Cance
 
 ### Terminal command
 
-Move **NotepadRR.app** to `/Applications` or `~/Applications`, then open it. Starting with RC2, NotepadRR creates a link at `~/.local/bin/nrr` on first launch. This step skips existing commands found in the app’s PATH, `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`. It leaves shell startup files alone. Removing the link after setup keeps it uninstalled.
+Homebrew links `nrr` when it installs the app. Without Homebrew, move **NotepadRR.app** to `/Applications` or `~/Applications`, then open it. Starting with RC2, NotepadRR creates a link at `~/.local/bin/nrr` on first launch. This step skips existing commands found in the app’s PATH, `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`. It leaves shell startup files alone. Removing the link after setup keeps it uninstalled.
 
 On RC1, or to reinstall, choose **Settings → Install nrr Command…** or run `/Applications/NotepadRR.app/Contents/MacOS/NotepadRR --cli --install`. Check with `command -v nrr` and `nrr --version`. If needed, add `export PATH="$HOME/.local/bin:$PATH"` to your shell startup file and open a new Terminal window.
 
@@ -34,6 +34,38 @@ Use `-n` or `--new-window` with any open command. A file already open in another
 git diff | nrr -
 nrr --new-window --goto 42 gpui/src/main.rs
 ```
+
+## Linux
+
+NotepadRR runs on Wayland and X11 desktops with glibc 2.35 or later, such as Ubuntu 22.04, Debian 12 and Fedora 36. It draws with Vulkan or OpenGL ES. Without a graphics driver, as in some virtual machines, it draws in software. Vulkan software drivers are in `mesa-vulkan-drivers`.
+
+- **Debian and Ubuntu:** install the package from the [release](https://github.com/0xymg/notepadrr/releases) with `sudo apt install ./NotepadRR-VERSION-linux-ARCH.deb`. It includes the `nrr` command.
+- **Fedora and openSUSE:** run `sudo dnf install ./NotepadRR-VERSION-linux-ARCH.rpm`. On openSUSE, use `sudo zypper install --allow-unsigned-rpm` with the same file.
+- **Homebrew:** run `brew install 0xymg/tap/notepadrr`.
+- **Other distributions:** make the AppImage executable and run it. For the `nrr` command, choose **Settings → Install nrr Command…** and keep the AppImage where it is.
+
+Ctrl takes the place of ⌘ and ⌃, and Alt that of ⌥. The menus and the Shortcut Mapper show the keys of your system. Some differ because desktops use them for themselves or have another custom.
+
+| Command | Mac | Linux |
+| --- | --- | --- |
+| Replace | ⌥⌘F | Ctrl+H |
+| Redo | ⇧⌘Z | Ctrl+Y or Ctrl+Shift+Z |
+| Choose a language | ⌥⌘L | Ctrl+Alt+Shift+L |
+| Compare the two editors | ⌥⌘D | Ctrl+Alt+Shift+D |
+| Cycle through signatures | ⌥⌘↑ and ⌥⌘↓ | Ctrl+Shift+Up and Ctrl+Shift+Down |
+| Find (Volatile) | ⌃⌥F3 | No default, set one in the Shortcut Mapper |
+| Full screen | Green button | F11 |
+
+Other differences from the Mac:
+
+- Settings, sessions and recovered text are in `~/.local/share/notepadrr`, or in the folder of that name below `XDG_DATA_HOME`.
+- There is one running editor for each user. Files from the file manager, `notepadrr` or `nrr` open in its active window. **Preferences → Multi-Instance & Date** can send them to a new one.
+- The dialogs to open, save and print come from the desktop through `xdg-desktop-portal` and its backend, such as `xdg-desktop-portal-gtk`. Install them if NotepadRR reports that a dialog is unavailable. **Print Now** needs `lp` from CUPS.
+- PDFs and printouts use DejaVu Sans Mono, Noto Sans Mono, Liberation Mono or DejaVu Sans.
+- Your desktop decides which application opens a type of file. Choose NotepadRR in its settings, or right-click a file in the file manager and choose **Open With**. There are no counterparts to the Finder menus and Quick Look.
+- **Always on Top** works on X11. Wayland leaves it to the menu of the title bar.
+- The update check needs `curl` or `wget` and offers the AppImage for your processor. Packages come with their own updates.
+- Emoji are black and white if DejaVu Sans is installed.
 
 ## Checksums
 
@@ -69,13 +101,17 @@ To keep a command, give it a unique name and click **Save**. It appears in the *
 
 ## Welcome and tabs
 
-Close the last tab with **⌘W** or its close button to return to the welcome screen. You can open a file or folder, pick one of the five most recent files, or reopen a closed file with **⇧⌘T**. The welcome screen also appears at launch when there are no documents to restore.
+NotepadRR starts with your previous tabs or, if there are none, with a blank text document ready for typing. A file you open next takes the place of that document unless you have edited it.
+
+Close the last tab with **⌘W** or its close button to go to the welcome screen. You can open a file or folder, pick one of the five most recent files, or reopen a closed file with **⇧⌘T**. A new window also starts with the welcome screen.
 
 Double-click the empty part of the tab bar, including on the welcome screen, to create a plain text tab. **New File**, **⌘N** and **+** do the same thing. The suggested name is `Untitled 1.txt`, then `Untitled 2.txt` and so on. Choose a location and name when you save. The double-click preference for closing a document applies only to the tab itself.
 
 With the Document Switcher enabled, hold **Control** and press **Tab** to preview a different document. Release Control to switch or press **Esc** to cancel. Switching the list to tab order and canceling a preview preserves the order of your recent documents.
 
-As you narrow the window, the status bar hides secondary fields to keep the cursor position visible. Use the **Language** menu if the language button is hidden. In Find and Replace, tabs wrap onto another row and you can scroll sideways to reach the action buttons.
+The status bar shows the line, column and selection on the left, followed by messages. On the right are the font size, the length and line count behind their icons, indentation, word wrap, line ending, encoding, **INS** or **Read only**, and the language. As you narrow the window, it hides these from left to right and keeps the cursor position. Use the **Language** menu if the language button is hidden. In Find and Replace, tabs wrap onto another row and you can scroll sideways to reach the action buttons.
+
+Buttons, tabs and the status bar show their tooltip at once. Rows in side panels and result lists wait until the pointer rests, so that a tooltip does not cover the next row.
 
 ## Saving, renaming and printing
 
@@ -122,11 +158,13 @@ Enable **Print formfeed as page break** to treat U+000C as a page boundary. An i
 
 Once preferences load on each launch, NotepadRR checks the latest public release on GitHub over HTTPS. The request contains no document text, file paths or account credentials. Editing and session recovery continue while the request runs. Automatic checks stay quiet unless a newer eligible version is available. Regular builds follow stable releases. An RC build checks the 30 most recent releases for a newer stable version or a later candidate with the same major, minor and patch numbers. For example, 1.0.0-rc.1 can offer 1.0.0-rc.2 and 1.0.0. It ignores 1.1.0-rc.1.
 
-Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings → Check for Updates…** inside the window to see the result. If a check is already running, the command shows its progress. Choose **Retry** after a connection error, **View Release** to open the matching GitHub page, or **Dismiss** to close the banner. Download and installation are manual.
+Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings → Check for Updates…** inside the window to see the result. If a check is already running, the command shows its progress. Choose **Retry** after a connection error, **View Release** to open the matching GitHub page, or **Dismiss** to close the banner. Download and installation are manual. If you installed NotepadRR with Homebrew, run `brew upgrade notepadrr` instead. It quits the editor, replaces the app and keeps your tabs and unsaved text.
 
 If the list contains only betas or candidates for another version, a manual RC check reports that no compatible release was found. If a newer release lacks its Mac installer or checksum, wait for the upload to finish and choose **Retry**. Neither case interrupts startup.
 
-For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.47` and upload both `NotepadRR-0.9.47-68-arm64-notarized.dmg` and the matching `.dmg.sha256` file, substituting the release version and build number. The checker waits for a nonempty uploaded pair with the same build and version. Local and intermediate signed images do not trigger a banner. This checks availability only. Verify the downloaded image separately. The checker accepts tags with or without a leading `v` and ignores drafts. Mark a candidate such as `v1.0.0-rc.1` as a prerelease on GitHub. Publish a stable version with a matching numeric tag and the prerelease flag off. The Releases button provides a manual link if the check fails or no release exists. Pushing a commit or a tag alone does not trigger a notification.
+For maintainers, publish a full [GitHub Release](https://github.com/0xymg/notepadrr/releases) with a version tag such as `v0.9.47` and upload both `NotepadRR-0.9.47-68-arm64-notarized.dmg` and the matching `.dmg.sha256` file, substituting the release version and build number. Upload the same pair ending in `-x86_64-notarized.dmg` for Intel Macs. For Linux, upload everything that [`scripts/package-linux.sh`](#building-linux-packages) writes for both processors. The editor there looks for its AppImage and the checksum. The checker waits for a nonempty uploaded pair with the same build and version for the processor it was built for. Local and intermediate signed images do not trigger a banner. This checks availability only. Verify the downloaded image separately. The checker accepts tags with or without a leading `v` and ignores drafts. Mark a candidate such as `v1.0.0-rc.1` as a prerelease on GitHub. Publish a stable version with a matching numeric tag and the prerelease flag off. The Releases button provides a manual link if the check fails or no release exists. Pushing a commit or a tag alone does not trigger a notification.
+
+Then raise `version` and every `sha256` in the [Homebrew tap](https://github.com/0xymg/homebrew-tap/blob/main/Casks/notepadrr.rb), so that `brew upgrade` finds the release. Publish the Debian and RPM packages in [their repositories](#building-linux-packages).
 
 ## Finder integration
 
@@ -134,7 +172,7 @@ The Finder extension includes the editor's built-in filename extensions. It chec
 
 If shortcuts disappear after an upgrade, run `python3 scripts/check-installation.py` from the project directory in Terminal. Optionally pass the installed app path. The check verifies the bundle and reports the preferred Finder and Quick Look registrations and any additional copies. It changes no settings. A connection error leaves registration unverified.
 
-To check a specific installation, run `python3 scripts/check-installation.py --expect 1.0.0-rc.2 82` with the release and build you copied. The check stops if a different build is installed. It also reports an outdated extension version when PlugInKit supplies one. A second registration alone is informational if the correct copy is preferred.
+To check a specific installation, run `python3 scripts/check-installation.py --expect 1.0.0-rc.3 83` with the release and build you copied. The check stops if a different build is installed. It also reports an outdated extension version when PlugInKit supplies one. A second registration alone is informational if the correct copy is preferred.
 
 If you open NotepadRR from its disk image, a read-only volume or a temporary macOS App Translocation folder, choose **Continue Editing** to use the editor. You can search file associations and see current defaults. To change them or configure Finder, copy the app to Applications, quit the temporary copy, eject the installer and open the installed copy.
 
@@ -144,7 +182,7 @@ If the preferred path starts with `/Volumes/NotepadRR`, macOS selected the copy 
 2. If the menus are still missing, open **System Settings → General → Login Items & Extensions → By App** and click ⓘ beside **NotepadRR**. Switch **File Provider** off and back on, then click **Done**. Earlier versions may call it **Finder**. Leave Quick Look enabled.
 3. Run the check again. Right-click a folder background for **New File** and a single TXT or CSV for **Open with NotepadRR**. Press Space on a text file to check the preview.
 
-Run `scripts/package-dmg.sh` to create the Apple Silicon disk image. Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the app and both extensions are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
+Run `scripts/package-dmg.sh` to create a disk image for the processor of your Mac, or [name the other one](#building-for-another-processor). Drag the app onto the Applications shortcut, eject the disk image and start the installed app. By default the app and both extensions are locally signed. For distribution, see [Notarizing a release](#notarizing-a-release).
 
 On first launch from Applications after installing or upgrading to 0.9.13, NotepadRR requests the plain text association from macOS once. If Finder shortcuts are enabled and NotepadRR is already your default text editor, the setup sheet stays hidden, even on first launch. Otherwise **Welcome to NotepadRR** introduces two independent settings.
 
@@ -200,6 +238,8 @@ Use a Mac with one valid **Developer ID Application** identity and its private k
 
 ```sh
 scripts/notarize.sh TEAM_ID
+# The image for Intel Macs
+NRR_ARCH=x86_64 scripts/notarize.sh TEAM_ID
 # To use a different existing notarytool keychain profile
 scripts/notarize.sh TEAM_ID PROFILE_NAME
 # Reuse a trusted local build that passed the checks below
@@ -242,18 +282,40 @@ For a fresh machine, run the following once before packaging. The fetch uses reg
 ```sh
 xcodebuild -downloadComponent MetalToolchain
 xcrun metal --version
-cargo fetch --manifest-path gpui/Cargo.toml --target aarch64-apple-darwin
+cargo fetch --manifest-path gpui/Cargo.toml --target "$(rustc --print host-tuple)" --target x86_64-unknown-linux-gnu
 scripts/gpui.sh build
 ```
 
-The manifest pins GPUI Kit to exactly 1.0.0. It supplies Editor and EditorState through GPUI Component 1.0.0 and uses GPUI 0.3.0. The stable Rust build uses disposable copies of gpui, gpui_platform_apple, gpui_platform_macos, gpui-base and gpui-component under `target/gpui-compat`. The staged gpui-base reconnects editor events after a tab move and mirrors edits into the second view. The staged gpui-component exposes both highlighter factories. The build script supplies a GraphQL query, enables the correct EJS and ERB injections and handles heading colors for Syntect. The script substitutes stable equivalents for DropGuard and map_or_default and precompiles shaders with Metal. The registry sources and GPUI Kit remain unchanged. Use scripts/gpui.sh for GPUI builds, tests and Clippy so Cargo uses these overrides.
+The lockfile and the overrides describe macOS and Linux together. That is why the fetch names a target of the other system, too.
+
+The manifest pins GPUI Kit to exactly 1.0.0. It supplies Editor and EditorState through GPUI Component 1.0.0 and uses GPUI 0.3.0. The stable Rust build uses disposable copies of gpui, gpui_platform_apple, gpui_platform_macos, gpui_platform_linux, gpui-base and gpui-component under `target/gpui-compat`. The staged gpui-base reconnects editor events after a tab move and mirrors edits into the second view. The staged gpui-component exposes both highlighter factories. The build script supplies a GraphQL query, enables the correct EJS and ERB injections and handles heading colors for Syntect. The script substitutes stable equivalents for DropGuard and map_or_default and precompiles shaders with Metal. The registry sources and GPUI Kit remain unchanged. Use scripts/gpui.sh for GPUI builds, tests and Clippy so Cargo uses these overrides.
 
 For an existing checkout with the generated overrides, fetch new dependencies with the checked-in lockfile. Version 0.8.0 locks `cc` to 1.2.67 to satisfy both Tree-sitter and the SQL grammar.
 
 ```sh
-cargo fetch --locked --manifest-path gpui/Cargo.toml --config "$PWD/target/gpui-compat/config.toml" --target aarch64-apple-darwin
+cargo fetch --locked --manifest-path gpui/Cargo.toml --config "$PWD/target/gpui-compat/config.toml" --target "$(rustc --print host-tuple)" --target x86_64-unknown-linux-gnu
 scripts/gpui.sh test --locked
 ```
+
+### Building for another processor
+
+Apple Silicon and Intel Macs have separate builds, so nobody downloads code for a processor they do not have. The scripts build for the Mac they run on. To build for Intel Macs on Apple Silicon, install the Rust library and the dependencies for that target once. Rosetta runs the result.
+
+```sh
+softwareupdate --install-rosetta
+rustup target add x86_64-apple-darwin
+cargo fetch --locked --manifest-path gpui/Cargo.toml --config "$PWD/target/gpui-compat/config.toml" --target x86_64-apple-darwin
+```
+
+Then set `NRR_ARCH` to `x86_64` for the packaging scripts. The app goes to `dist/gpui-x86_64`.
+
+```sh
+NRR_ARCH=x86_64 scripts/package-dmg.sh
+scripts/gpui.sh test --locked --target x86_64-apple-darwin
+NRR_TEST_APP=dist/gpui-x86_64/NotepadRR.app scripts/test-finder.sh
+```
+
+Rosetta checks the code but not the graphics driver. Try a release on an Intel Mac before publishing it.
 
 By default the build uses a staged offline cache if `target/gpui-cargo/registry/index` exists. To use the standard Cargo cache after fetching there, run `CARGO_HOME="$HOME/.cargo" scripts/package-gpui.sh`.
 
@@ -266,6 +328,49 @@ The first window prepares Metal pipelines in parallel with AppKit startup. If th
 - With draft recovery on, the editor schedules a checkpoint after 750 ms of inactivity or, by default, five seconds of continuous edits. **Preferences → Backup** lets you set the continuous editing interval to 1, 5, 10, 30 or 60 seconds. Quitting with ⌘Q or closing the last window flushes the current state. Closing a dirty tab and choosing Discard removes that draft. Keep a saved copy of important work. A crash can lose changes since the last completed write.
 - Restoring a draft retains its original encoding and on-disk revision. If another program changed the file, use Save As for whole documents. For ranges, see the precautions below. Unmodified tabs reopen from disk. A second process cannot write the same recovery profile.
 - UTF-8 and BOM-marked UTF-16 files of 10 MiB or more and files with lines reaching 256 KiB use a read-only viewer with 64 KiB pages. Use ⌘[ and ⌘] for previous and next, ⇧⌘B and ⇧⌘E for first and last. The gutter uses the loaded text. Choose Current page only in Find to restrict a search. Use File → Reload from Disk after an external change.
+
+### Building Linux packages
+
+First [build the editor](../README.md#build-on-linux) on the oldest system that should run the packages. They need its version of glibc or a later one. The releases come from Ubuntu 22.04, where the packages need these tools:
+
+```sh
+sudo apt install curl desktop-file-utils dpkg-dev librsvg2-bin patchelf rpm squashfs-tools
+scripts/package-linux.sh
+```
+
+The script writes a Debian package, an RPM package, an AppImage and their checksums to `dist`. It downloads the [AppImage runtime](https://github.com/AppImage/type2-runtime) and verifies it. The AppImage has its own copies of the keyboard libraries of X11, which some Wayland desktops lack.
+
+To build for another processor, set `NRR_ARCH` to `x86_64` or `arm64`. That takes its Rust target, C compiler and libraries, on arm64 for example:
+
+```sh
+rustup target add x86_64-unknown-linux-gnu
+sudo dpkg --add-architecture amd64 # and an apt source for amd64
+sudo apt install gcc-x86-64-linux-gnu libfontconfig-dev:amd64 libxcb1-dev:amd64 libxkbcommon-x11-dev:amd64
+cargo fetch --locked --manifest-path gpui/Cargo.toml --config "$PWD/target/gpui-compat/config.toml" --target x86_64-unknown-linux-gnu
+NRR_ARCH=x86_64 scripts/package-linux.sh
+```
+
+`scripts/package-linux.sh --diagnostics` builds a separate copy for tests, which keeps its data beside the program.
+
+`scripts/linux-repository.sh` turns the packages into repositories for `apt`, `dnf` and `zypper`, signed with your GPG key. It needs `apt-utils`, `createrepo-c`, `gpg` and `rpm`. Give it the name of the key, the address where people will find the folder, a new folder and the packages:
+
+```sh
+scripts/linux-repository.sh KEY https://0xymg.github.io/linux-packages target/linux-repository dist/NotepadRR-*-linux-*.{deb,rpm}
+```
+
+A web server can offer the folder as it is. It has one file for each kind of system: `notepadrr.sources` belongs in `/etc/apt/sources.list.d` and `notepadrr.repo` in `/etc/yum.repos.d`, or give its address to `zypper addrepo`.
+
+The releases are in [linux-packages](https://github.com/0xymg/linux-packages). Its branch `gh-pages` is the website. To publish a version, replace the folder there. The branch keeps a single commit, as the packages of a version take about 75 MB:
+
+```sh
+git clone --branch gh-pages https://github.com/0xymg/linux-packages.git target/linux-packages
+cd target/linux-packages
+rm -rf apt rpm
+cp -R ../linux-repository/. .
+git add --all
+git commit --amend --no-edit
+git push --force
+```
 
 ### Monitoring and large files
 
@@ -328,7 +433,7 @@ Open **Settings → Preferences…**. Buttons and checkboxes take effect immedia
 | MISC. | Set automatic file reload and scroll behavior, Control-Tab ordering, tab previews, confirmation before Save All and the updater proxy. |
 | Context Menus | Toggle commands and use the arrows to reorder them. At least one command stays in each menu. Reset the editor or tab menu independently. Invalid lists revert to their own defaults. The Finder extension has separate menus. |
 
-**File → Open in Default Viewer** checks whether NotepadRR itself owns the file type. **View → Launch in Browser** offers Safari, Chrome, Firefox, Edge and Brave. Both commands require a saved, unchanged tab. They pass a local file URL to macOS. The status bar distinguishes a missing browser, a missing default viewer and a file type already assigned to NotepadRR. With automatic reload off, the editor can accept a metadata-only update to a clean, regular UTF-8 file up to 10 MiB after verifying the file identity, modification time and exact bytes. Modified tabs keep the normal conflict warning.
+**File → Open in Default Viewer** checks whether NotepadRR itself owns the file type. **View → Launch in Browser** offers Safari, Chrome, Firefox, Edge and Brave. On Linux, Chromium takes the place of Safari. Both commands require a saved, unchanged tab. They pass a local file URL to the system. The status bar distinguishes a missing browser, a missing default viewer and a file type already assigned to NotepadRR. With automatic reload off, the editor can accept a metadata-only update to a clean, regular UTF-8 file up to 10 MiB after verifying the file identity, modification time and exact bytes. Modified tabs keep the normal conflict warning.
 
 **Format → Random Case** changes the selection or the current line when there is no selection. A changed result uses one editor replacement. The command leaves punctuation and emoji in place. Choose **Settings → Edit Context Menus…** to add it to the editor menu.
 
@@ -362,7 +467,7 @@ In HTML and XML, move the caret into a tag to see the matching tag. Enable **Hig
 | Editor font | Menlo, Monaco, Courier | Menlo |
 | Font size | 10–32 px | 13 px |
 | Indentation | Spaces or tabs, width 1–16, language overrides, smart indentation | 4 spaces with smart indentation |
-| Editing 1 | Caret width 1–4 px, steady or 250–1000 ms blink, wrap alignment, scroll beyond last line, virtual space | 1 px, 500 ms, alignment and scrolling on, virtual space off |
+| Editing 1 | Caret width 1–4 px, steady or 250–1000 ms blink that rests after ten seconds without input, wrap alignment, scroll beyond last line, virtual space | 1 px, 500 ms, alignment and scrolling on, virtual space off |
 | Margins/Border/Edge | Indent guides, line numbers and a vertical guide at columns 1–512 | Indent guides and line numbers on, vertical guide off |
 | Whitespace marks | Show or hide | Hide |
 
@@ -372,7 +477,7 @@ In **Indentation**, choose **Default settings** to set the fallback. Select a bu
 
 **Tab Bar → Multi-line** shows up to three rows before scrolling. **Vertical** puts a strip to the left of each editor group. Disable the Control-Tab popup to switch immediately in tab order. Disable previews to show just the path on hover.
 
-The tab bar scrolls to the selected tab. Hover over a filename for its path and up to nine lines around the caret from the loaded text. Hold Control and press Tab or Shift-Tab to cycle through recently used documents. Release Control to switch or press Escape to cancel. A dot replaces the document icon for unsaved changes. Click the position in the status bar to go to a line, the language to choose a highlighting mode, or the wrap indicator to toggle wrapping for the active tab. The indentation and size indicators open Indentation and Style Configurator. The line ending indicator reports the first break in the loaded text. For a blank tab, CR or CRLF indicates the selected format. A dash means no break was found and Enter uses LF. Narrow windows hide secondary controls. The menu commands stay available.
+The tab bar scrolls to the selected tab. Hover over a filename for its path and up to nine lines around the caret from the loaded text. Hold Control and press Tab or Shift-Tab to cycle through recently used documents. Release Control to switch or press Escape to cancel. A dot replaces the document icon for unsaved changes. Click the position in the status bar to go to a line, the language to choose a highlighting mode, or the wrap indicator to toggle wrapping for the active tab. The indentation and size indicators open Indentation and Style Configurator. The line ending indicator reports the first break in the loaded text. In a document without breaks it names the one that Enter inserts. A dash means that a page of a large file has none.
 
 ### Language tools in 0.9.4
 
@@ -420,7 +525,7 @@ Declaration support varies by language. The panel extracts syntax-tree declarati
 
 ### Syntax highlighting
 
-The Language menu and the lower-left dropdown offer 171 languages and formats in 17 alphabetical groups. Click or right-click the language in the status bar to open the dropdown. Language → Search Languages… (⌥⌘L) opens a floating search field. Search by language, extension or filename, then press Return for the first match or click a language. Escape closes the picker. Choose Plain Text to turn highlighting off for the tab, or Automatic to resume detection. A dot after the language marks a manual choice. The choice follows the tab through Save As and local session recovery.
+The Language menu and the lower-right dropdown offer 171 languages and formats in 17 alphabetical groups. Click or right-click the language in the status bar to open the dropdown. Language → Search Languages… (⌥⌘L) opens a floating search field. Search by language, extension or filename, then press Return for the first match or click a language. Escape closes the picker. Choose Plain Text to turn highlighting off for the tab, or Automatic to resume detection. A dot after the language marks a manual choice. The choice follows the tab through Save As and local session recovery.
 
 Automatic detection checks filenames such as `Cargo.lock`, `Gemfile`, `.bashrc`, `.env.local`, `Dockerfile.dev` and `CMakeLists.txt`, then extensions. If neither matches, it checks the beginning of the file for XML, SVG, PHP, Git diffs and interpreter lines such as `#!/usr/bin/env python3`. Detection runs on open, save and reload. Unknown formats and read-only paged files use plain text.
 
@@ -546,6 +651,8 @@ Click a header to sort ascending, click again for descending and a third time to
 In windows narrower than 600 points, the search fields sit above the options and action buttons. In wider windows the buttons stay on the right. Use Tab or Shift-Tab to move between search inputs. In Find in Files the order is Find what, Replace with, Filters and Directory. Find in Projects skips Directory. Replace cycles between the two text fields.
 
 Press **⌘F** for Find, **⌥⌘F** for Replace or **⇧⌘F** for Advanced Find. All three open the same movable panel. Switch tabs to keep the current search text. Drag its title bar to reveal the match underneath. Escape closes the panel.
+
+The match a search selects is highlighted in yellow. It stays visible while you type in a search field or go through the results, until you move the caret or select something else.
 
 The arrows beside Find, Replace, Filters and Directory recall up to 20 entries per field, each up to 8 KiB. History is shared between windows in memory and cleared when you quit. Use the transfer menu to swap the fields or copy text in either direction. Turn on **Two find buttons** for separate backward and forward buttons. With **Transparency** enabled, set opacity from 20% to 100%.
 
@@ -772,7 +879,7 @@ scripts/gpui.sh clippy --locked --all-targets -- -D warnings
 
 The remaining sections describe the earlier AppKit build with bundle ID `me.ymg.notepadrr.appkit`.
 
-From this directory, with full Xcode, stable Rust 1.95 and Python 3 installed, run the following. On a new machine with an empty registry cache, first run `cargo fetch --locked --target aarch64-apple-darwin` with internet access.
+From this directory, with full Xcode, stable Rust 1.95 and Python 3 installed, run the following. On a new machine with an empty registry cache, first run `cargo fetch --locked --target "$(rustc --print host-tuple)"` with internet access.
 
 ```sh
 scripts/build.sh

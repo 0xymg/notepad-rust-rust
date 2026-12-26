@@ -1,7 +1,7 @@
 //! Commands shared by the native menu, window menu and Shortcut Mapper.
 use super::*;
 use rspad::encoding::markup;
-use rspad::search::{Mode, Query};
+use rspad::search::{Mode, Query, Text};
 use std::ops::Range;
 use std::path::Path;
 
@@ -105,12 +105,16 @@ fn path_list<'a>(
 }
 
 fn selection_match(
-    text: &str,
+    text: &(impl Text + ?Sized),
     selected: Range<usize>,
     backward: bool,
     (case, word, wrap): (bool, bool, bool),
 ) -> Result<Option<Range<usize>>, String> {
-    let needle = text.get(selected.clone()).ok_or("Selection changed")?;
+    if !text.covers(&selected) {
+        return Err("Selection changed".into());
+    }
+    let mut needle = String::new();
+    let needle = text.read(selected.clone(), &mut needle);
     let query = Query::new(needle, Mode::Literal, case, word)?;
     Ok(query
         .step(text, selected.clone(), backward, wrap, false, || false)?
@@ -257,7 +261,7 @@ impl Pad {
             (false, false, true)
         };
         let job = cx.background_spawn(async move {
-            selection_match(&text.to_string(), selected, backward, options)
+            selection_match(&find::Buffer(text), selected, backward, options)
         });
         cx.spawn_in(w, async move |view, cx| {
             let result = job.await;
@@ -283,7 +287,7 @@ impl Pad {
                             range.start < original.start
                         };
                         editor.update(cx, |state, cx| {
-                            state.set_selected_range_with_direction(range, backward, cx);
+                            state.nrr_select_found(range, backward, cx);
                             state.focus(w, cx);
                         });
                         pad.status = if wrapped {
@@ -323,7 +327,11 @@ impl Pad {
         let editor = tab.editor.clone();
         let rev = tab.revision;
         let range = editor.read(cx).selected_range();
-        let response = native::stamp(kind, self.settings.prefs.reverse_date);
+        let prefs = self.settings.prefs;
+        #[cfg(not(target_os = "linux"))]
+        let response = native::stamp(kind, prefs.reverse_date);
+        #[cfg(target_os = "linux")]
+        let response = linux::stamp(kind, prefs.reverse_date, prefs.turkish, w, cx);
         cx.spawn_in(w, async move |view, cx| {
             let Ok(Some(value)) = response.recv().await else {
                 return;
@@ -351,7 +359,7 @@ impl Pad {
         if !self.can_insert_once(cx) {
             self.status = "Use one selection in an editable document".into();
         } else {
-            match paste_value(native::read(format), format) {
+            match paste_value(native::read(format, cx), format) {
                 Err(msg) => self.status = msg.into(),
                 Ok((text, hex)) => {
                     self.insert_utility_text(text, w, cx);
@@ -380,7 +388,7 @@ impl Pad {
         let bytes = selected_bytes(content, op);
         match bytes {
             Err(msg) => self.status = msg.into(),
-            Ok(data) if native::copy(&data) => {
+            Ok(data) if native::copy(&data, cx) => {
                 if op == Binary::Cut {
                     self.insert_utility_text("", w, cx);
                 }
@@ -392,8 +400,12 @@ impl Pad {
     }
 }
 
+#[cfg(target_os = "linux")]
+use linux::clipboard as native;
+
+#[cfg(not(target_os = "linux"))]
 mod native {
-    use super::{Format, Stamp};
+    use super::{App, Format, Stamp};
     use std::ffi::{CStr, c_char, c_void};
     unsafe extern "C" {
         fn nrr_copy_binary(bytes: *const u8, count: usize) -> i32;
@@ -409,12 +421,12 @@ mod native {
         );
     }
 
-    pub(super) fn copy(bytes: &[u8]) -> bool {
+    pub(super) fn copy(bytes: &[u8], _: &mut App) -> bool {
         // AppKit copies bytes before returning.
         unsafe { nrr_copy_binary(bytes.as_ptr(), bytes.len()) != 0 }
     }
 
-    pub(super) fn read(format: Format) -> Vec<u8> {
+    pub(super) fn read(format: Format, _: &App) -> Vec<u8> {
         extern "C" fn reply(context: *mut c_void, data: *const u8, len: usize) {
             if !data.is_null() && len <= super::MAX_BYTES {
                 // Both the vector and the pasteboard data live through this synchronous callback.

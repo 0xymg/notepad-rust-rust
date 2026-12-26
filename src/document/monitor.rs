@@ -163,6 +163,9 @@ impl Tail {
                 .map_err(|e| io::Error::other(e.to_string()))?;
             files::page_lines(&decoded).unwrap_or(decoded)
         };
+        // A log may keep growing. Pair the counter with this snapshot only if it has not.
+        let generation = files::generation(&file)
+            .filter(|_| files::verify_open(&file, &path, &stamp, "Log changed").is_ok());
         let count = size.div_ceil(files::PAGE as u64).max(1);
         let page = Page {
             index: count - 1,
@@ -176,6 +179,7 @@ impl Tail {
             source: Source {
                 path,
                 stamp,
+                generation,
                 encoding: encoding.into(),
                 page: Some(page),
                 bom: Some(bom as u8),

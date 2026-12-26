@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare two diagnostic bundles on the same desktop with disposable profiles."""
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -12,6 +13,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+REGISTER = ('/System/Library/Frameworks/CoreServices.framework/Frameworks/'
+            'LaunchServices.framework/Support/lsregister')
 read_samples = runpy.run_path(str(ROOT / 'scripts/gpui-probe.py'))['read_samples']
 
 
@@ -19,6 +22,20 @@ def target_dir():
     directory = ROOT / 'target'
     directory.mkdir(exist_ok=True)
     return directory
+
+
+@contextlib.contextmanager
+def app_folder():
+    """A folder for the copies of one run.
+
+    macOS keeps deleted applications in its list, and two thousand of them
+    doubled the launch time.
+    """
+    with tempfile.TemporaryDirectory(prefix='test-gpui-', dir=target_dir()) as folder:
+        try:
+            yield folder
+        finally:
+            subprocess.run([REGISTER, '-u', *Path(folder).glob('*.app')], capture_output=True)
 
 
 def check_bundle(path):
@@ -84,7 +101,7 @@ def layout_ms(stderr, row):
 
 
 def run(bundle, width, report, *, prefetch=False, workload=False, layout=False):
-    with tempfile.TemporaryDirectory(prefix='test-gpui-', dir=target_dir()) as d:
+    with app_folder() as d:
         folder = Path(d)
         copy = folder / bundle.name
         subprocess.run(['ditto', bundle, copy], check=True)

@@ -600,14 +600,21 @@ impl Pad {
         cx: &mut Context<Self>,
     ) {
         // A full replacement stretches every intersecting range to the entire new buffer.
-        if event.edits().iter().any(|(edit, after)| {
-            edit.start_byte == 0 && edit.old_end_byte != 0 && edit.new_end_byte == after.len()
-        }) && let Some(tab) = self.tabs.iter().find(|tab| tab.editor.entity_id() == id)
+        if !event.nrr_bulk()
+            && event.edits().iter().any(|(edit, after)| {
+                edit.start_byte == 0 && edit.old_end_byte != 0 && edit.new_end_byte == after.len()
+            })
+            && let Some(tab) = self.tabs.iter().find(|tab| tab.editor.entity_id() == id)
         {
             tab.highlights.clear_for_buffer_replacement(cx);
         }
-        if let Some(mirror) = self.panes.mirror_for(id) {
-            mirror.update(cx, |mirror, cx| mirror.nrr_mirror(event, w, cx));
+        if let Some(view) = self.panes.clones.iter().find(|view| view.source == id) {
+            view.mirror
+                .update(cx, |mirror, cx| mirror.nrr_mirror(event, w, cx));
+            if event.nrr_bulk() {
+                // The other view saw one edit, so its ranges have to come from the first.
+                view.highlights.outdate();
+            }
         }
     }
 
@@ -774,7 +781,7 @@ impl Pad {
                 let tr = i18n::labels(self.settings.prefs.turkish);
                 let read_only = tab.read_only
                     || inactive(side).is_some()
-                    || tab.file.as_ref().and_then(Source::page).is_some();
+                    || tab.file.as_ref().is_some_and(Source::read_only_page);
                 let state = state.downgrade();
                 editor = editor.context_menu(move |menu, _, cx| {
                     let selected = state
@@ -800,7 +807,7 @@ impl Pad {
                 .readonly(
                     tab.read_only
                         || inactive(side).is_some()
-                        || tab.file.as_ref().and_then(Source::page).is_some(),
+                        || tab.file.as_ref().is_some_and(Source::read_only_page),
                 )
                 .bordered(false)
                 .aria_label(if i == self.active && inactive(side).is_none() {
@@ -808,7 +815,7 @@ impl Pad {
                 } else {
                     "Other document"
                 })
-                .font_family(self.settings.prefs.font.name())
+                .font_family(chrome::typeface(self.settings.prefs.font, cx))
                 .text_size(px(self.views.sizes[side]
                     .unwrap_or(self.settings.prefs.size)
                     .into()))

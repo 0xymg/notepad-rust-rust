@@ -2,6 +2,29 @@
 
 [Download NotepadRR](https://github.com/0xymg/notepadrr/releases) · [Roadmap](ROADMAP.md)
 
+## 1.0.0-rc.3
+
+- NotepadRR runs on Linux with Wayland or X11, as a Debian or RPM package or an AppImage for arm64 and x86_64. The [guide](docs/guide.md#linux) lists the differences from the Mac.
+- NotepadRR runs on Intel Macs with macOS 14 or later. They have their own disk image, and each app only offers updates for its own processor.
+- NotepadRR starts with a blank text document when there are no tabs to restore. The welcome screen still appears in a new window and after you close the last tab.
+- The status bar has the line and column on the left and the document details on the right. Length and line count have icons instead of labels, and messages appear only when there is something to say.
+- Buttons, tabs and the status bar show their tooltips without a delay.
+- The match a search selects is highlighted in yellow, also while the search field has the focus.
+- An idle window needs about 30 MB instead of 130 MB and almost no processor time. To allow that, the caret stops blinking and stays visible after ten seconds without input.
+- Opening a file from Finder or changing its tags no longer reports that it changed on disk, and large files can still be switched to full editing afterwards.
+- Typing works after **Edit range** in files above 128 MB. The editor stayed read-only there.
+- Undoing every change clears the unsaved mark, so closing the document no longer asks to save it.
+- Large files need much less memory. A 100 MB file peaks at about 250 MB in full editing instead of 690, and a file with ten million empty lines at 130 MB instead of 1,900. Closing the last document now frees its memory.
+- Find Next in a 100 MB document takes a few milliseconds and no extra memory. Before, every search copied the whole text first.
+- **Replace All** no longer rebuilds the document. In a 100 MB file it needs about 20 MB of extra memory instead of 490. Undo and Redo are faster too, and **Undo** brings back the selection.
+- Turning on word wrap in a 100 MB file takes 0.8 seconds instead of 1.2 and less than half the memory.
+- Saving a UTF-8 or UTF-16 document no longer copies its text in memory. Keeping and restoring unsaved documents needs less memory as well.
+- Opening a TypeScript, Swift, Kotlin, Ruby or Rust file no longer stops the window for up to a tenth of a second, and typing right after opening such a file is several times faster.
+- Colors in SCSS, PHP, R, reStructuredText and many other languages appear several times faster, and typing colors only the lines that change. A 1 MB style sheet takes about 1.3 seconds of processor time instead of 10.5.
+- Typing draws the window once for each key instead of twice.
+- Typing in files up to 1 MB stays fast while VoiceOver or another accessibility tool is running.
+- A statement such as `x++ /* note */` no longer freezes the editor in Vue, JSP, ASP, Twig, CFML, QML, Slim and Textile files.
+
 ## 1.0.0-rc.2
 
 - Run `nrr` to open NotepadRR or bring it forward. Run `nrr .` to open the current folder in the workspace without adding a blank tab.

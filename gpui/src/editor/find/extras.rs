@@ -73,36 +73,31 @@ fn code_points(set: CharacterSet, start: &str, end: &str) -> Result<(u32, u32), 
 }
 
 fn character_step(
-    text: &str,
+    text: &input::Rope,
     selection: Range<usize>,
     (low, high): (u32, u32),
     backward: bool,
     wrap: bool,
     cancelled: impl Fn() -> bool,
 ) -> Option<Range<usize>> {
-    let find = |chars: &mut dyn Iterator<Item = (usize, char)>, base| {
-        chars.take_while(|_| !cancelled()).find_map(|(offset, ch)| {
-            (low..=high)
-                .contains(&(ch as u32))
-                .then(|| base + offset..base + offset + ch.len_utf8())
-        })
+    let find = |part: Range<usize>| {
+        let chars = text.slice(part.clone());
+        let mut chars = if backward {
+            chars.char_indices_at(part.len()).reversed()
+        } else {
+            chars.char_indices()
+        }
+        .take_while(|_| !cancelled());
+        let (offset, ch) = chars.find(|(_, ch)| (low..=high).contains(&(*ch as u32)))?;
+        let start = part.start + offset;
+        Some(start..start + ch.len_utf8())
     };
-    if backward {
-        find(&mut text[..selection.start].char_indices().rev(), 0).or_else(|| {
-            wrap.then(|| {
-                find(
-                    &mut text[selection.start..].char_indices().rev(),
-                    selection.start,
-                )
-            })
-            .flatten()
-        })
+    let (near, far) = if backward {
+        (0..selection.start, selection.start..text.len())
     } else {
-        find(&mut text[selection.end..].char_indices(), selection.end).or_else(|| {
-            wrap.then(|| find(&mut text[..selection.end].char_indices(), 0))
-                .flatten()
-        })
-    }
+        (selection.end..text.len(), 0..selection.end)
+    };
+    find(near).or_else(|| wrap.then(|| find(far)).flatten())
 }
 
 impl Pad {
@@ -207,7 +202,7 @@ impl Pad {
             .map(|p| (p.index, p.extra_pages));
         cx.notify();
         let task = cx.background_spawn(async move {
-            let text = text.to_string();
+            let text = Buffer(text);
             let cancelled = || check.load(Ordering::Relaxed);
             match search {
                 ExtraQuery::Incremental(term, case, all) => {
@@ -215,13 +210,13 @@ impl Pad {
                     let next =
                         query.step(&text, origin.clone(), backward, wrap, false, cancelled)?;
                     let highlights = all.then(|| {
-                        query.matching_ranges(&text, 0..text.len(), styles::LIMIT, cancelled)
+                        query.matching_ranges(&text, 0..text.0.len(), styles::LIMIT, cancelled)
                     });
                     Ok((next, highlights, origin))
                 }
                 ExtraQuery::Character(points) => {
                     let next =
-                        character_step(&text, origin.clone(), points, backward, wrap, cancelled);
+                        character_step(&text.0, origin.clone(), points, backward, wrap, cancelled);
                     Ok::<_, String>((next, None, origin))
                 }
             }
@@ -261,7 +256,7 @@ impl Pad {
                             let focus = panel.extra.as_ref().map(|extra| extra.focus().clone());
                             tab.editor.update(cx, |state, cx| {
                                 state.set_selection_focus(focus, cx);
-                                state.set_selected_range_with_direction(next, backward, cx)
+                                state.nrr_select_found(next, backward, cx)
                             });
                             match (&panel.extra, highlights) {
                                 (Some(Extra::Incremental { preview, .. }), Some(Ok(ranges))) => {
@@ -303,7 +298,7 @@ enum ExtraQuery {
 
 #[cfg(test)]
 mod tests {
-    use super::{CharacterSet, character_step, code_points};
+    use super::{CharacterSet, character_step, code_points, input::Rope};
 
     #[test]
     fn decimal_character_ranges_include_supplementary_code_points() {
@@ -313,7 +308,7 @@ mod tests {
         );
         assert!(code_points(CharacterSet::Custom, "200", "10").is_err());
         assert!(code_points(CharacterSet::Custom, "0", "1114112").is_err());
-        let text = "a😀b¿";
+        let text = &Rope::from("a😀b¿");
         assert_eq!(
             character_step(text, 0..0, (128, 0x10ffff), false, false, || false),
             Some(1..5)

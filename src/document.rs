@@ -25,6 +25,9 @@ pub struct Page {
 pub struct Source {
     path: PathBuf,
     stamp: String,
+    /// The volume's data revision for the same bytes as the stamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<u32>,
     encoding: String,
     #[serde(default)]
     page: Option<Page>,
@@ -53,6 +56,7 @@ impl Source {
         Ok(Self {
             path,
             stamp: String::new(),
+            generation: None,
             encoding: "UTF-8".into(),
             page: None,
             bom: None,
@@ -150,6 +154,9 @@ impl Source {
 
     /// Promote the exact revision or open a bounded range for larger files.
     pub fn edit_large_file(&self) -> Result<(Self, String, usize), String> {
+        if let Some(current) = self.metadata_only_change() {
+            return current.edit_large_file();
+        }
         let page = self.page.ok_or("The file is already editable")?;
         if page.size > LARGE_EDIT_LIMIT || self.editing_window() {
             return self.edit_window(page);
@@ -162,6 +169,59 @@ impl Source {
         )?;
         let offset = source.text_offset(&text, page.start)?;
         Ok((source, text, offset))
+    }
+
+    /// Like [`Self::edit_large_file`], but hands the text over in pieces so the
+    /// caller can build its buffer without a second copy of the document.
+    /// Discard the pieces when this fails.
+    pub fn edit_large_file_into(
+        &self,
+        sink: &mut dyn FnMut(&str),
+    ) -> Result<(Self, usize), String> {
+        if let Some(current) = self.metadata_only_change() {
+            return current.edit_large_file_into(sink);
+        }
+        let page = self.page.ok_or("The file is already editable")?;
+        if page.size > LARGE_EDIT_LIMIT || self.editing_window() {
+            let (source, text, offset) = self.edit_window(page)?;
+            sink(&text);
+            return Ok((source, offset));
+        }
+        let target = page
+            .start
+            .checked_sub(self.content_start() as u64)
+            .ok_or("Offset is inside the byte order mark")?;
+        let wide = Utf16::for_encoding(self.encoding()).is_some();
+        // Disk bytes and text bytes before the current piece.
+        let (mut disk, mut seen) = (0, 0);
+        let mut offset = (target == 0).then_some(0);
+        let mut place = |text: &str| {
+            if offset.is_none() && !wide {
+                let index = target.checked_sub(seen as u64).map(|left| left as usize);
+                offset = index
+                    .filter(|&index| text.is_char_boundary(index))
+                    .map(|index| seen + index);
+            } else if offset.is_none() {
+                for (index, ch) in text.char_indices() {
+                    if disk >= target {
+                        break;
+                    }
+                    disk += (ch.len_utf16() * 2) as u64;
+                    if disk == target {
+                        offset = Some(seen + index + ch.len_utf8());
+                    }
+                }
+            }
+            seen += text.len();
+            sink(text);
+        };
+        let (source, _) = Self::load(
+            &self.path,
+            OpenMode::EditLargeInto(&mut place),
+            self.legacy_hint(),
+            Some(&self.stamp),
+        )?;
+        Ok((source, offset.ok_or("Choose a character boundary")?))
     }
 
     pub fn reload(&self, hint: &str) -> Result<(Self, String), String> {
@@ -254,6 +314,46 @@ impl Source {
         Ok(files::version(&self.path.metadata()?) != self.stamp)
     }
 
+    /// Adopt a new stamp after a change to attributes or permissions alone.
+    /// This never reads the document, so it also covers paged and unsaved tabs.
+    ///
+    /// The modification time must match too. The counter alone lags behind a
+    /// writer that syncs a live memory mapping, which does advance that time.
+    pub fn metadata_only_change(&self) -> Option<Self> {
+        let expected = self.generation?;
+        let file = files::open_regular(&self.path).ok()?;
+        let stamp = files::version(&file.metadata().ok()?);
+        if stamp == self.stamp || !files::same_content_fields(&stamp, &self.stamp) {
+            return None;
+        }
+        // Check the counter between two identical stamps.
+        if files::generation(&file) != Some(expected) {
+            return None;
+        }
+        files::verify_open(&file, &self.path, &stamp, "File changed").ok()?;
+        Some(Self {
+            stamp,
+            ..self.clone()
+        })
+    }
+
+    fn adopt_metadata_change(&mut self) {
+        if let Some(current) = self.metadata_only_change() {
+            *self = current;
+        }
+    }
+
+    /// Name the bytes just written. Another writer may already have replaced them.
+    fn adopt_saved(&mut self, info: &serde_json::Value) -> Result<(), String> {
+        self.stamp = info["stamp"].as_str().ok_or("Missing revision")?.into();
+        self.generation = files::open_regular(&self.path).ok().and_then(|file| {
+            let generation = files::generation(&file)?;
+            files::verify_open(&file, &self.path, &self.stamp, "File changed").ok()?;
+            Some(generation)
+        });
+        Ok(())
+    }
+
     /// Launch Services may update last-used metadata on an otherwise unchanged file.
     /// Only advance the stamp after checking the exact bytes of a clean UTF-8 buffer.
     pub fn refreshed_metadata(&self, buffer: impl FnOnce() -> String) -> Option<Self> {
@@ -266,8 +366,7 @@ impl Source {
             return None;
         }
         let stamp = files::version(&meta);
-        // Keep device, inode, length and both mtime fields. Only ctime may differ.
-        if stamp == self.stamp || !stamp.split(':').take(5).eq(self.stamp.split(':').take(5)) {
+        if stamp == self.stamp || !files::same_content_fields(&stamp, &self.stamp) {
             return None;
         }
         let mut file = fs::File::options()
@@ -345,6 +444,9 @@ impl Source {
     }
 
     pub fn read_page(&self, index: u64) -> Result<(Self, String), String> {
+        if let Some(current) = self.metadata_only_change() {
+            return current.read_page(index);
+        }
         let page = self.page.ok_or("Not a paged file")?;
         if index >= page.count {
             return Err("Page out of bounds".into());
@@ -488,7 +590,7 @@ impl Source {
         expected: Option<&str>,
     ) -> Result<(Self, String), String> {
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
-        let large_edit = matches!(mode, OpenMode::EditLarge);
+        let large_edit = matches!(mode, OpenMode::EditLarge | OpenMode::EditLargeInto(_));
         let index = match mode {
             OpenMode::Page(offset) => offset / files::PAGE as u64,
             _ => 0,
@@ -505,6 +607,7 @@ impl Source {
             path,
             page,
             stamp: data.stamp,
+            generation: data.generation,
             encoding: data.encoding,
             bom: Some(data.bom as u8),
             large_edit,
@@ -515,19 +618,21 @@ impl Source {
     }
 
     /// Move only the saved file. The editor keeps its own unsaved buffer.
-    #[cfg(target_os = "macos")]
     pub fn rename(&mut self, name: &str) -> Result<(), String> {
-        use std::{ffi::CString, fs, os::unix::ffi::OsStrExt};
-        if name.trim().is_empty() || name.contains(['/', ':', '\0']) || matches!(name, "." | "..") {
+        use std::fs;
+        // The Finder shows a colon as a slash. Elsewhere it is an ordinary character.
+        let colon = cfg!(target_os = "macos") && name.contains(':');
+        if name.trim().is_empty()
+            || colon
+            || name.contains(['/', '\0'])
+            || matches!(name, "." | "..")
+        {
             return Err("Enter a filename without a path.".into());
         }
         let target = self.path.with_file_name(name);
         if target == self.path {
             return Ok(());
         }
-        let cpath = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string());
-        let from = cpath(&self.path)?;
-        let to = cpath(&target)?;
         use std::os::unix::fs::OpenOptionsExt;
         let file = fs::File::options()
             .read(true)
@@ -541,10 +646,7 @@ impl Source {
         {
             return Err("The file is protected, linked or changed on disk.".into());
         }
-        // SAFETY: both paths are live C strings. RENAME_EXCL atomically refuses
-        // a competing destination even if it appeared after the dialog closed.
-        if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } != 0 {
-            let error = std::io::Error::last_os_error();
+        if let Err(error) = rename_exclusive(&self.path, &target) {
             return Err(if error.kind() == std::io::ErrorKind::AlreadyExists {
                 "That filename is already in use.".into()
             } else {
@@ -571,50 +673,100 @@ impl Source {
     }
 
     pub fn save_as_encoding(&mut self, text: &str, encoding: &str) -> Result<(), String> {
+        self.save_pieces(std::iter::once(text), encoding)
+    }
+
+    /// Save a text that comes in pieces. In a Unicode encoding a document is
+    /// written piece by piece and never exists as a whole in memory.
+    pub fn save_pieces<'a>(
+        &mut self,
+        pieces: impl Iterator<Item = &'a str> + Clone,
+        encoding: &str,
+    ) -> Result<(), String> {
+        self.adopt_metadata_change();
         if self.page.is_some() {
-            return self.save_window(text, encoding);
+            return self.save_window(&pieces.collect::<String>(), encoding);
         }
-        let utf16 = Utf16::for_encoding(encoding).is_some();
         let bom = match encoding {
             "UTF-8 BOM" => 3,
             "UTF-16 LE" | "UTF-16 BE" if encoding != self.encoding || self.bom != Some(0) => 2,
             _ => 0,
         };
         if self.large_edit {
-            if text.len() > files::EDITABLE_TEXT {
+            let len = pieces.clone().map(str::len).sum::<usize>();
+            if len > files::EDITABLE_TEXT {
                 return Err("Large-file edits exceed the 192 MiB text limit".into());
             }
-            if !utf16 && !matches!(encoding, "UTF-8" | "UTF-8 BOM") {
+            if !files::is_unicode(encoding) {
                 return Err("Large-file editing requires UTF-8 or UTF-16".into());
             }
-            let size = if utf16 {
-                text.encode_utf16().count() * 2
+            let size = if Utf16::for_encoding(encoding).is_some() {
+                let units = pieces.clone().map(|piece| piece.encode_utf16().count());
+                units.sum::<usize>() * 2
             } else {
-                text.len()
+                len
             };
             if (size + bom as usize) as u64 > LARGE_EDIT_LIMIT {
                 return Err("Editable mode is limited to 128 MiB on disk".into());
             }
         }
-        let bytes = files::encode(text, encoding).map_err(|e| e.to_string())?;
-        let bytes = if bom == 0 && utf16 {
-            &bytes[2..]
+        let saved = if files::is_unicode(encoding) {
+            files::save_unicode(&self.path, &self.stamp, pieces, encoding, bom != 0)
         } else {
-            &bytes
+            files::encode(&pieces.collect::<String>(), encoding)
+                .and_then(|bytes| files::save(&self.path, &self.stamp, &bytes))
         };
-        let info = files::save(&self.path, &self.stamp, bytes).map_err(|e| e.to_string())?;
+        let info = saved.map_err(|e| e.to_string())?;
         self.bom = Some(bom);
         self.encoding = encoding.to_owned();
-        self.stamp = info["stamp"].as_str().ok_or("Missing revision")?.into();
-        Ok(())
+        self.adopt_saved(&info)
     }
 }
+
+/// Atomically refuse a competing destination, even one that appeared after the dialog closed.
+#[cfg(target_os = "macos")]
+fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both paths are live C strings.
+    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+#[cfg(target_os = "linux")]
+use crate::linux::rename_exclusive;
 
 /// Publish a completed export without replacing an existing file.
 pub fn write_new_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
     files::save(path, "", bytes)
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+// Both routes to a full buffer have to agree, including on refusals.
+#[cfg(test)]
+fn promote(source: &Source) -> Result<(Source, String, usize), String> {
+    let whole = source.edit_large_file();
+    let mut text = String::new();
+    let pieces = source.edit_large_file_into(&mut |piece| text.push_str(piece));
+    match (&whole, &pieces) {
+        (Ok((a, expected, start)), Ok((b, offset))) => {
+            assert!(text == *expected);
+            assert_eq!(
+                (offset, &b.stamp, b.large_edit),
+                (start, &a.stamp, a.large_edit)
+            );
+            assert_eq!(
+                (b.encoding(), b.page().is_some()),
+                (a.encoding(), a.page().is_some())
+            );
+        }
+        (Err(_), Err(_)) => {}
+        _ => panic!("The routes disagree"),
+    }
+    whole
 }
 
 #[cfg(test)]
@@ -649,6 +801,151 @@ mod tests {
         assert!(original.refreshed_metadata(|| panic!()).is_none());
     }
 
+    // Write content without leaving a trace in the modification time.
+    #[cfg(target_os = "macos")]
+    fn rewrite_quietly(path: &Path, at: u64, bytes: &[u8]) {
+        use std::os::unix::fs::FileExt;
+        let modified = fs::metadata(path).unwrap().modified().unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.write_all_at(bytes, at).unwrap();
+        file.set_modified(modified).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn touch_metadata(path: &Path, value: &str) {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let path = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: all pointers are live and the length matches the value.
+        let status = unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                c"com.example.nrr".as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        assert_eq!(status, 0);
+    }
+
+    // Skip on volumes without a counter. The warning simply stays there.
+    #[cfg(target_os = "macos")]
+    fn fixture(dir: &tempfile::TempDir, encoding: &str, len: usize) -> Option<PathBuf> {
+        let path = dir.path().join("doc.txt");
+        let line = "0123456789 abcde\n";
+        let text = line.repeat(len / line.len());
+        fs::write(&path, files::encode(&text, encoding).unwrap()).unwrap();
+        files::generation(&fs::File::open(&path).unwrap()).map(|_| path)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn attribute_changes_keep_paged_and_editable_documents_current() {
+        use std::os::unix::fs::PermissionsExt;
+        for (encoding, len) in [
+            ("UTF-8", 4096),
+            ("UTF-16 LE", 4096),
+            ("UTF-8 BOM", PAGED_THRESHOLD as usize + 4096),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let Some(path) = fixture(&dir, encoding, len) else {
+                return;
+            };
+            let (opened, _) = Source::open_editor(&path).unwrap();
+            assert!(opened.metadata_only_change().is_none());
+            touch_metadata(&path, "a");
+            assert!(opened.changed().unwrap());
+            let current = opened.metadata_only_change().unwrap();
+            assert!(!current.changed().unwrap());
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(!current.metadata_only_change().unwrap().changed().unwrap());
+
+            // A pending warning must not block paging, promotion or saving.
+            let (mut editable, text) = if opened.page().is_some() {
+                assert!(opened.read_page(1).is_ok());
+                let (source, text, _) = promote(&opened).unwrap();
+                (source, text)
+            } else {
+                Source::open_editor(&path).unwrap()
+            };
+            touch_metadata(&path, "b");
+            let edited = format!("λ{text}");
+            editable.save(&edited).unwrap();
+            assert_eq!(
+                fs::read(&path).unwrap(),
+                files::encode(&edited, encoding).unwrap()
+            );
+            touch_metadata(&path, "c");
+            assert!(editable.metadata_only_change().is_some(), "after saving");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn content_changes_are_never_mistaken_for_metadata() {
+        type Change = fn(&Path);
+        let changes: [(&str, Change); 6] = [
+            ("same size, restored time", |p| rewrite_quietly(p, 9, b"X")),
+            ("restored time plus attribute", |p| {
+                rewrite_quietly(p, 9, b"X");
+                touch_metadata(p, "x");
+            }),
+            ("append", |p| {
+                use std::io::Write;
+                let mut file = fs::File::options().append(true).open(p).unwrap();
+                file.write_all(b"tail").unwrap();
+            }),
+            ("truncate", |p| {
+                let file = fs::File::options().write(true).open(p).unwrap();
+                file.set_len(100).unwrap();
+            }),
+            ("atomic replacement", |p| {
+                let next = p.with_extension("next");
+                fs::copy(p, &next).unwrap();
+                fs::rename(next, p).unwrap();
+            }),
+            ("symbolic link to a copy", |p| {
+                let other = p.with_extension("other");
+                fs::copy(p, &other).unwrap();
+                fs::remove_file(p).unwrap();
+                std::os::unix::fs::symlink(other, p).unwrap();
+            }),
+        ];
+        for len in [4096, PAGED_THRESHOLD as usize + 4096] {
+            for (name, change) in changes {
+                let dir = tempfile::tempdir().unwrap();
+                let Some(path) = fixture(&dir, "UTF-8", len) else {
+                    return;
+                };
+                let (opened, text) = Source::open_editor(&path).unwrap();
+                change(&path);
+                assert!(opened.changed().unwrap(), "{name}");
+                assert!(opened.metadata_only_change().is_none(), "{name}");
+                if opened.page().is_some() {
+                    assert!(promote(&opened).is_err(), "{name}");
+                } else {
+                    let external = fs::read(&path).unwrap();
+                    assert!(opened.clone().save(&text).is_err(), "{name}");
+                    assert_eq!(fs::read(&path).unwrap(), external, "{name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recovery_records_without_a_generation_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "text").unwrap();
+        let (source, _) = Source::open_editor(&path).unwrap();
+        let mut value = serde_json::to_value(&source).unwrap();
+        value.as_object_mut().unwrap().remove("generation");
+        let old: Source = serde_json::from_value(value).unwrap();
+        assert!(!old.changed().unwrap());
+        assert!(old.metadata_only_change().is_none());
+    }
+
     #[test]
     fn exports_cannot_replace_documents() {
         let dir = tempfile::tempdir().unwrap();
@@ -658,7 +955,6 @@ mod tests {
         assert_eq!(fs::read(path).unwrap(), b"first");
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn rename_keeps_saved_content_and_revision_and_rejects_conflicts() {
         let dir = tempfile::tempdir().unwrap();
@@ -682,7 +978,6 @@ mod tests {
         assert!(!dir.path().join("stale.txt").exists());
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn rename_leaves_links_untouched() {
         let dir = tempfile::tempdir().unwrap();
@@ -741,7 +1036,7 @@ mod tests {
             .set_len(129 << 20)
             .unwrap();
         let (file, _) = Source::open_editor(&path).unwrap();
-        let (edit, _, _) = file.read_page(1).unwrap().0.edit_large_file().unwrap();
+        let (edit, _, _) = promote(&file.read_page(1).unwrap().0).unwrap();
         let restored: Source = serde_json::from_slice(&serde_json::to_vec(&edit).unwrap()).unwrap();
         assert_eq!(restored.page().unwrap().extra_pages, 2);
     }
@@ -764,7 +1059,7 @@ mod tests {
             drop(writer);
             let (source, _) = Source::open_editor(&path).unwrap();
             let (middle, _) = source.read_page(1024).unwrap();
-            let (mut editable, mut text, offset) = middle.edit_large_file().unwrap();
+            let (mut editable, mut text, offset) = promote(&middle).unwrap();
             assert!(editable.editing_window());
             assert!(text.len() <= files::PAGE * 3);
             let at = 1024 * files::PAGE - unit;
@@ -924,14 +1219,14 @@ mod page_tests {
         assert_eq!(source.page().unwrap().start, 0);
         assert!(!source.editable_large_file());
         let (source, chunk) = source.read_page(2).unwrap();
-        let (mut editable, full, start) = source.edit_large_file().unwrap();
+        let (mut editable, full, start) = promote(&source).unwrap();
         assert_eq!(full, text);
         assert!(full[start..].starts_with(&chunk));
         assert!(editable.editable_large_file());
         assert!(editable.page().is_none());
         editable.save(&text).unwrap();
         assert_eq!(fs::read(&path).unwrap(), &bytes[2..]);
-        assert!(source.edit_large_file().is_err());
+        assert!(promote(&source).is_err());
         assert!(editable.reload("UTF-16 BE").unwrap().0.page().is_none());
         let stale_copy = editable.clone();
         fs::write(&path, "external edit").unwrap();
@@ -943,7 +1238,7 @@ mod page_tests {
         too_big.write_all(&vec![b'a'; files::PAGE]).unwrap();
         too_big.set_len(LARGE_EDIT_LIMIT + 1).unwrap();
         let (source, _) = Source::open_editor(&path).unwrap();
-        assert!(source.edit_large_file().unwrap_err().contains("NUL"));
+        assert!(promote(&source).unwrap_err().contains("NUL"));
     }
 
     #[test]
@@ -953,7 +1248,7 @@ mod page_tests {
         let len = 33 * 1024 * 1024;
         fs::write(&path, vec![b'x'; len]).unwrap();
         let (source, _) = Source::open_editor(&path).unwrap();
-        let (mut editable, mut text, _) = source.edit_large_file().unwrap();
+        let (mut editable, mut text, _) = promote(&source).unwrap();
         assert_eq!(text.len(), len);
         text.push('🦀');
         editable.save(&text).unwrap();
@@ -1039,6 +1334,46 @@ mod conversion_tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "other");
         fs::remove_file(path).unwrap();
         assert!(source.changed().is_err());
+    }
+
+    #[test]
+    fn pieces_are_saved_like_the_whole_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("text.txt");
+        // Longer than a block of the UTF-16 writer, with surrogate pairs across its end.
+        let text = format!("İ{}\r\n{}é\n", "a🦀".repeat(3000), "東京 ".repeat(900));
+        for encoding in ["UTF-8", "UTF-8 BOM", "UTF-16 LE", "UTF-16 BE"] {
+            for (size, bom) in [(1, true), (3, false), (1021, true), (text.len(), false)] {
+                let mut bytes = files::encode(&text, encoding).unwrap();
+                let mark = files::detect(&bytes, "").1;
+                fs::write(&path, &bytes[..mark]).unwrap();
+                let (mut source, _) = Source::open_editor(&path).unwrap();
+                // Without a BOM in the original, UTF-16 stays without one.
+                if !bom && encoding.starts_with("UTF-16") {
+                    source.bom = Some(0);
+                    bytes.drain(..mark);
+                }
+                let pieces = (0..text.len()).step_by(size).map(|at| {
+                    let [start, end] = [at, at + size].map(|i| text.floor_char_boundary(i));
+                    &text[start..end]
+                });
+                source.save_pieces(pieces, encoding).unwrap();
+                assert!(fs::read(&path).unwrap() == bytes, "{encoding} {size}");
+                assert!(!source.changed().unwrap());
+                let refused = source.save_pieces(["new", "\0"].into_iter(), encoding);
+                assert_eq!(refused.unwrap_err(), "Embedded NUL");
+                assert!(fs::read(&path).unwrap() == bytes, "{encoding} {size}");
+                assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+            }
+        }
+        // An encoding that cannot take a piece refuses the whole text.
+        let path = dir.path().join("legacy.txt");
+        let mut source = Source::new_utf8(&path).unwrap();
+        let mut save = |pieces: [&str; 2]| source.save_pieces(pieces.into_iter(), "Windows-1254");
+        assert!(save(["a", "東"]).is_err());
+        assert!(!path.exists());
+        save(["ğ", "ü"]).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), [0xf0, 0xfc]);
     }
 
     #[test]

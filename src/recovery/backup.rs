@@ -128,6 +128,7 @@ impl Store {
         simple: bool,
         write: impl FnOnce(Source) -> Result<T, String>,
     ) -> Result<T, String> {
+        let source = source.metadata_only_change().unwrap_or(source);
         let copy = self
             .copy_previous(custom, &source)
             .map_err(|e| format!("Backup failed · {e}"))?;

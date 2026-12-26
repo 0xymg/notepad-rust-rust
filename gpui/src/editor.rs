@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod bulk_edit;
 mod column;
 mod definitions;
 mod edit_extras;
@@ -5,8 +7,8 @@ mod endings;
 mod external;
 use endings::Ending;
 mod inspection;
-#[cfg(not(target_os = "macos"))]
-mod portable;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
 use edit_extras::{Binary, Format, Paths, Stamp};
 mod desktop;
 mod file_actions;
@@ -20,6 +22,7 @@ pub(crate) use desktop::route_files;
 use file_actions::{Output, SaveMode, SaveResult};
 #[cfg(feature = "diagnostics")]
 pub(crate) mod probe;
+mod savepoint;
 mod shortcuts;
 mod smart;
 mod switcher;
@@ -65,16 +68,13 @@ mod projects;
 use paging::Direction;
 mod session;
 
-// Built once per window and consumed immediately, so the size gap between
-// variants costs nothing worth an extra allocation.
-#[allow(clippy::large_enum_variant)]
 pub(crate) enum WindowSource {
-    Startup(session::Startup),
+    Startup(Box<session::Startup>),
     Parent(Entity<Pad>),
 }
 
 pub(crate) fn prepare_startup(executor: &BackgroundExecutor) -> WindowSource {
-    WindowSource::Startup(session::Startup::begin(executor))
+    WindowSource::Startup(Box::new(session::Startup::begin(executor)))
 }
 
 use super::Quit;
@@ -258,7 +258,15 @@ const PRODUCT: &str = include_str!("../../PRODUCT_NAME");
 
 pub fn register(cx: &mut App) {
     desktop::register(cx);
-    cx.bind_keys([
+    // For the library's own buttons. See chrome::Hint for the others.
+    gpui_kit::component::tooltip::TooltipDefaults::new()
+        .with_show_delay(std::time::Duration::ZERO)
+        .install(cx);
+    // Every blink draws the window, and the graphics driver keeps 90 MiB for a
+    // process that draws. The caret stays on after ten seconds without input.
+    gpui_kit::component::Theme::global_mut(cx).cursor_blink =
+        input::CursorBlink::default().with_idle_timeout(std::time::Duration::from_secs(10));
+    let keys = [
         KeyBinding::new("cmd-shift-l", ShowWindows, None),
         KeyBinding::new("cmd-,", ShowSettings, None),
         KeyBinding::new("cmd-=", ZoomIn, None),
@@ -353,7 +361,12 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("cmd-alt-[", Fold, None),
         KeyBinding::new("cmd-alt-]", Unfold, None),
         KeyBinding::new("cmd-alt-w", Wrap, None),
-    ]);
+    ];
+    #[cfg(target_os = "linux")]
+    let keys = linux::keys(keys, cx);
+    cx.bind_keys(keys);
+    #[cfg(target_os = "linux")]
+    linux::register(cx);
 }
 
 fn native_menus(items: Vec<Menu>, turkish: bool, cx: &mut App) {
@@ -540,6 +553,13 @@ fn file_menu(has_document: bool, paged: bool) -> Menu {
             MenuItem::action("Toggle Local Recovery…", ToggleRecovery),
         ]);
     }
+    // A Mac has it in the menu of the application.
+    if cfg!(not(target_os = "macos")) {
+        items.extend([
+            MenuItem::Separator,
+            MenuItem::action("Quit NotepadRR", Quit),
+        ]);
+    }
     Menu::new("File").items(items)
 }
 
@@ -641,6 +661,8 @@ fn document_menus(
             MenuItem::Separator,
             MenuItem::action("Always on Top", AlwaysOnTop).checked(checks.views.top),
             MenuItem::action("Post-It Mode", PostIt).checked(checks.views.post_it),
+            #[cfg(target_os = "linux")]
+            MenuItem::action("Full Screen", linux::ToggleFullScreen),
             MenuItem::action("Summary…", Summary),
             MenuItem::Separator,
             MenuItem::action("Hide Lines", HideLines),
@@ -780,7 +802,7 @@ struct Tab {
     highlights: find::Highlights,
     smart: smart::Layers,
     revision: u64,
-    saved: u64,
+    savepoint: savepoint::Savepoint,
     output_encoding: Option<String>,
     classic_mac: bool,
     rtl: Option<bool>,
@@ -795,8 +817,14 @@ struct Tab {
     _cursor: Subscription,
 }
 impl Tab {
+    /// Call after replacing the buffer with contents from disk.
+    fn mark_replaced(&mut self, cx: &App) {
+        let contents = self.editor.read(cx).nrr_content_state();
+        self.savepoint.replaced(&mut self.revision, contents);
+    }
+
     fn dirty(&self) -> bool {
-        self.saved != self.revision
+        self.savepoint.dirty(self.revision)
     }
 }
 pub struct Pad {
@@ -938,7 +966,7 @@ impl Pad {
                     pad.load_macro_library(cx);
                 }
             }
-            WindowSource::Startup(startup) => pad.restore(startup, window, cx),
+            WindowSource::Startup(startup) => pad.restore(*startup, window, cx),
         }
         Self::watch_file(window, cx);
         let view = cx.weak_entity();
@@ -952,10 +980,11 @@ impl Pad {
     fn insert(
         &mut self,
         file: Option<Source>,
-        value: String,
+        value: impl Into<endings::Builder>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let value = value.into();
         let blank = file.is_none();
         let new_doc = blank && value.is_empty();
         let mode = new_doc.then(|| self.settings.prefs.new_language.id());
@@ -975,6 +1004,14 @@ impl Pad {
         }
     }
 
+    // A single new document that was never edited. The next file takes its place.
+    fn blank(&self) -> bool {
+        matches!(self.tabs.as_slice(), [tab] if tab.file.is_none()
+            && !tab.pinned
+            && !tab.saving
+            && tab.revision == 0)
+    }
+
     fn apply_blank_defaults(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let t = &mut self.tabs[self.active];
         let prefs = self.settings.prefs;
@@ -990,7 +1027,7 @@ impl Pad {
     fn insert_with_mode(
         &mut self,
         file: Option<Source>,
-        value: String,
+        value: endings::Builder,
         manual: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1012,7 +1049,7 @@ impl Pad {
             format!("Untitled {}.txt", self.counter)
         };
         let paged = file.as_ref().and_then(Source::page).is_some();
-        let (value, classic_mac) = endings::for_editor(value, paged);
+        let (text, classic_mac) = value.finish(paged);
         let manual_language = manual
             .filter(|id| {
                 *id != languages::AUTO
@@ -1022,10 +1059,9 @@ impl Pad {
         let lang = udl::resolve(
             &self.definitions,
             file.as_ref().map(Source::path),
-            &value,
+            &languages::header(&text),
             manual_language.as_deref(),
-            paged
-                || (self.settings.prefs.limit_syntax && self.settings.prefs.restrict(value.len())),
+            paged || (self.settings.prefs.limit_syntax && self.settings.prefs.restrict(text.len())),
         );
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
@@ -1039,7 +1075,7 @@ impl Pad {
                 .indent_guides(self.settings.prefs.indent_guides)
                 .active_line_only_when_focused(self.settings.prefs.focused_line)
                 .soft_wrap(false)
-                .default_value(value);
+                .nrr_default_text(text);
             state.nrr_set_palette(settings::styles::widget_colors);
             state.nrr_set_display(
                 self.settings.prefs.caret_width,
@@ -1071,6 +1107,8 @@ impl Pad {
         let highlights = editor.update(cx, find::Highlights::new);
         let smart = editor.update(cx, smart::Layers::new);
         let (edits, changes, cursor) = Self::subscriptions(&editor, window, cx);
+        let mut savepoint = savepoint::Savepoint::default();
+        savepoint.opened(0, editor.read(cx).nrr_content_state());
         self.tabs.push(Tab {
             monitor: None,
             _cursor: cursor,
@@ -1088,7 +1126,7 @@ impl Pad {
             highlights,
             smart,
             revision: 0,
-            saved: 0,
+            savepoint,
             output_encoding: None,
             classic_mac,
             rtl: None,
@@ -1115,12 +1153,9 @@ impl Pad {
                 if let Some(t) = pad.tabs.iter_mut().find(|t| t.editor == *buffer)
                     && !t.file.as_ref().is_some_and(Source::read_only_page)
                 {
-                    for (edit, _) in event.edits() {
-                        t.history.borrow_mut().edit(
-                            edit.start_position.row,
-                            edit.old_end_position.row,
-                            edit.new_end_position.row,
-                        );
+                    let mut history = t.history.borrow_mut();
+                    for [start, old_end, new_end] in event.nrr_rows() {
+                        history.edit(start, old_end, new_end);
                     }
                 }
                 pad.mirror_edits(buffer.entity_id(), event, w, cx);
@@ -1154,7 +1189,13 @@ impl Pad {
                         t.refresh_language(&this.definitions, prefs, true, cx);
                     }
                     prior_size = size;
-                    t.revision += 1;
+                    let contents = buffer.read(cx).nrr_content_state();
+                    if t.savepoint.edited(&mut t.revision, contents) {
+                        // Every line matches the saved file again.
+                        let mut history = t.history.borrow_mut();
+                        let generation = history.generation();
+                        history.saved_through(generation);
+                    }
                     if t.selection_anchor.take().is_some() {
                         this.frame.dirty = true;
                     }
@@ -1243,7 +1284,10 @@ impl Pad {
                 .and_then(|t| t.file.as_ref())
                 .map(Source::path),
         );
+        #[cfg(not(target_os = "linux"))]
         let dialog = external::choose(directory.as_deref());
+        #[cfg(target_os = "linux")]
+        let dialog = linux::choose(directory.as_deref(), cx);
         cx.spawn_in(w, async move |view, cx| {
             if let Ok(Some(path)) = dialog.recv().await {
                 let _ =
@@ -1318,6 +1362,8 @@ impl Pad {
                     rspad::document::monitor::Tail::open(&path).map(|t| (t.source, t.text))
                 }
             }
+            // The window has less to do once the text is in the editor's form.
+            .map(|(source, text)| (source, endings::Builder::from(text)))
         });
         cx.spawn_in(w, async move |view, cx| {
             let result = load.await;
@@ -1354,13 +1400,7 @@ impl Pad {
                             }
                             return;
                         }
-                        let blank = unchanged
-                            && p.tabs.len() == 1
-                            && p.tabs[0].file.is_none()
-                            && !p.tabs[0].pinned
-                            && !p.tabs[0].saving
-                            && p.tabs[0].revision == 0;
-                        if blank {
+                        if unchanged && p.blank() {
                             p.stop_recording();
                             p.panes = Default::default();
                             p.tabs.clear()
@@ -1428,6 +1468,8 @@ impl Pad {
         let classic_mac = t.classic_mac;
         let buffer = t.editor.clone();
         let revision = t.revision;
+        let contents = buffer.update(cx, |state, _| state.nrr_savepoint());
+        let savepoint = t.savepoint.snapshot(revision, contents);
         let snapshot = buffer.read(cx).text().clone();
         let existing = t.file.clone().filter(|_| mode == SaveMode::Save);
         let simple_backup = self.settings.prefs.simple_backup;
@@ -1464,13 +1506,8 @@ impl Pad {
                     };
                     target.map(|file| {
                         file.and_then(|source| {
-                            let write = |source| {
-                                mode.write(
-                                    source,
-                                    &endings::for_disk(snapshot.to_string(), classic_mac),
-                                    &encoding,
-                                )
-                            };
+                            let write =
+                                |source| mode.write(source, &snapshot, classic_mac, &encoding);
                             if backup {
                                 store
                                     .as_ref()
@@ -1500,7 +1537,8 @@ impl Pad {
                         p.status = format!("Copy saved to {}", path.display());
                     }
                     Some(Ok(SaveResult::Document(source))) => {
-                        tab.saved = revision;
+                        let contents = buffer.read(cx).nrr_content_state();
+                        tab.savepoint.saved(savepoint, tab.revision, contents);
                         tab.history.borrow_mut().saved_through(history_snapshot);
                         w.refresh();
                         tab.external = None;
@@ -1797,7 +1835,13 @@ impl Render for Pad {
             return root
                 .track_focus(&self.welcome_focus)
                 .capture_action(cx.listener(|p, _: &input::Escape, w, cx| p.close_tools(w, cx)))
-                .child(self.welcome(colors, w, cx))
+                .map(|s| {
+                    if self.loading() {
+                        s.child(self.restoring(colors))
+                    } else {
+                        s.child(self.welcome(colors, w, cx))
+                    }
+                })
                 .children(self.workspace_panel(soft, line, ink, cx))
                 .children(self.settings_panel(colors, w, cx))
                 .children(self.tools_panel(colors, cx))

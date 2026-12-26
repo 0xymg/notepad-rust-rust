@@ -234,6 +234,7 @@ impl Pad {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 unsafe extern "C" {
     fn nrr_show_about(version: *const std::ffi::c_char, turkish: i32);
     fn nrr_show_debug(
@@ -245,6 +246,7 @@ unsafe extern "C" {
     );
 }
 
+#[cfg(not(target_os = "linux"))]
 impl Pad {
     pub(super) fn show_about(&self, _: &mut Window, _: &mut Context<Self>) {
         // AppKit copies the static NUL-terminated version string on the UI thread.
@@ -267,6 +269,17 @@ impl Pad {
                 i32::from(self.settings.prefs.turkish),
             );
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Pad {
+    pub(super) fn show_about(&self, w: &mut Window, cx: &mut Context<Self>) {
+        linux::about(self.settings.prefs.turkish, w, cx);
+    }
+
+    pub(super) fn show_debug_info(&self, w: &mut Window, cx: &mut Context<Self>) {
+        linux::debug_info(self.settings.prefs.turkish, w, cx);
     }
 }
 

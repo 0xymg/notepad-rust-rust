@@ -1,10 +1,9 @@
 use super::*;
 use TabKind::{Files, Find, Incremental, Mark, Projects, Replace};
-use chrome::Colors;
+use chrome::{Colors, Hint as _};
 use controls::Transfer;
 use extras::{CharacterSet, Extra};
 use gpui_kit::component::slider::Slider;
-use gpui_kit::component::tooltip::Tooltip;
 
 impl TabKind {
     fn title(self) -> &'static str {
@@ -48,7 +47,7 @@ fn stack_fields(width: Pixels) -> bool {
 
 impl Panel {
     fn bounds(&self, w: &Window) -> Bounds<Pixels> {
-        let viewport = w.viewport_size();
+        let viewport = chrome::viewport(w);
         if self.tab == Incremental {
             let height = px(if viewport.width < px(670.) { 72. } else { 42. });
             return Bounds::new(
@@ -220,7 +219,7 @@ fn action_check(
         .role(Role::Button)
         .aria_label(label)
         .aria_selected(checked)
-        .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+        .hint(label)
         .size(px(15.))
         .flex_shrink_0()
         .flex()
@@ -599,7 +598,7 @@ impl Pad {
                 Field::Find.combo(
                     Input::new(&panel.needle)
                         .when(self.settings.prefs.find_mono, |i| {
-                            i.font_family(self.settings.prefs.font.name())
+                            i.font_family(chrome::typeface(self.settings.prefs.font, cx))
                         })
                         .aria_label(tr("Find what"))
                         .cleanable(true),
@@ -614,7 +613,7 @@ impl Pad {
                 Field::Replace.combo(
                     Input::new(&panel.replacement)
                         .when(self.settings.prefs.find_mono, |i| {
-                            i.font_family(self.settings.prefs.font.name())
+                            i.font_family(chrome::typeface(self.settings.prefs.font, cx))
                         })
                         .aria_label(tr("Replace with"))
                         .cleanable(true),
@@ -999,7 +998,7 @@ impl Pad {
                     let step = |icon: &'static str, label: &'static str, backward: bool| {
                         button(icon, !backward, colors)
                             .aria_label(tr(label))
-                            .tooltip(move |w, cx| Tooltip::new(tr(label)).build(w, cx))
+                            .hint(tr(label))
                             .flex_1()
                             .on_click(cx.listener(move |p, _, w, cx| {
                                 p.search_directed(SearchAction::Step, Some(backward), w, cx);
@@ -1296,7 +1295,7 @@ impl Pad {
                         .id("find-status")
                         .aria_label(message.clone())
                         .child(message.clone())
-                        .tooltip(move |w, cx| Tooltip::new(message.clone()).build(w, cx)),
+                        .hint(message.clone()),
                 )
                 .into_any_element(),
         )

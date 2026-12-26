@@ -267,15 +267,15 @@ impl FileScope {
         limit: usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<FileResults> {
-        self.search_buffers(query, limit, cancelled, |_| None)
+        self.search_buffers(query, limit, cancelled, |_| None::<&str>)
     }
 
-    fn search_buffers(
+    fn search_buffers<'a, T: Text + ?Sized + 'a>(
         &self,
         query: &Query,
         limit: usize,
         cancelled: impl Fn() -> bool,
-        mut buffer: impl FnMut(&Path) -> Option<String>,
+        mut buffer: impl FnMut(&Path) -> Option<&'a T>,
     ) -> Result<FileResults> {
         if !(1..=MAX_ROWS).contains(&limit) {
             return Err(format!("Use a result limit of 1–{MAX_ROWS}").into());
@@ -287,7 +287,7 @@ impl FileScope {
             // Only substitute a buffer after traversal, filters and identity checks.
             // No stamp denotes an editor hit. Even zero hits must shadow the disk copy.
             if let Some(text) = buffer(&path) {
-                let hits = query.try_hits(&text, 0..text.len(), limit - rows.len(), &cancelled)?;
+                let hits = query.try_hits(text, 0..text.size(), limit - rows.len(), &cancelled)?;
                 rows.extend(hits.into_iter().map(|hit| (path.clone(), hit)));
                 return Ok(rows.len() == limit);
             }
@@ -459,12 +459,12 @@ impl Query {
     }
 
     /// Optional in-memory snapshots are read-only and never enter a disk write plan.
-    pub fn search_in_with_buffers(
+    pub fn search_in_with_buffers<'a, T: Text + ?Sized + 'a>(
         &self,
         scope: &FileScope,
         limit: usize,
         cancelled: impl Fn() -> bool,
-        buffer: impl FnMut(&Path) -> Option<String>,
+        buffer: impl FnMut(&Path) -> Option<&'a T>,
     ) -> std::result::Result<FileResults, String> {
         scope
             .search_buffers(self, limit, cancelled, buffer)
@@ -647,7 +647,7 @@ mod tests {
                 |path| {
                     assert_eq!(path, file);
                     calls += 1;
-                    Some("🦀\nx3 x4 x5".into())
+                    Some("🦀\nx3 x4 x5")
                 },
             )
             .unwrap();
@@ -660,11 +660,11 @@ mod tests {
             (2, 5..7, None)
         );
         let empty = q
-            .search_in_with_buffers(&input, 10, || false, |_| Some("clean".into()))
+            .search_in_with_buffers(&input, 10, || false, |_| Some("clean"))
             .unwrap();
         assert!(empty.rows.is_empty());
         assert!(
-            q.search_in_with_buffers(&input, 10, || true, |_| panic!())
+            q.search_in_with_buffers(&input, 10, || true, |_| -> Option<&str> { panic!() })
                 .is_err()
         );
         let old = q.search_in_with_limit(&input, 10, || false).unwrap();

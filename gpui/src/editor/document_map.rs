@@ -159,7 +159,7 @@ impl Pad {
                     }
                     let run = TextRun {
                         len: text.len(),
-                        font: font("Menlo"),
+                        font: font(chrome::typeface(Default::default(), cx)),
                         color: rgb(if active { ink } else { muted }).into(),
                         background_color: None,
                         underline: None,
@@ -267,7 +267,7 @@ impl Pad {
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
-                .w(px(150.).min(w.viewport_size().width * 0.23))
+                .w(px(150.).min(chrome::viewport(w).width * 0.23))
                 .bg(rgb(bg))
                 .border_l_1()
                 .border_color(rgb(line))

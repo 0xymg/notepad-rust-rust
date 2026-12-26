@@ -1,12 +1,16 @@
 //! Private, atomic checkpoints shared by native Rust editor views.
 mod backup;
+pub mod draft;
 pub mod macros;
 pub mod portable;
 pub mod preferences;
 pub mod projects;
 pub mod styles;
 use crate::document::Source;
+use draft::Streamed;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::fmt::Display;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -130,15 +134,15 @@ impl Drop for Store {
     }
 }
 
-pub struct Restored {
+pub struct Restored<T = String> {
     pub store: Store,
-    pub session: Session<String>,
+    pub session: Session<T>,
     pub fallback: bool,
     pub enabled: bool,
 }
 
-fn read(path: &Path) -> io::Result<Session<String>> {
-    let session: Session<String> = serde_json::from_slice(&fs::read(path)?)?;
+fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Session<T>> {
+    let session = serde_json::from_slice(&fs::read(path)?)?;
     validate_session(&session)?;
     Ok(session)
 }
@@ -173,6 +177,11 @@ fn remove(path: &Path) -> io::Result<()> {
 
 impl Store {
     pub fn open(dir: PathBuf) -> io::Result<Restored> {
+        Self::restore(dir)
+    }
+
+    /// Open the store with the drafts in a type of the caller, see [`draft::read`].
+    pub fn restore<T: DeserializeOwned + Default>(dir: PathBuf) -> io::Result<Restored<T>> {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -223,7 +232,7 @@ impl Store {
         })
     }
 
-    pub fn checkpoint<T: ToString>(
+    pub fn checkpoint<T: Display>(
         &self,
         generation: u64,
         state: Session<T>,
@@ -241,9 +250,9 @@ impl Store {
             return Err(io::Error::other("Recovery is disabled"));
         }
         let mut temp = NamedTempFile::new_in(&self.dir)?;
-        fn materialize<T: ToString>(state: Session<T>) -> Session<String> {
+        fn streamed<T>(state: Session<T>) -> Session<Streamed<T>> {
             Session {
-                windows: state.windows.into_iter().map(materialize).collect(),
+                windows: state.windows.into_iter().map(streamed).collect(),
                 recent: state.recent,
                 projects: state.projects,
                 workspaces: state.workspaces,
@@ -269,12 +278,12 @@ impl Store {
                         wrap: t.wrap,
                         bookmarks: t.bookmarks,
                         cursor: t.cursor,
-                        draft: t.draft.map(|text| text.to_string()),
+                        draft: t.draft.map(Streamed),
                     })
                     .collect(),
             }
         }
-        let state = materialize(state);
+        let state = streamed(state);
         {
             let mut writer = io::BufWriter::new(temp.as_file_mut());
             serde_json::to_writer(&mut writer, &state)?;
@@ -330,7 +339,11 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
     use std::process::Command;
 
-    fn sample(text: &str) -> Session<&str> {
+    fn read(path: &Path) -> io::Result<Session<String>> {
+        super::read(path)
+    }
+
+    fn sample<T: Default>(text: T) -> Session<T> {
         Session {
             windows: vec![],
             recent: vec![],
@@ -356,7 +369,7 @@ mod tests {
                     wrap: false,
                     bookmarks: vec![0],
                     cursor: (0, 0),
-                    draft: Some(""),
+                    draft: Some(T::default()),
                 },
                 Record {
                     file: None,
@@ -641,6 +654,33 @@ mod tests {
         assert!(open().is_err());
         drop(next);
         assert!(open().is_ok());
+    }
+
+    #[test]
+    fn a_draft_written_in_pieces_reads_back_whole() {
+        #[derive(Default)]
+        struct Pieces(Vec<char>);
+        impl Display for Pieces {
+            fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                let mut piece = |chars: &[char]| f.write_str(&chars.iter().collect::<String>());
+                // Separate everything that has to be escaped or combined.
+                let (single, rest) = self.0.split_at(self.0.len() / 2);
+                single.iter().try_for_each(|&c| piece(&[c]))?;
+                rest.chunks(3).try_for_each(piece)
+            }
+        }
+        let text = "\"\\\0\t\r\n\u{1b}</a>\u{2028}é👩\u{200d}💻\\u00e9\\\"".repeat(4);
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(tmp.path().into()).unwrap().store;
+        let draft = Pieces(text.chars().collect());
+        store.checkpoint(1, sample(draft), false).unwrap();
+        let pieces = fs::read(tmp.path().join(CURRENT)).unwrap();
+        store.checkpoint(2, sample(text.as_str()), false).unwrap();
+        assert_eq!(pieces, fs::read(tmp.path().join(CURRENT)).unwrap());
+        drop(store);
+        let restored = Store::open(tmp.path().into()).unwrap().session;
+        assert_eq!(restored.tabs[0].draft.as_deref(), Some(""));
+        assert_eq!(restored.tabs[1].draft, Some(text));
     }
 
     #[test]

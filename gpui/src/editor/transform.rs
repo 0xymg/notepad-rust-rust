@@ -671,7 +671,7 @@ impl Pad {
                     .wrapping_indent(self.settings.wrap_indent())
                     .soft_wrap(true)
                     .default_value(text.slice(range.clone()).to_string());
-                let font = font(self.settings.prefs.font.name());
+                let font = font(chrome::typeface(self.settings.prefs.font, cx));
                 let size = px(self.settings.prefs.size.into());
                 layout.prewrap(font, size, width, cx);
                 layout

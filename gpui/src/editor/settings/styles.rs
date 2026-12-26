@@ -480,7 +480,7 @@ impl Pad {
                     .py_2()
                     .rounded_md()
                     .bg(rgb(c.soft))
-                    .font_family(prefs.font.name())
+                    .font_family(chrome::typeface(prefs.font, cx))
                     .text_size(px(prefs.size.into()))
                     .child(CLASSES[form.token].2),
                 preview,

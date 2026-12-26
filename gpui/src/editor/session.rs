@@ -14,6 +14,9 @@ use std::{
 
 mod npp_xml;
 
+/// Most sessions are read sooner than this.
+const PATIENCE: Duration = Duration::from_millis(500);
+
 fn checkpoint_delay(seconds: u8, elapsed: Duration) -> Duration {
     Duration::from_millis(750).min(Duration::from_secs(seconds.into()).saturating_sub(elapsed))
 }
@@ -100,15 +103,15 @@ struct Clock {
 }
 
 struct Prepared {
-    session: Session<String>,
-    records: Vec<(usize, Record<String>, String)>,
+    session: Session<endings::Builder>,
+    records: Vec<(usize, Record<endings::Builder>, endings::Builder)>,
     skipped: usize,
 }
 
 #[derive(Default)]
 pub(super) struct Recovery {
     pub(super) store: Option<Arc<Store>>,
-    loading: bool,
+    loading: Option<Instant>,
     clock: Rc<Clock>,
     first_edit: Option<Instant>,
     timer: Option<Task<()>>,
@@ -129,8 +132,19 @@ impl Recovery {
         generation
     }
 
+    // Whether reading the session takes long enough to say so.
+    pub(super) fn slow(&self) -> bool {
+        self.loading
+            .is_some_and(|start| start.elapsed() >= PATIENCE)
+    }
+
+    // Nothing worth mentioning while drafts are kept as usual.
+    pub(super) fn ready(&self) -> bool {
+        self.loading.is_none() && !self.clock.restoring.get() && self.clock.enabled.get()
+    }
+
     pub(super) fn label(&self) -> &str {
-        if self.loading || self.clock.restoring.get() {
+        if self.loading.is_some() || self.clock.restoring.get() {
             "Restoring session…"
         } else if !self.clock.enabled.get() {
             "Recovery off"
@@ -143,7 +157,7 @@ impl Recovery {
 }
 
 impl Prepared {
-    fn new(mut session: Session<String>) -> Self {
+    fn new(mut session: Session<endings::Builder>) -> Self {
         for (i, paths) in std::mem::take(&mut session.projects)
             .into_iter()
             .enumerate()
@@ -155,7 +169,7 @@ impl Prepared {
         let mut records = vec![];
         let mut skipped = 0;
         for (index, mut tab) in std::mem::take(&mut session.tabs).into_iter().enumerate() {
-            let mut text = String::new();
+            let mut text = endings::Builder::default();
             if tab.draft.is_none()
                 && let Some(source) = &tab.file
             {
@@ -171,7 +185,7 @@ impl Prepared {
                 }) {
                     Ok((source, content)) => {
                         tab.file = Some(source);
-                        text = content;
+                        text = content.into();
                     }
                     Err(_) => {
                         skipped += 1;
@@ -206,7 +220,7 @@ impl Prepared {
 }
 
 struct StartupData {
-    restored: rspad::recovery::Restored,
+    restored: rspad::recovery::Restored<endings::Builder>,
     primary: Prepared,
     windows: Vec<Prepared>,
     prefs: std::io::Result<rspad::recovery::preferences::Preferences>,
@@ -219,6 +233,14 @@ struct StartupData {
     ui_pack: std::io::Result<String>,
 }
 
+/// Where this copy of the editor keeps its files.
+pub(super) fn folder() -> std::io::Result<PathBuf> {
+    #[cfg(feature = "diagnostics")]
+    return Ok(rspad::paths::data_in(&crate::test_dir()));
+    #[cfg(not(feature = "diagnostics"))]
+    rspad::paths::data()
+}
+
 pub(crate) struct Startup(Task<Result<StartupData, String>>);
 
 impl Startup {
@@ -226,12 +248,8 @@ impl Startup {
     // opening the window, but apply the result only once the Pad is attached.
     pub(crate) fn begin(executor: &BackgroundExecutor) -> Self {
         Self(executor.spawn(async {
-            #[cfg(feature = "diagnostics")]
-            let home = crate::test_dir().into_os_string();
-            #[cfg(not(feature = "diagnostics"))]
-            let home = std::env::var_os("HOME").ok_or("Home directory unavailable")?;
-            let dir = PathBuf::from(home).join("Library/Application Support/me.ymg.notepadrr");
-            let mut restored = Store::open(dir).map_err(|e| e.to_string())?;
+            let dir = folder().map_err(|e| e.to_string())?;
+            let mut restored = Store::restore(dir).map_err(|e| e.to_string())?;
             let windows = std::mem::take(&mut restored.session.windows)
                 .into_iter()
                 .map(Prepared::new)
@@ -276,15 +294,26 @@ impl Startup {
 
 impl Pad {
     pub(super) fn restore(&mut self, startup: Startup, w: &Window, cx: &mut Context<Self>) {
-        self.recovery.loading = true;
+        self.recovery.loading = Some(Instant::now());
+        let wait = cx.background_executor().timer(PATIENCE);
+        cx.spawn(async move |view, cx| {
+            wait.await;
+            let _ = view.update(cx, |pad, cx| {
+                if pad.loading() {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         cx.spawn_in(w, async move |view, cx| {
             let result = startup.0.await;
             let _ = view.update_in(cx, |pad, w, cx| {
-                pad.recovery.loading = false;
+                pad.recovery.loading = None;
                 let data = match result {
                     Ok(data) => data,
                     Err(e) => {
                         pad.recovery.warning = Some(format!("Recovery unavailable · {e}"));
+                        pad.start_blank(w, cx);
                         pad.start_update_check(cx);
                         cx.notify();
                         return;
@@ -430,7 +459,10 @@ impl Pad {
                 self.workspace.recent.push(entry);
             }
         }
-        let untouched = self.tabs.is_empty() && self.open_request == 0;
+        let untouched = self.open_request == 0 && (self.tabs.is_empty() || self.blank());
+        if untouched {
+            self.tabs.clear();
+        }
         let drafts = self.install_records(
             records,
             RestoreState {
@@ -443,6 +475,7 @@ impl Pad {
             w,
             cx,
         );
+        self.start_blank(w, cx);
         if fallback {
             self.status = "Recovered an earlier checkpoint".into();
         } else if skipped > 0 {
@@ -457,9 +490,19 @@ impl Pad {
         cx.notify();
     }
 
-    fn install_records(
+    // Launching leads straight to typing. The welcome screen is for new windows
+    // and for a window whose last tab was closed.
+    fn start_blank(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() && self.open_request == 0 {
+            let status = std::mem::take(&mut self.status);
+            self.insert(None, String::new(), w, cx);
+            self.status = status;
+        }
+    }
+
+    fn install_records<T: Into<endings::Builder>>(
         &mut self,
-        records: Vec<(usize, Record<String>, String)>,
+        records: Vec<(usize, Record<T>, T)>,
         restore: RestoreState,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -495,7 +538,7 @@ impl Pad {
             let previous_counter = self.counter;
             self.insert_with_mode(
                 tab.file,
-                tab.draft.unwrap_or(text),
+                tab.draft.unwrap_or(text).into(),
                 tab.manual_language.as_deref(),
                 w,
                 cx,
@@ -530,7 +573,7 @@ impl Pad {
                     .update(cx, |state, cx| state.nrr_set_direction(tab.rtl, cx));
             }
             if dirty {
-                last.revision = 1;
+                last.savepoint.unsaved(&mut last.revision);
                 drafts += 1;
             }
             last.wrap = tab.wrap && last.file.as_ref().and_then(Source::page).is_none();
@@ -729,7 +772,7 @@ impl Pad {
     }
 
     pub(super) fn loading(&self) -> bool {
-        self.recovery.loading || self.recovery.clock.restoring.get()
+        self.recovery.loading.is_some() || self.recovery.clock.restoring.get()
     }
 
     pub(super) fn toggle_recovery(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -1081,6 +1124,10 @@ impl Pad {
                                 .map(|t| (t.editor.entity_id(), t.revision));
                     if unchanged {
                         pad.panes = Default::default();
+                        if pad.blank() {
+                            pad.stop_recording();
+                            pad.tabs.clear();
+                        }
                     }
                     pad.install_records(
                         loaded.records,
@@ -1111,7 +1158,7 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
-    use super::{Prepared, Recovery, Session};
+    use super::{Prepared, Record, Recovery, Session, endings};
 
     #[test]
     fn checkpoint_deadline_preserves_the_idle_delay() {
@@ -1145,15 +1192,19 @@ mod tests {
 
     #[test]
     fn independent_windows_preserve_empty_and_unicode_drafts() {
-        let mut state: Session<String> = serde_json::from_str(r#"{
+        let mut state: Session<endings::Builder> = serde_json::from_str(r#"{
             "active":0,"tabs":[{"title":"Untitled 1.txt","file":null,"wrap":false,"cursor":[0,0],"draft":""}],
             "windows":[{"active":0,"tabs":[{"title":"Untitled 2.txt","file":null,"wrap":true,"cursor":[1,0],"draft":"🦀\nİ","bookmarks":[1]}]}]
         }"#).unwrap();
-        let other = Prepared::new(state.windows.pop().unwrap());
-        let first = Prepared::new(state);
-        assert_eq!(first.records[0].1.draft.as_deref(), Some(""));
-        let secondary = &other.records[0].1;
-        assert_eq!(secondary.draft.as_deref(), Some("🦀\nİ"));
+        let mut other = Prepared::new(state.windows.pop().unwrap());
+        let mut first = Prepared::new(state);
+        let draft = |tab: &mut Record<endings::Builder>| {
+            let text = tab.draft.take().map(|text| text.finish(false).0);
+            text.map(|text| text.to_string())
+        };
+        assert_eq!(draft(&mut first.records[0].1).as_deref(), Some(""));
+        let secondary = &mut other.records[0].1;
+        assert_eq!(draft(secondary).as_deref(), Some("🦀\nİ"));
         assert_eq!(secondary.bookmarks, [1]);
         assert!(secondary.wrap);
         assert_eq!(secondary.cursor, (1, 0));

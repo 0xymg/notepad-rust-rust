@@ -81,7 +81,6 @@ pub(super) fn count(items: &[Item]) -> usize {
             .sum::<usize>()
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) fn relink(items: &mut [Item], old: &Path, new: &Path) -> bool {
     let mut changed = false;
     for item in items {

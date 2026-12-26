@@ -5,10 +5,16 @@ use serde_json::Value;
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const RELEASES: &str = "https://github.com/0xymg/notepadrr/releases";
+#[cfg(all(target_os = "linux", not(feature = "diagnostics")))]
+const FEED: &str = "https://api.github.com/repos/0xymg/notepadrr/releases";
+// Every system and processor has its own file. Only offer the one that fits.
+const INSTALLER: &str = match (cfg!(target_os = "linux"), cfg!(target_arch = "x86_64")) {
+    (false, true) => "-x86_64-notarized.dmg",
+    (false, false) => "-arm64-notarized.dmg",
+    (true, true) => "-linux-x86_64.AppImage",
+    (true, false) => "-linux-arm64.AppImage",
+};
 
-// Release lookups go through NSURLSession. Other platforms only compile
-// the parsing below for its tests.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ResultKind {
     Available(String),
@@ -19,14 +25,12 @@ pub(super) enum ResultKind {
     Failed,
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn is_candidate(version: &Version) -> bool {
     version.pre.as_str().strip_prefix("rc.").is_some_and(|n| {
         !n.starts_with('0') && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
     })
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn published_version(item: &Value) -> Option<(Version, &str)> {
     if item["draft"] != false {
         return None;
@@ -40,7 +44,6 @@ fn published_version(item: &Value) -> Option<(Version, &str)> {
 // Only advertise release artifacts that follow the notarization script's
 // naming convention. The banner opens the fixed GitHub release page. Asset
 // names and upload states indicate availability, not signature validity.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn has_installer(item: &Value, version: &Version) -> bool {
     let Some(assets) = item["assets"].as_array() else {
         return false;
@@ -56,7 +59,7 @@ fn has_installer(item: &Value, version: &Version) -> bool {
     names.iter().any(|name| {
         let Some(build) = name
             .strip_prefix(&prefix)
-            .and_then(|rest| rest.strip_suffix("-arm64-notarized.dmg"))
+            .and_then(|rest| rest.strip_suffix(INSTALLER))
         else {
             return false;
         };
@@ -67,7 +70,6 @@ fn has_installer(item: &Value, version: &Version) -> bool {
     })
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn interpret(status: isize, body: &[u8], installed: &str) -> ResultKind {
     if status == 404 {
         return ResultKind::Unpublished;
@@ -170,9 +172,27 @@ async fn latest(proxy: Option<(std::ffi::CString, u16)>) -> ResultKind {
     receiver.recv().await.unwrap_or(ResultKind::Failed)
 }
 
-#[cfg(not(target_os = "macos"))]
-async fn latest(_: Option<(std::ffi::CString, u16)>) -> ResultKind {
-    ResultKind::Failed
+#[cfg(target_os = "linux")]
+fn latest(proxy: Option<(std::ffi::CString, u16)>) -> ResultKind {
+    // Diagnostic copies never use the network.
+    #[cfg(feature = "diagnostics")]
+    let answer = {
+        let _ = proxy;
+        let file = crate::test_dir().join("update-response.json");
+        std::fs::read(file).ok().map(|body| (200, body))
+    };
+    #[cfg(not(feature = "diagnostics"))]
+    let answer = {
+        let candidate = Version::parse(CURRENT).is_ok_and(|v| is_candidate(&v));
+        let page = if candidate { "?per_page=30" } else { "/latest" };
+        let proxy = proxy
+            .as_ref()
+            .and_then(|(host, port)| Some((host.to_str().ok()?, *port)));
+        linux::download(&format!("{FEED}{page}"), proxy)
+    };
+    answer.map_or(ResultKind::Failed, |(status, body)| {
+        interpret(status, &body, CURRENT)
+    })
 }
 
 #[derive(Default)]
@@ -231,7 +251,10 @@ impl Pad {
                 .expect("validated proxy")
                 .map(|(h, p)| (std::ffi::CString::new(h).unwrap(), p));
             cx.spawn(async move |view, cx| {
+                #[cfg(not(target_os = "linux"))]
                 let result = latest(proxy).await;
+                #[cfg(target_os = "linux")]
+                let result = cx.background_spawn(async move { latest(proxy) }).await;
                 let _ = view.update(cx, |pad, cx| {
                     pad.updates.finish(result);
                     cx.notify();
@@ -364,7 +387,7 @@ impl Pad {
 
 #[cfg(test)]
 mod tests {
-    use super::{CURRENT, ResultKind, State, interpret};
+    use super::{CURRENT, INSTALLER, ResultKind, State, interpret};
     use ResultKind::*;
 
     #[test]
@@ -426,7 +449,7 @@ mod tests {
 
     fn fixture(tag: &str, pre: bool, draft: bool) -> serde_json::Value {
         let version = tag.strip_prefix('v').unwrap_or(tag);
-        let dmg = format!("NotepadRR-{version}-68-arm64-notarized.dmg");
+        let dmg = format!("NotepadRR-{version}-68{INSTALLER}");
         serde_json::json!({"tag_name": tag, "prerelease": pre, "draft": draft, "assets":[
             {"name":dmg, "state":"uploaded","size":12345},
             {"name":format!("{dmg}.sha256"),"state":"uploaded","size":110}
@@ -445,23 +468,29 @@ mod tests {
             (
                 1,
                 "name",
-                serde_json::json!("NotepadRR-1.0.0-69-arm64-notarized.dmg.sha256"),
+                serde_json::json!(format!("NotepadRR-1.0.0-69{INSTALLER}.sha256")),
             ),
         ] {
             let mut bad = item.clone();
             bad["assets"][index][key] = value;
             assert_eq!(check(&bad), Incomplete);
         }
+        let (this, other) = if cfg!(target_arch = "x86_64") {
+            ("x86_64", "arm64")
+        } else {
+            ("arm64", "x86_64")
+        };
+        let elsewhere = INSTALLER.replace(this, other);
         for wrong in [
-            "1.0.1-68-arm64-notarized",
-            "1.0.0-68-arm64-local",
-            "1.0.0-68-arm64-signed",
-            "1.0.0-68-intel-notarized",
-            "1.0.0-x-arm64-notarized",
+            format!("1.0.1-68{INSTALLER}"),
+            format!("1.0.0-68-{this}-local.dmg"),
+            format!("1.0.0-68-{this}-signed.dmg"),
+            format!("1.0.0-68{elsewhere}"),
+            format!("1.0.0-x{INSTALLER}"),
         ] {
             let mut bad = item.clone();
-            bad["assets"][0]["name"] = format!("NotepadRR-{wrong}.dmg").into();
-            bad["assets"][1]["name"] = format!("NotepadRR-{wrong}.dmg.sha256").into();
+            bad["assets"][0]["name"] = format!("NotepadRR-{wrong}").into();
+            bad["assets"][1]["name"] = format!("NotepadRR-{wrong}.sha256").into();
             assert_eq!(check(&bad), Incomplete);
         }
         let mut missing = item;

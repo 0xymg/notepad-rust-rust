@@ -2,7 +2,9 @@
 use super::*;
 use input::Rope;
 use rspad::recovery::preferences::desktop::Engine;
-use std::ffi::{CStr, CString, OsStr, c_char, c_void};
+#[cfg(not(target_os = "linux"))]
+use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use url::Url;
@@ -11,12 +13,16 @@ use url::Url;
 #[action(namespace=rspad,no_json)]
 pub(super) enum Viewer {
     Default,
+    #[cfg(not(target_os = "linux"))]
     Safari,
+    #[cfg(target_os = "linux")]
+    Chromium,
     Chrome,
     Firefox,
     Edge,
     Brave,
 }
+#[cfg(not(target_os = "linux"))]
 impl Viewer {
     fn bundle(self) -> Option<&'static CStr> {
         Some(match self {
@@ -31,7 +37,10 @@ impl Viewer {
 }
 pub(super) fn browsers() -> MenuItem {
     MenuItem::submenu(Menu::new("Launch in Browser").items([
+        #[cfg(not(target_os = "linux"))]
         MenuItem::action("Safari", Viewer::Safari),
+        #[cfg(target_os = "linux")]
+        MenuItem::action("Chromium", Viewer::Chromium),
         MenuItem::action("Google Chrome", Viewer::Chrome),
         MenuItem::action("Firefox", Viewer::Firefox),
         MenuItem::action("Microsoft Edge", Viewer::Edge),
@@ -39,6 +48,7 @@ pub(super) fn browsers() -> MenuItem {
     ]))
 }
 
+#[cfg(not(target_os = "linux"))]
 unsafe extern "C" {
     fn nrr_launch_document(
         path: *const c_char,
@@ -52,6 +62,7 @@ unsafe extern "C" {
         reply: extern "C" fn(*mut c_void, *const c_char),
     );
 }
+#[cfg(not(target_os = "linux"))]
 pub(super) fn choose(directory: Option<&Path>) -> async_channel::Receiver<Option<PathBuf>> {
     extern "C" fn reply(context: *mut c_void, path: *const c_char) {
         // AppKit replies exactly once. Copy the file system bytes before returning.
@@ -73,6 +84,24 @@ pub(super) fn choose(directory: Option<&Path>) -> async_channel::Receiver<Option
             reply,
         )
     };
+    rx
+}
+#[cfg(not(target_os = "linux"))]
+fn launch(viewer: Viewer, path: CString) -> async_channel::Receiver<i32> {
+    extern "C" fn reply(context: *mut c_void, status: i32) {
+        // The workspace completion owns this sender, including early exits.
+        let sender = unsafe { Box::from_raw(context.cast::<async_channel::Sender<i32>>()) };
+        let _ = sender.try_send(status);
+    }
+    let (tx, rx) = async_channel::bounded::<i32>(1);
+    unsafe {
+        nrr_launch_document(
+            path.as_ptr(),
+            viewer.bundle().map_or(std::ptr::null(), CStr::as_ptr),
+            Box::into_raw(Box::new(tx)).cast(),
+            reply,
+        )
+    }
     rx
 }
 fn disk_path(path: Option<&Path>, dirty: bool) -> Result<CString, &'static str> {
@@ -204,11 +233,6 @@ fn nearby(text: &Rope, at: usize, limit: usize) -> (usize, String) {
 
 impl Pad {
     pub(super) fn launch_viewer(&mut self, viewer: Viewer, cx: &mut Context<Self>) {
-        extern "C" fn reply(context: *mut c_void, status: i32) {
-            // The workspace completion owns this sender, including early exits.
-            let sender = unsafe { Box::from_raw(context.cast::<async_channel::Sender<i32>>()) };
-            let _ = sender.try_send(status);
-        }
         let Some(t) = self.tabs.get(self.active) else {
             return;
         };
@@ -220,15 +244,10 @@ impl Pad {
                 return;
             }
         };
-        let (tx, rx) = async_channel::bounded::<i32>(1);
-        unsafe {
-            nrr_launch_document(
-                path.as_ptr(),
-                viewer.bundle().map_or(std::ptr::null(), CStr::as_ptr),
-                Box::into_raw(Box::new(tx)).cast(),
-                reply,
-            )
-        }
+        #[cfg(not(target_os = "linux"))]
+        let rx = launch(viewer, path);
+        #[cfg(target_os = "linux")]
+        let rx = linux::launch(viewer, OsStr::from_bytes(path.to_bytes()).into(), cx);
         cx.spawn(async move |view, cx| {
             let result = rx.recv().await;
             let _ = view.update(cx, |p, cx| {
@@ -275,7 +294,7 @@ impl Pad {
     ) {
         let opts = &self.settings.extra;
         if e.button != MouseButton::Left
-            || !(e.click_count == 2 || (e.modifiers.platform && opts.links))
+            || !(e.click_count == 2 || (e.modifiers.secondary(cx) && opts.links))
         {
             return;
         }
@@ -293,7 +312,7 @@ impl Pad {
         if hit.spacer {
             return;
         }
-        if e.modifiers.platform && e.click_count == 1 && opts.links {
+        if e.modifiers.secondary(cx) && e.click_count == 1 && opts.links {
             let (base, s) = nearby(state.text(), offset, 8192);
             if let Some(url) = link(&s, offset - base).filter(|u| u.as_str().len() <= 8192) {
                 w.prevent_default();
@@ -324,7 +343,7 @@ impl Pad {
 }
 #[cfg(test)]
 mod tests {
-    use super::{Engine, OsStrExt, Path, Url, Viewer, disk_path, inside, link, query, word};
+    use super::{Engine, OsStrExt, Path, Url, disk_path, inside, link, query, word};
     #[test]
     fn internet_search_encodes_one_query_only() {
         let text = "çığ + #&p=1? /🦀";
@@ -358,8 +377,12 @@ mod tests {
             path.as_os_str().as_bytes()
         );
         assert!(disk_path(None, false).is_err() && disk_path(Some(path), true).is_err());
-        assert!(Viewer::Default.bundle().is_none());
-        assert_eq!(Viewer::Safari.bundle(), Some(c"com.apple.Safari"));
+        #[cfg(not(target_os = "linux"))]
+        {
+            use super::Viewer;
+            assert!(Viewer::Default.bundle().is_none());
+            assert_eq!(Viewer::Safari.bundle(), Some(c"com.apple.Safari"));
+        }
     }
     #[test]
     fn clickable_links_keep_balanced_punctuation() {

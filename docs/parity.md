@@ -4,6 +4,10 @@ Track open work, acceptance cases and completion evidence in the [release plan](
 
 Reference snapshot for NotepadRR 0.9.47, build 68, compared with [Notepad++ 8.9.9.1](https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1/PowerEditor/src). This is a source review of common workflows. It does not certify every command or the visual layout on macOS.
 
+## Checks for RC3 on a new platform
+
+On an Intel Mac, open the disk image ending in `x86_64`, start the installed app and check that typing, scrolling, printing and the Finder and Quick Look extensions work. On Linux, install a package and check opening, saving and printing through the dialogs of your desktop, the `nrr` command and typing with an input method. Say which graphics driver, desktop and session type you use.
+
 ## Terminal and startup checks for RC2
 
 From an installed copy, check that `nrr` activates an existing window and `nrr .` opens the current folder without an extra untitled document. Repeat with a folder whose name contains spaces. On a clean account, verify [first-launch setup](guide.md#terminal-command) with and without a pre-existing `nrr` command.
