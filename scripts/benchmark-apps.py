@@ -20,8 +20,8 @@ Applications started this way may take the keyboard. With --idle the script
 waits until nobody has used the keyboard or pointer for that many seconds.
 With --calm it also waits while the Mac is busy with other work.
 An editor that builds caches when it first runs pays for them at every launch here,
-which nobody who uses it does. --keep names folders below the home folder that
-stay between the launches, for example "Library/Caches/Sublime Text".
+which nobody who uses it does. --keep names a folder below the home folder that
+stays between the launches, for example "Library/Caches/Sublime Text".
 """
 import argparse
 import json
@@ -133,10 +133,13 @@ def main():
                         help='wait while the load average of the last minute is above this')
     parser.add_argument('--full-edit', action='store_true',
                         help='NotepadRR loads the whole file, as the others always do')
-    parser.add_argument('--keep', nargs='+', default=[], metavar='FOLDER',
-                        help='folders below the home folder of the other applications '
-                             'that stay between the launches')
+    parser.add_argument('--keep', action='append', default=[], metavar='FOLDER',
+                        help='a folder below the home folder of the other applications '
+                             'that stays between the launches; repeat for more')
     args = parser.parse_args()
+    for folder in args.keep:
+        if Path(folder).is_absolute() or '..' in Path(folder).parts:
+            parser.error(f'--keep takes a path below the home folder, got {folder}')
     target = ROOT / 'target'
     target.mkdir(exist_ok=True)
     dest = Path(tempfile.mkdtemp(prefix='app-results-', dir=target))
@@ -175,8 +178,9 @@ def main():
                         time.sleep(5)
                     home = base if apps[name][0].parents[2].name == 'NotepadRRCheck.app' \
                         else base / 'home'
-                    shutil.rmtree(home / 'Library', ignore_errors=True)
-                    if home != base:
+                    if home == base:
+                        shutil.rmtree(home / 'Library', ignore_errors=True)
+                    else:
                         empty(home, args.keep, base / 'kept')
                     # The first run only fills the caches.
                     settle = args.settle if run else 0

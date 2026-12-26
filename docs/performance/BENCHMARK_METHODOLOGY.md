@@ -72,11 +72,11 @@ counted. The first three counted runs were as fast as the later ones, so more of
 would not change the result. The command fails if one of the runs failed.
 
 Every launch starts with an empty home folder. An editor that builds caches when it first
-runs then pays for them each time, which nobody who uses it does. `--keep` names folders
-below the home folder that stay between the launches, for Sublime Text
+runs then pays for them each time, which nobody who uses it does. `--keep` names a folder
+below the home folder that stays between the launches, for Sublime Text
 `--keep "Library/Caches/Sublime Text"`. With `--calm 3` the script waits while the load
 average of the last minute is above 3, as `--idle` waits for a keyboard at rest. Every
-sample records the load at its launch.
+sample records the load average read once its launch is over.
 
 Files above 128 MiB are edited in ranges. There the `full_promoted` stage of the document
 benchmark ends when the range around the first page is ready.
