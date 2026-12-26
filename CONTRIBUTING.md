@@ -69,6 +69,17 @@ python3 scripts/benchmark-open.py $app --mib 1 --pairs 1 --extension scss
 python3 scripts/benchmark-open.py $app --mib 0.02 0.2 --pairs 1 --quick --extension rs
 ```
 
+For changes to saving or recovery, also fill a volume. Two tests check that a save and a recovery snapshot fail without harm when there is no room: the file, the unsaved ranges and the last two snapshots stay as they were. They fill the volume they are given, so make a small one for them and never name a disk in use.
+
+```sh
+hdiutil create -size 480m -fs APFS -volname Small target/small.dmg
+hdiutil attach -nobrowse -mountpoint target/small target/small.dmg
+NRR_SMALL_VOLUME=$PWD/target/small cargo test --locked --lib -- --ignored --test-threads=1 without_room
+hdiutil detach target/small
+```
+
+On Linux, `sudo mount -t tmpfs -o size=480m,uid=$(id -u) tmpfs /mnt/small` makes such a volume. With `TMPDIR` set to it, the other tests of the core keep their files there too.
+
 Compare instructions and memory with the [recorded results](docs/performance/OPTIMIZATION_RESULTS.md), or pass a build of the previous commit first to measure both in turns. The [method](docs/performance/BENCHMARK_METHODOLOGY.md) explains the options and how to read the numbers.
 
 For repeat launches, sustained typing, large-file scrolling and current memory use, follow the [P1 desktop measurements](PERFORMANCE.md#p1-desktop-measurements) with the same diagnostic app.

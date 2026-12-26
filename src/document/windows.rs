@@ -284,8 +284,11 @@ mod tests {
         os::unix::fs::FileExt,
     };
 
-    fn fixture(mib: usize, codec: &str) -> (tempfile::TempDir, Source, String) {
-        let d = tempfile::tempdir().unwrap();
+    fn fixture(
+        d: tempfile::TempDir,
+        mib: usize,
+        codec: &str,
+    ) -> (tempfile::TempDir, Source, String) {
         let path = d.path().join("log.txt");
         let mut f = File::create(&path).unwrap();
         let block = files::fragment(
@@ -308,7 +311,52 @@ mod tests {
     }
 
     fn round_trip(mib: usize, codec: &str) {
-        let (_d, first, mut text) = fixture(mib, codec);
+        round_trip_in(tempfile::tempdir().unwrap(), mib, codec, false);
+    }
+
+    fn digest(path: &std::path::Path) -> u64 {
+        use std::hash::Hasher;
+        let mut file = File::open(path).unwrap();
+        let mut hasher = std::hash::DefaultHasher::new();
+        let mut buf = vec![0; 1 << 20];
+        loop {
+            let n = file.read(&mut buf).unwrap();
+            if n == 0 {
+                return hasher.finish();
+            }
+            hasher.write(&buf[..n]);
+        }
+    }
+
+    /// Save while the volume has no room for the replacement file. The file and both
+    /// pending ranges have to stay as they were, with nothing left behind.
+    fn save_without_room(source: &mut Source, body: &str, dir: &std::path::Path) {
+        let path = source.path().to_owned();
+        let stamp = source.stamp().to_string();
+        let before = digest(&path);
+        let filler = files::fill(dir, 16 << 20);
+        let error = source.save(body).unwrap_err();
+        assert!(error.contains("os error 28"), "{error}");
+        assert_eq!(source.pending_ranges(), 2);
+        assert_eq!(files::version(&std::fs::metadata(&path).unwrap()), stamp);
+        assert_eq!(digest(&path), before);
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["filler.bin", "log.txt"]);
+        // What a checkpoint stores after the failure still restores both ranges.
+        let snapshot = serde_json::to_vec(&(&*source, body)).unwrap();
+        let (restored, body): (Source, String) = serde_json::from_slice(&snapshot).unwrap();
+        assert_eq!(restored.pending_ranges(), 2);
+        let first = restored.move_edit_window(&body, Page(0)).unwrap().unwrap();
+        assert!(first.edited.is_some_and(|text| text.contains("🦀\r\n!")));
+        std::fs::remove_file(filler).unwrap();
+    }
+
+    fn round_trip_in(dir: tempfile::TempDir, mib: usize, codec: &str, full: bool) {
+        let (d, first, mut text) = fixture(dir, mib, codec);
         let unit = if codec.starts_with("UTF-16") { 2 } else { 1 };
         let bom = files::encode("", codec).unwrap();
         let seam = (files::PAGE - bom.len()) / unit;
@@ -351,6 +399,9 @@ mod tests {
         assert_eq!(undo.edited.as_deref(), Some(end.as_str()));
         assert_eq!(undo.source.preceding_line_delta(), 1);
         let mut committed = restored;
+        if full {
+            save_without_room(&mut committed, &body, d.path());
+        }
         committed.save(&body).unwrap();
         assert_eq!(committed.pending_ranges(), 0);
         let replacement = files::fragment("🦀\r\n!", codec).unwrap();
@@ -399,6 +450,12 @@ mod tests {
     #[ignore = "writes and verifies a 1 GiB fixture and its temporary replacement"]
     fn multi_range_one_gib_utf8() {
         round_trip(1024, "UTF-8 BOM");
+    }
+
+    #[test]
+    #[ignore = "fills the volume that NRR_SMALL_VOLUME names"]
+    fn save_without_room_keeps_the_file_and_both_ranges() {
+        round_trip_in(files::small_volume(), 129, "UTF-16 LE", true);
     }
 
     #[test]

@@ -641,6 +641,45 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "fills the volume that NRR_SMALL_VOLUME names"]
+    fn a_checkpoint_without_room_keeps_the_last_two() {
+        let draft = |path: &Path| read(path).unwrap().tabs.pop().unwrap().draft.unwrap();
+        let tmp = crate::files::small_volume();
+        let profile = tmp.path().join("profile");
+        let store = Store::open(profile.clone()).unwrap().store;
+        store.checkpoint(1, sample("first"), false).unwrap();
+        store.checkpoint(2, sample("second"), false).unwrap();
+        let filler = crate::files::fill(tmp.path(), 1 << 20);
+        // Eight times what is left.
+        let large = "ş".repeat(4 << 20);
+        let error = store
+            .checkpoint(3, sample(large.as_str()), false)
+            .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ENOSPC), "{error}");
+        let mut names: Vec<_> = fs::read_dir(&profile)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, [PREVIOUS, CURRENT, "session.lock"]);
+        assert_eq!(draft(&profile.join(CURRENT)), "second");
+        assert_eq!(draft(&profile.join(PREVIOUS)), "first");
+        // The next start finds the same, also while the volume is still full.
+        drop(store);
+        let restored = Store::open(profile.clone()).unwrap();
+        assert!(restored.enabled && !restored.fallback);
+        assert_eq!(restored.session.tabs[1].draft.as_deref(), Some("second"));
+        // A generation that failed can be written once there is room.
+        drop(restored);
+        let store = Store::open(profile.clone()).unwrap().store;
+        assert!(store.checkpoint(3, sample(large.as_str()), false).is_err());
+        fs::remove_file(filler).unwrap();
+        store.checkpoint(3, sample(large.as_str()), false).unwrap();
+        assert_eq!(draft(&profile.join(CURRENT)), large);
+        assert_eq!(draft(&profile.join(PREVIOUS)), "second");
+    }
+
+    #[test]
     fn closing_a_store_releases_the_lock_with_a_duplicate_descriptor() {
         let tmp = tempfile::tempdir().unwrap();
         let open = || Store::open(tmp.path().into());

@@ -820,6 +820,50 @@ fn long_line_limit_includes_the_byte_order_mark() {
     }
 }
 
+/// A folder on the volume that `NRR_SMALL_VOLUME` names, for tests that fill it. The
+/// volume has to be small, so that nobody fills a disk in use by mistake.
+#[cfg(test)]
+pub(crate) fn small_volume() -> tempfile::TempDir {
+    let volume = std::env::var_os("NRR_SMALL_VOLUME")
+        .expect("Set NRR_SMALL_VOLUME to an empty volume of about 400 MiB");
+    let free = room(Path::new(&volume));
+    assert!(
+        (300 << 20..1 << 30).contains(&free),
+        "{free} bytes are free on NRR_SMALL_VOLUME, expected 300 MiB to 1 GiB"
+    );
+    tempfile::tempdir_in(volume).unwrap()
+}
+
+/// The bytes that a new file in this folder can still take.
+#[cfg(test)]
+pub(crate) fn room(dir: &Path) -> u64 {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).unwrap();
+    let mut volume: libc::statvfs = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { libc::statvfs(path.as_ptr(), &mut volume) }, 0);
+    volume.f_bavail as u64 * volume.f_frsize as u64
+}
+
+/// Fill the volume of a folder until at most `leave` bytes are free.
+#[cfg(test)]
+pub(crate) fn fill(dir: &Path, leave: u64) -> std::path::PathBuf {
+    let path = dir.join("filler.bin");
+    let mut file = fs::File::create(&path).unwrap();
+    let block = vec![0x55; 1 << 20];
+    loop {
+        // A file system counts the room only once the data is on the disk.
+        file.sync_all().unwrap();
+        let free = room(dir);
+        if free <= leave {
+            return path;
+        }
+        let part = (free - leave).min(block.len() as u64) as usize;
+        if file.write_all(&block[..part]).is_err() {
+            return path;
+        }
+    }
+}
+
 #[test]
 fn no_space_during_streamed_save_keeps_original_and_cleans_temp() {
     let dir = tempfile::tempdir().unwrap();
