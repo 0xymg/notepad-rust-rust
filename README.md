@@ -106,6 +106,8 @@ We tested the development build on an Apple silicon MacBook Pro running macOS 27
 
 Startup timing begins inside the app. Memory at rest is the physical footprint. The other memory figures show resident set size (RSS). The table is from 1.0.0-rc.3. Since 1.0.0-rc.4 the functions that run at launch lie side by side in the application, and the peak while editing a 100 MiB file was 245 MiB in a later series of ten runs. See the [results, the comparison with other editors and the raw data](docs/performance/OPTIMIZATION_RESULTS.md) and the [earlier launch measurements](PERFORMANCE.md).
 
+Against Sublime Text 4 (build 4215) on the same Mac, a diagnostics build of NotepadRR 1.0.0 has its window on the screen after 214 ms instead of 326. A 100 MiB file looks final in it after 309 ms instead of 1,252, or 1,120 with word wrap turned off in Sublime Text. NotepadRR needs half the CPU time or less while it starts. Up to 10 MiB it peaks at less than half the memory, and without a document or with 1 MiB it rests at a third. With 100 MiB held in full it peaks at 272 MiB instead of 415, but Sublime Text then idles lower and holds less memory five seconds later. The [comparison](docs/performance/OPTIMIZATION_RESULTS.md#compared-with-sublime-text) has the tables and says what they leave out.
+
 ## Build on macOS
 
 Install Rust 1.95 or later, Python 3 and the full version of Xcode.

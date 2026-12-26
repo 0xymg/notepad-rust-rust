@@ -301,6 +301,116 @@ An earlier series of the day is in the same file. macOS then still listed the de
 copies of NotepadRR, which slowed down its launch alone. It needed 238 to 335 ms, and
 NotepadNext was 11 ms faster with 1 MiB and 37 ms faster with 10 MiB.
 
+## Compared with Sublime Text
+
+Sublime Text 4 (build 4215) against a diagnostics build of NotepadRR 1.0.0, measured as
+above on 2026-12-26: twenty launches per application and size, in rotating order, each
+begun after 30 seconds without a key or pointer event. The script leaves out a launch
+during which somebody used the keyboard or the pointer or other windows hid the test
+window. It left out none of these. Both hold the whole text. NotepadRR opens a file of
+10 MiB or more as a read-only page, which is the last column, and holds it in full in the
+first because a switch of the diagnostics build asks for full editing. Sublime Text builds
+caches for its syntaxes when it first runs, so its caches stayed between the launches.
+The rest of its profile was new each time, like the profile of NotepadRR. Sublime Text
+wraps the lines of a plain text file unless told otherwise and NotepadRR does not, so
+the third column has Sublime Text with word wrap turned off, measured alone right after
+the others. `Contents shown` is the first moment from which the middle of the window
+looks as it does at the end. Median, 95th percentile in brackets
+([sublime.json](../../benchmarks/open/sublime.json)).
+
+| Contents shown (ms) | NotepadRR | Sublime Text | Sublime Text, no word wrap | NotepadRR, pages |
+| --- | ---: | ---: | ---: | ---: |
+| None | 214 (297) | 326 (551) | 309 (447) |  |
+| 1 MiB | 247 (306) | 356 (504) | 335 (904) |  |
+| 10 MiB | 280 (375) | 398 (436) | 382 (458) | 249 (396) |
+| 100 MiB | 309 (529) | 1252 (1794) | 1120 (1562) | 229 (402) |
+
+| CPU time until quiet (ms) | NotepadRR | Sublime Text | Sublime Text, no word wrap | NotepadRR, pages |
+| --- | ---: | ---: | ---: | ---: |
+| None | 167 | 350 | 335 |  |
+| 1 MiB | 179 | 403 | 395 |  |
+| 10 MiB | 191 | 478 | 461 | 182 |
+| 100 MiB | 259 | 1382 | 1238 | 170 |
+
+| Peak footprint (MiB) | NotepadRR | Sublime Text | Sublime Text, no word wrap | NotepadRR, pages |
+| --- | ---: | ---: | ---: | ---: |
+| None | 124 | 274 | 275 |  |
+| 1 MiB | 128 | 304 | 305 |  |
+| 10 MiB | 142 | 314 | 319 | 127 |
+| 100 MiB | 272 | 415 | 420 | 127 |
+
+The window of NotepadRR is on the screen after 205 to 215 ms, that of Sublime Text after
+315 to 336 ms. A document of 1 MiB is shown 109 ms earlier in NotepadRR and one of 10 MiB
+118 ms earlier. With 100 MiB its window looks final after 309 ms, that of Sublime Text
+after 1,252 ms, or after 1,120 ms without word wrap. What the window of Sublime Text shows until then was not
+recorded. NotepadRR needs half the CPU time or less, a fifth with 100 MiB. At its peak
+it needs less than half the memory up to 10 MiB and two thirds with 100 MiB.
+
+| Footprint after 1, 5 and 30 s (MiB) | NotepadRR | Sublime Text | NotepadRR, pages |
+| --- | ---: | ---: | ---: |
+| None | 124 / 31 / 31 | 275 / 104 / 104 |  |
+| 1 MiB | 128 / 36 / 35 | 301 / 112 / 111 |  |
+| 100 MiB | 272 / 273 / 180 | 419 / 228 / 228 | 127 / 35 / 34 |
+
+| Idle CPU time (ms per s) | NotepadRR | Sublime Text | NotepadRR, pages |
+| --- | ---: | ---: | ---: |
+| None | 0.6 | 0.7 |  |
+| 1 MiB | 0.6 | 0.8 |  |
+| 100 MiB | 5.0 | 0.7 | 0.7 |
+
+These two tables come from three runs per application and size, in which Sublime Text
+ran with word wrap and peaked at 301 MiB with 1 MiB and at 419 MiB with 100 MiB. One run
+of Sublime Text without a document is left out, because a key or the pointer was used.
+At rest NotepadRR holds a third of the memory without a document and with 1 MiB, and
+both idle below 1 ms per second. With 100 MiB held in full, Sublime Text is ahead:
+it holds less after 5 s, 228 against 273 MiB, and idles at 0.7 ms per second where
+NotepadRR needs 5.0. After 30 s NotepadRR holds 180 MiB against 228.
+
+What the numbers leave out and how they were made:
+
+- NotepadRR ran as a diagnostics build of 1.0.0, which the script needs, not as the
+  published application. That build keeps its profile beside itself, writes four small
+  files of timings at its first frame and has the switch for full editing. It leaves out
+  two steps that the published application takes at its first frame: the link for `nrr`
+  on a first launch from Applications and the startup check of the Finder integration.
+  Their cost was not measured.
+- Both applications ran as copies with an identifier of their own and a new signature.
+- Sublime Text runs its plugins and its crash reporter in processes of their own. Their
+  time and memory are not counted.
+- The tables show Sublime Text between a first launch and a later one: caches kept, the
+  rest of the profile new. With the whole `Library` folder of its test home kept from one
+  launch to the next, and both applications in turns again, its window came after
+  296 (329) ms and a document of 1 MiB after 303 (335) ms, against 197 (237) and
+  231 (250) ms for NotepadRR. That profile holds what the test launches left: the
+  settings Sublime Text comes with and no licence. With no caches either, as on the
+  first launch after installing, Sublime Text needs 375 (419) ms and 789 ms of CPU time,
+  and 1,296 ms for 100 MiB.
+- Every application opens at its own size and with its own settings: Sublime Text at 800
+  by 633 points with a minimap, NotepadRR at 1,000 by 685 without one. NotepadRR with
+  word wrap was not measured. Turning it on in a 100 MiB document stops the window of
+  NotepadRR for 0.8 seconds, see [Known limits](#known-limits).
+- The test folder lies in a Git checkout. When a document is open, Sublime Text looks up
+  the branch and counts the changed files of that checkout for its status bar, and
+  NotepadRR shows neither. As far as that work runs in its main process, it is in the
+  figures of Sublime Text, and it would not arise outside a repository.
+- NotepadRR asks GitHub for the newest release at every launch. That request is part of
+  every launch here.
+- Only the launch and the opening of a document were compared, not editing, searching or
+  scrolling.
+- Other programs, among them a simulator of another project, kept the load average of
+  the Mac between 4.7 and 9.6 during the twenty launches per size, at 6.9 in the middle.
+  It reached 15.5 while Sublime Text ran without word wrap and lay between 1.7 and 5.9
+  during the memory runs.
+- An earlier attempt of every series but the one without word wrap is in the same file.
+  Most of it was made before the script marked launches, partly while somebody used the
+  Mac. In its first six launches per size, five with 100 MiB, the window of NotepadRR
+  drew nothing and the documents were never loaded, which made NotepadRR look faster
+  than it is. Its memory series lost two runs of NotepadRR
+  that ended before their 30 seconds were over. No crash report exists for them. The
+  likely cause of both is the person at the Mac: a key meant for another window can
+  close a test window, a pointer over one makes it draw, and a window that others hide
+  stops drawing.
+
 ## Known limits
 
 - The first window needs 198 ms until its first callback. An empty window made with
