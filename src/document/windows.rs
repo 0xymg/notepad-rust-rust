@@ -351,7 +351,10 @@ mod tests {
         let (restored, body): (Source, String) = serde_json::from_slice(&snapshot).unwrap();
         assert_eq!(restored.pending_ranges(), 2);
         let first = restored.move_edit_window(&body, Page(0)).unwrap().unwrap();
-        assert!(first.edited.is_some_and(|text| text.contains("🦀\r\n!")));
+        let text = first.edited.as_deref().unwrap();
+        assert!(text.contains("🦀\r\n!"));
+        let last = first.source.move_edit_window(text, Last).unwrap().unwrap();
+        assert!(last.edited.is_some_and(|text| text.ends_with('İ')));
         std::fs::remove_file(filler).unwrap();
     }
 

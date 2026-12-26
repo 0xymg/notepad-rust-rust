@@ -821,15 +821,15 @@ fn long_line_limit_includes_the_byte_order_mark() {
 }
 
 /// A folder on the volume that `NRR_SMALL_VOLUME` names, for tests that fill it. The
-/// volume has to be small, so that nobody fills a disk in use by mistake.
+/// volume has to be smaller than 1 GiB, so that nobody fills a disk in use by mistake.
 #[cfg(test)]
 pub(crate) fn small_volume() -> tempfile::TempDir {
     let volume = std::env::var_os("NRR_SMALL_VOLUME")
-        .expect("Set NRR_SMALL_VOLUME to an empty volume of about 400 MiB");
-    let free = room(Path::new(&volume));
+        .expect("Set NRR_SMALL_VOLUME to an empty volume of about 480 MiB");
+    let (free, size) = space(Path::new(&volume));
     assert!(
-        (300 << 20..1 << 30).contains(&free),
-        "{free} bytes are free on NRR_SMALL_VOLUME, expected 300 MiB to 1 GiB"
+        size < 1 << 30 && free >= 300 << 20,
+        "{free} of {size} bytes are free on NRR_SMALL_VOLUME, expected a volume under 1 GiB with 300 MiB free"
     );
     tempfile::tempdir_in(volume).unwrap()
 }
@@ -837,11 +837,24 @@ pub(crate) fn small_volume() -> tempfile::TempDir {
 /// The bytes that a new file in this folder can still take.
 #[cfg(test)]
 pub(crate) fn room(dir: &Path) -> u64 {
+    space(dir).0
+}
+
+/// The same, and the size of the whole volume.
+#[cfg(test)]
+fn space(dir: &Path) -> (u64, u64) {
     use std::os::unix::ffi::OsStrExt;
     let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).unwrap();
     let mut volume: libc::statvfs = unsafe { std::mem::zeroed() };
     assert_eq!(unsafe { libc::statvfs(path.as_ptr(), &mut volume) }, 0);
-    volume.f_bavail as u64 * volume.f_frsize as u64
+    // Root may also write into the blocks that ext4 keeps back for it.
+    let blocks = if unsafe { libc::geteuid() } == 0 {
+        volume.f_bfree
+    } else {
+        volume.f_bavail
+    };
+    let unit = volume.f_frsize as u64;
+    (blocks as u64 * unit, volume.f_blocks as u64 * unit)
 }
 
 /// Fill the volume of a folder until at most `leave` bytes are free.
