@@ -175,7 +175,9 @@ fn read(path: &Path) -> Result<String, String> {
         }
         let little = bytes[0] == 255;
         let words = bytes[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|p| {
                 if little {
                     u16::from_le_bytes([p[0], p[1]])

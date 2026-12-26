@@ -65,8 +65,14 @@ impl<'a> DecodedWindow<'a> {
             }
             let mut text = String::new();
             let mut disk = 0;
-            for (i, ch) in
-                char::decode_utf16(bytes[..end].chunks_exact(2).map(|p| codec.unit(p))).enumerate()
+            for (i, ch) in char::decode_utf16(
+                bytes[..end]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|p| codec.unit(p)),
+            )
+            .enumerate()
             {
                 let ch = ch.map_err(|_| "Paged search requires valid UTF-16")?;
                 if i % 128 == 0 {

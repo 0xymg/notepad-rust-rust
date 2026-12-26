@@ -411,10 +411,20 @@ mod tests {
         assert_eq!(pixels[3], 0);
         assert!(
             pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|p| p[3] == 255 && p[0].abs_diff(p[2]) > 120)
         );
-        assert!(pixels.chunks_exact(4).filter(|p| p[3] == 0).count() > 190 * 168 / 4);
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] == 0)
+                .count()
+                > 190 * 168 / 4
+        );
     }
 
     #[test]
