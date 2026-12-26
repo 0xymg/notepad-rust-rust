@@ -18,6 +18,10 @@ NotepadRR opens large files as read-only pages. With --full-edit it switches fil
 from 10 MiB on to full editing by itself, so that every editor holds the whole text.
 Applications started this way may take the keyboard. With --idle the script
 waits until nobody has used the keyboard or pointer for that many seconds.
+With --calm it also waits while the Mac is busy with other work.
+An editor that builds caches when it first runs pays for them at every launch here,
+which nobody who uses it does. --keep names folders below the home folder that
+stay between the launches, for example "Library/Caches/Sublime Text".
 """
 import argparse
 import json
@@ -45,6 +49,11 @@ def idle_seconds():
     return min(int(n) for n in re.findall(r'"HIDIdleTime" = (\d+)', text)) / 1e9
 
 
+def busy(limit):
+    """Whether other work on the Mac would slow a launch down."""
+    return bool(limit) and os.getloadavg()[0] > limit
+
+
 def install(app, folder):
     copy = folder / app.name
     subprocess.run(['ditto', '--noqtn', app, copy], check=True)
@@ -63,6 +72,22 @@ def forget(identifier):
     subprocess.run(['defaults', 'delete', identifier], capture_output=True)
     # The service writes an emptied file back.
     (Path.home() / 'Library/Preferences' / f'{identifier}.plist').unlink(missing_ok=True)
+
+
+def empty(home, keep, aside):
+    """Start with a new home folder that has only the folders to keep."""
+    shutil.rmtree(aside, ignore_errors=True)
+    aside.mkdir()
+    for index, folder in enumerate(keep):
+        if (home / folder).is_dir():
+            (home / folder).rename(aside / str(index))
+    shutil.rmtree(home, ignore_errors=True)
+    home.mkdir()
+    for index, folder in enumerate(keep):
+        if (aside / str(index)).is_dir():
+            (home / folder).parent.mkdir(parents=True, exist_ok=True)
+            (aside / str(index)).rename(home / folder)
+    aside.rmdir()
 
 
 FIELDS = [('window_ms', 'window on screen (ms)', 1), ('content_ms', 'contents shown (ms)', 1),
@@ -104,8 +129,13 @@ def main():
     parser.add_argument('--settle', type=float, default=5,
                         help='seconds from the contents to the memory reading')
     parser.add_argument('--idle', type=float, default=0)
+    parser.add_argument('--calm', type=float, default=0, metavar='LOAD',
+                        help='wait while the load average of the last minute is above this')
     parser.add_argument('--full-edit', action='store_true',
                         help='NotepadRR loads the whole file, as the others always do')
+    parser.add_argument('--keep', nargs='+', default=[], metavar='FOLDER',
+                        help='folders below the home folder of the other applications '
+                             'that stay between the launches')
     args = parser.parse_args()
     target = ROOT / 'target'
     target.mkdir(exist_ok=True)
@@ -141,14 +171,13 @@ def main():
                     switch.touch()
                 shift = run % len(names)
                 for name in names[shift:] + names[:shift]:
-                    while idle_seconds() < args.idle:
+                    while idle_seconds() < args.idle or busy(args.calm):
                         time.sleep(5)
                     home = base if apps[name][0].parents[2].name == 'NotepadRRCheck.app' \
                         else base / 'home'
                     shutil.rmtree(home / 'Library', ignore_errors=True)
                     if home != base:
-                        shutil.rmtree(home, ignore_errors=True)
-                        home.mkdir()
+                        empty(home, args.keep, base / 'kept')
                     # The first run only fills the caches.
                     settle = args.settle if run else 0
                     command = [watch, str(settle), home, apps[name][0]]
