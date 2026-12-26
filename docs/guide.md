@@ -39,6 +39,7 @@ nrr --new-window --goto 42 gpui/src/main.rs
 
 NotepadRR runs on Wayland and X11 desktops with glibc 2.35 or later, such as Ubuntu 22.04, Debian 12 and Fedora 36. It draws with Vulkan or OpenGL ES. Without a graphics driver, as in some virtual machines, it draws in software. Vulkan software drivers are in `mesa-vulkan-drivers`.
 
+- **Debian, Ubuntu, Fedora and openSUSE:** add the [package repository](https://github.com/0xymg/linux-packages#readme). Updates then come with those of your system. The next two ways install a single package.
 - **Debian and Ubuntu:** install the package from the [release](https://github.com/0xymg/notepadrr/releases) with `sudo apt install ./NotepadRR-VERSION-linux-ARCH.deb`. It includes the `nrr` command.
 - **Fedora and openSUSE:** run `sudo dnf install ./NotepadRR-VERSION-linux-ARCH.rpm`. On openSUSE, use `sudo zypper install --allow-unsigned-rpm` with the same file.
 - **Homebrew:** run `brew install 0xymg/tap/notepadrr`.
@@ -64,7 +65,7 @@ Other differences from the Mac:
 - PDFs and printouts use DejaVu Sans Mono, Noto Sans Mono, Liberation Mono or DejaVu Sans.
 - Your desktop decides which application opens a type of file. Choose NotepadRR in its settings, or right-click a file in the file manager and choose **Open With**. There are no counterparts to the Finder menus and Quick Look.
 - **Always on Top** works on X11. Wayland leaves it to the menu of the title bar.
-- The update check needs `curl` or `wget` and offers the AppImage for your processor. Packages come with their own updates.
+- The update check needs `curl` or `wget`. It waits for a release that has the AppImage for your processor, and its notice opens the page of that release. With the [package repository](https://github.com/0xymg/linux-packages#readme) the version then comes with the updates of your system. Replace a single package or the AppImage by hand.
 - Emoji are black and white if DejaVu Sans is installed.
 
 ## Checksums
@@ -158,7 +159,7 @@ Enable **Print formfeed as page break** to treat U+000C as a page boundary. An i
 
 Once preferences load on each launch, NotepadRR checks the latest public release on GitHub over HTTPS. The request contains no document text, file paths or account credentials. Editing and session recovery continue while the request runs. Automatic checks stay quiet unless a newer eligible version is available. Regular builds follow stable releases. An RC build checks the 30 most recent releases for a newer stable version or a later candidate with the same major, minor and patch numbers. For example, 1.0.0-rc.1 can offer 1.0.0-rc.2 and 1.0.0. It ignores 1.1.0-rc.1.
 
-Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings → Check for Updates…** inside the window to see the result. If a check is already running, the command shows its progress. Choose **Retry** after a connection error, **View Release** to open the matching GitHub page, or **Dismiss** to close the banner. Download and installation are manual. If you installed NotepadRR with Homebrew, run `brew upgrade notepadrr` instead. It quits the editor, replaces the app and keeps your tabs and unsaved text.
+Use **NotepadRR → Check for Updates…** in the macOS menu bar or **Settings → Check for Updates…** inside the window to see the result. If a check is already running, the command shows its progress. Choose **Retry** after a connection error, **View Release** to open the matching GitHub page, or **Dismiss** to close the banner. Download and installation are manual. If you installed NotepadRR with Homebrew, run `brew upgrade notepadrr` instead. It quits the editor, replaces the app and keeps your tabs and unsaved text. On Linux with the package repository, update your system instead.
 
 If the list contains only betas or candidates for another version, a manual RC check reports that no compatible release was found. If a newer release lacks its Mac installer or checksum, wait for the upload to finish and choose **Retry**. Neither case interrupts startup.
 
@@ -354,7 +355,7 @@ NRR_ARCH=x86_64 scripts/package-linux.sh
 
 `scripts/package-linux.sh --diagnostics` builds a separate copy for tests, which keeps its data beside the program.
 
-`scripts/linux-repository.sh` turns the packages into repositories for `apt`, `dnf` and `zypper`, signed with your GPG key. It needs `apt-utils`, `createrepo-c`, `gpg` and `rpm`. Give it the name of the key, the address where people will find the folder, a new folder and the packages:
+`scripts/linux-repository.sh` turns the packages into repositories for `apt`, `dnf` and `zypper`, signed with your GPG key. It needs `apt-utils`, `createrepo-c`, `gpg` and `rpm`. Give it the name of the key, the address where people will find the folder, a new folder and the packages. Use the key of the last release: the files on people's systems name it, and `apt` refuses a repository that another key signed. Pass the packages of one version for both processors. The script takes every file it gets, and `dist` keeps older versions:
 
 ```sh
 scripts/linux-repository.sh KEY https://0xymg.github.io/linux-packages target/linux-repository dist/NotepadRR-*-linux-*.{deb,rpm}
@@ -362,7 +363,7 @@ scripts/linux-repository.sh KEY https://0xymg.github.io/linux-packages target/li
 
 A web server can offer the folder as it is. It has one file for each kind of system: `notepadrr.sources` belongs in `/etc/apt/sources.list.d` and `notepadrr.repo` in `/etc/yum.repos.d`, or give its address to `zypper addrepo`.
 
-The releases are in [linux-packages](https://github.com/0xymg/linux-packages). Its branch `gh-pages` is the website. To publish a version, replace the folder there. The branch keeps a single commit, as the packages of a version take about 75 MB:
+The releases are in [linux-packages](https://github.com/0xymg/linux-packages). Its branch `gh-pages` is the website. To publish a version, replace the folder there. The branch keeps a single commit, as the packages of a version take about 75 MB. A new clone commits with your global Git identity, so set the one you publish with first:
 
 ```sh
 git clone --branch gh-pages https://github.com/0xymg/linux-packages.git target/linux-packages
@@ -370,7 +371,7 @@ cd target/linux-packages
 rm -rf apt rpm
 cp -R ../linux-repository/. .
 git add --all
-git commit --amend --no-edit
+git commit --amend --reset-author -m "Offer NotepadRR VERSION"
 git push --force
 ```
 

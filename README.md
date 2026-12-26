@@ -53,7 +53,9 @@ NotepadRR runs on Wayland and X11. Download the package for your distribution:
 | Fedora and openSUSE | [rpm](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.3/NotepadRR-1.0.0-rc.3-83-linux-x86_64.rpm) | [rpm](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.3/NotepadRR-1.0.0-rc.3-83-linux-arm64.rpm) |
 | Others | [AppImage](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.3/NotepadRR-1.0.0-rc.3-83-linux-x86_64.AppImage) | [AppImage](https://github.com/0xymg/notepadrr/releases/download/v1.0.0-rc.3/NotepadRR-1.0.0-rc.3-83-linux-arm64.AppImage) |
 
-Install it with `sudo apt install ./NotepadRR-*.deb` or `sudo dnf install ./NotepadRR-*.rpm`, on openSUSE with `sudo zypper install --allow-unsigned-rpm ./NotepadRR-*.rpm`. Make the AppImage executable and run it, or use Homebrew as above. See [the differences from the Mac](docs/guide.md#linux).
+Install it with `sudo apt install ./NotepadRR-*.deb` or `sudo dnf install ./NotepadRR-*.rpm`, on openSUSE with `sudo zypper install --allow-unsigned-rpm ./NotepadRR-*.rpm`. Make the AppImage executable and run it, or use Homebrew as above.
+
+To get new versions together with the updates of your system, add the [package repository](https://github.com/0xymg/linux-packages#readme) for `apt`, `dnf` or `zypper` instead. The guide lists [the differences from the Mac](docs/guide.md#linux).
 
 Every download has a SHA-256 checksum next to it in the [release](https://github.com/0xymg/notepadrr/releases/tag/v1.0.0-rc.3).
 
