@@ -4,7 +4,7 @@
 // Prints when its first window was on the screen, when the middle of that window
 // looked as it does at the end, and what the process used, also some seconds after
 // the contents were shown. The last picture is saved as the file NRR_WATCH_PICTURE
-// names. See benchmark-apps.py.
+// names. "covered" tells that other windows hid this one. See benchmark-apps.py.
 #include <ApplicationServices/ApplicationServices.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -77,6 +77,44 @@ static CGWindowID window(pid_t pid) {
     }
     if (list) CFRelease(list);
     return found;
+}
+
+// Whether other windows hide this one. An application stops drawing a window that
+// nobody can see, so its document never appears and the times mean nothing.
+static bool hidden(CGWindowID id) {
+    CGRect own = CGRectZero;
+    CFArrayRef self = CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, id);
+    if (self && CFArrayGetCount(self))
+        CGRectMakeWithDictionaryRepresentation(
+            CFDictionaryGetValue(CFArrayGetValueAtIndex(self, 0), kCGWindowBounds), &own);
+    if (self) CFRelease(self);
+    if (CGRectIsEmpty(own)) return false;
+    CFArrayRef above = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenAboveWindow, id);
+    CGRect covers[64];
+    int count = 0;
+    for (CFIndex i = 0; above && i < CFArrayGetCount(above) && count < 64; i++) {
+        CFDictionaryRef entry = CFArrayGetValueAtIndex(above, i);
+        int layer = 1;
+        double alpha = 0;
+        CFNumberGetValue(CFDictionaryGetValue(entry, kCGWindowLayer), kCFNumberIntType, &layer);
+        CFNumberGetValue(CFDictionaryGetValue(entry, kCGWindowAlpha), kCFNumberDoubleType, &alpha);
+        // Layer 0 holds the windows of applications. Menus and the Dock lie above it.
+        if (layer != 0 || alpha < 1) continue;
+        CGRectMakeWithDictionaryRepresentation(CFDictionaryGetValue(entry, kCGWindowBounds),
+                                               &covers[count]);
+        count++;
+    }
+    if (above) CFRelease(above);
+    // Hidden means that every point of a grid over the window lies below another window.
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            CGPoint point = {own.origin.x + own.size.width * (x + .5) / 16,
+                             own.origin.y + own.size.height * (y + .5) / 16};
+            bool below = false;
+            for (int i = 0; i < count && !below; i++) below = CGRectContainsPoint(covers[i], point);
+            if (!below) return false;
+        }
+    return true;
 }
 
 static CGImageRef picture(TakePicture take, CGWindowID id) {
@@ -168,6 +206,7 @@ int main(int argc, char **argv) {
         usleep(2000);
     }
     if (!count) return fail(pid, "No picture of the window");
+    bool covered = hidden(id);
     int first = count - 1;
     while (first > 0 && same(pictures[first - 1], pictures[count - 1])) first--;
     struct rusage_info_v4 quiet = usage(pid);
@@ -180,12 +219,14 @@ int main(int argc, char **argv) {
     }
     double idle = (cpu(pid) - idle_cpu) / (now() - idle_from) * 1000;
     struct rusage_info_v4 end = usage(pid);
+    covered = covered || hidden(id);
     if (waitpid(pid, NULL, WNOHANG)) return fail(pid, "The application quit");
     printf("{\"window_ms\": %.1f, \"content_ms\": %.1f, \"busy_ms\": %.1f, \"cpu_ms\": %.1f, "
            "\"instructions\": %llu, \"footprint\": %llu, \"peak_footprint\": %llu",
            shown, times[first], busy, milliseconds(quiet.ri_user_time + quiet.ri_system_time),
            quiet.ri_instructions, end.ri_phys_footprint, end.ri_lifetime_max_phys_footprint);
     if (settled > idle_from) printf(", \"idle_cpu_ms_per_s\": %.2f", idle);
+    if (covered) printf(", \"covered\": true");
     const int seconds[] = {1, 5, 30};
     for (int i = 0; i < 3; i++) {
         double time = times[first] + seconds[i] * 1000;

@@ -69,14 +69,23 @@ the whole file. Add `--full-edit` to compare the same work. The diagnostics buil
 switches to full editing by itself as soon as the first page is there, and `contents
 shown` is the picture without the page controls. One run that fills the caches is not
 counted. The first three counted runs were as fast as the later ones, so more of them
-would not change the result. The command fails if one of the runs failed.
+would not change the result. The command fails if one of the runs failed and was not
+marked as disturbed.
 
 Every launch starts with an empty home folder. An editor that builds caches when it first
 runs then pays for them each time, which nobody who uses it does. `--keep` names a folder
-below the home folder that stays between the launches, for Sublime Text
-`--keep "Library/Caches/Sublime Text"`. With `--calm 3` the script waits while the load
-average of the last minute is above 3, as `--idle` waits for a keyboard at rest. Every
-sample records the load average read once its launch is over.
+below the home folder of the other applications that stays between the launches, for
+Sublime Text `--keep "Library/Caches/Sublime Text"`. `--seed` names a folder whose
+contents go into that home folder before every launch, for example settings. The profile
+of NotepadRR lies beside its copy and is new at every launch. With `--calm 3` the script
+waits while the load average of the last minute is above 3, as `--idle` waits for a
+keyboard at rest. Every sample records the load average read once its launch is over.
+
+A launch is marked `disturbed` and left out of the tables and of the count of failures
+when somebody used the keyboard or the pointer during it, or when other windows hid the
+test window. A key meant for another window can close the test window, a pointer over it
+makes it draw again, and an application stops drawing a window that nobody can see, so
+its document never appears.
 
 Files above 128 MiB are edited in ranges. There the `full_promoted` stage of the document
 benchmark ends when the range around the first page is ready.

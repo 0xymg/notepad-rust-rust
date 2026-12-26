@@ -18,7 +18,9 @@ NotepadRR opens large files as read-only pages. With --full-edit it switches fil
 from 10 MiB on to full editing by itself, so that every editor holds the whole text.
 Applications started this way may take the keyboard. With --idle the script
 waits until nobody has used the keyboard or pointer for that many seconds.
-With --calm it also waits while the Mac is busy with other work.
+With --calm it also waits while the Mac is busy with other work. A launch during
+which somebody used the keyboard or the pointer, or other windows hid the window, is
+marked as disturbed and left out of the tables and of the count of failures.
 An editor that builds caches when it first runs pays for them at every launch here,
 which nobody who uses it does. --keep names a folder below the home folder that
 stays between the launches, for example "Library/Caches/Sublime Text".
@@ -133,6 +135,9 @@ def main():
                         help='wait while the load average of the last minute is above this')
     parser.add_argument('--full-edit', action='store_true',
                         help='NotepadRR loads the whole file, as the others always do')
+    parser.add_argument('--seed', type=Path, metavar='FOLDER',
+                        help='a folder whose contents go into the home folder of the other '
+                             'applications before every launch, for example their settings')
     parser.add_argument('--keep', action='append', default=[], metavar='FOLDER',
                         help='a folder below the home folder of the other applications '
                              'that stays between the launches; repeat for more')
@@ -160,7 +165,8 @@ def main():
         print({name: app[2] for name, app in apps.items()}, flush=True)
         environment = report['machine']() | {
             'builds': {app.stem: report['build'](app.resolve()) for app in args.apps},
-            'options': {k: v for k, v in vars(args).items() if v and k != 'apps'}}
+            'options': {k: str(v) if isinstance(v, Path) else v
+                        for k, v in vars(args).items() if k != 'apps'}}
         originals = {}
         for mib in filter(None, args.mib):
             originals[mib] = base / f'original-{mib:g}.log'
@@ -182,6 +188,8 @@ def main():
                         shutil.rmtree(home / 'Library', ignore_errors=True)
                     else:
                         empty(home, args.keep, base / 'kept')
+                        if args.seed:
+                            shutil.copytree(args.seed, home, dirs_exist_ok=True)
                     # The first run only fills the caches.
                     settle = args.settle if run else 0
                     command = [watch, str(settle), home, apps[name][0]]
@@ -191,29 +199,47 @@ def main():
                         subprocess.run(['cp', '-c', originals[mib], document], check=True)
                         command.append(document)
                     picture = dest / f'{name}-{mib:g}.png'
+                    began = time.monotonic()
                     result = subprocess.run(command, capture_output=True, text=True,
                                             env=os.environ | {'NRR_WATCH_PICTURE': str(picture)})
+                    # A key or the pointer moved while the application ran. A key meant for
+                    # another window can close this one, and a pointer over it makes it draw.
+                    disturbed = idle_seconds() < time.monotonic() - began
                     forget(apps[name][1])
                     if run == 0:
                         continue
                     row = {'app': name, 'version': apps[name][2], 'mib': mib, 'run': run,
                            'load': os.getloadavg()[0]}
                     if result.returncode:
-                        failures.append(dict(row, error=result.stderr[-300:]))
+                        row['error'] = result.stderr[-300:]
                     else:
-                        rows.append(row | json.loads(result.stdout))
+                        row |= json.loads(result.stdout)
+                    # Other windows hid this one, so the application stopped drawing.
+                    if disturbed or row.pop('covered', False):
+                        row['disturbed'] = True
+                    (failures if result.returncode else rows).append(row)
                     pending = dest / 'samples.json.tmp'
                     pending.write_text(json.dumps({'environment': environment, 'samples': rows,
                                                    'failures': failures}, indent=1) + '\n')
                     pending.replace(dest / 'samples.json')
+        kept = [r for r in rows if not r.get('disturbed')]
+        failed = [f for f in failures if not f.get('disturbed')]
+        left_out = len(rows) - len(kept) + len(failures) - len(failed)
+        if left_out:
+            print(left_out, 'launches are left out: the keyboard or the pointer was used, '
+                  'or other windows hid the window')
         print(' ' * 28, '  '.join(f'{n:>22}' for n in names))
-        show(rows, names, args.mib)
-        sections = [(size(mib), report['table']([r for r in rows if r['mib'] == mib], 'app',
-                                                names, measured(rows))) for mib in args.mib]
+        show(kept, names, args.mib)
+        sections = [(size(mib), report['table']([r for r in kept if r['mib'] == mib], 'app',
+                                                names, measured(kept))) for mib in args.mib]
+        if left_out:
+            sections.append(('Left out', f'{left_out} launches during which the keyboard or the '
+                             'pointer was used or other windows hid the window. They are in '
+                             'samples.json with `disturbed`.\n'))
         (dest / 'summary.md').write_text(report['document'](
-            'Application comparison', environment, sections, failures))
-    if failures:
-        raise SystemExit(f'{len(failures)} runs failed')
+            'Application comparison', environment, sections, failed))
+    if failed:
+        raise SystemExit(f'{len(failed)} runs failed')
 
 
 if __name__ == '__main__':
